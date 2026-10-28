@@ -1,7 +1,100 @@
 # Tauri Graph UI
 
-A planned graph explorer for Tauri desktop and Chrome, sharing one React interface and a Rust backend built on `lance-csr`.
+Run `just start` to prepare dependencies and open the Tauri app. Run `just start web` to open the same React explorer in Chrome at [http://127.0.0.1:3917](http://127.0.0.1:3917).
 
-The repository currently contains the [development plan](docs/development-plan.md) for the internal tracking issue. Implementation has not started. The plan covers schema browsing, Cypher, graph and table results, property inspection, and persistent node-type appearance using Font Awesome Free.
+The explorer browses local Lance schemas, visualizes bounded connected graphs, runs read-only Cypher through Rust `lance-csr`, and inspects node/relationship properties. The **Schema** view is also an interactive graph: types are nodes and declared relationships are directed edges. Customize node-type icons, colors, sizes and display names in **Schema → select a type → Appearance**. Changes preview immediately and save to the workspace shared by the two local hosts.
 
-The planned startup commands are `just start` for desktop and `just start web` for Chrome with its local Rust service. They will be implemented in the foundation milestone; they are not available yet.
+## Startup and validation
+
+Host prerequisites: macOS Apple Silicon, Xcode Command Line Tools, Rust 1.94 or later, Node 22 or later with npm, Python 3, `protoc`, and `just`. Tauri's [platform prerequisites](https://v2.tauri.app/start/prerequisites/) apply. Install Rust with rustup and the other command-line tools with your package manager. Startup detects an installed stable Rust toolchain even when a shell login file has omitted it from PATH.
+
+```sh
+just start          # Tauri desktop, including its development frontend
+just start web      # Built React assets + real local Rust HTTP service
+just stop           # Stop only runtime process groups started by this checkout
+just test           # React contracts + real Lance/Rust integration tests
+just smoke          # HTTP security, real queries, paging, cancellation, source checksums
+just build          # React and native/server debug binaries with embedded UI assets
+just lint           # Frontend formatting + Rust clippy, when clippy is installed
+```
+
+The first startup downloads locked npm/Cargo dependencies and compiles Lance/DataFusion; allow several minutes. It generates a deterministic synthetic research graph as **real Lance tables** under `.runtime/data/demo`, creates missing application workspace storage, builds the UI, starts the chosen host, and waits for readiness. Repeated startup preserves data/preferences and reuses dependencies. No credentials, models, LLM, Python Lance runtime, sibling repository or investigation service are required.
+
+Logs are `.runtime/web.log` and `.runtime/desktop.log`. Browsing is read-only; appearance/mappings live in `~/.config/hdc-graph-explorer`, outside the source directory, for both local hosts. Drag positions are stored locally by source and pinned table versions. `just stop` preserves all of these files. A standalone macOS bundle uses your home directory as its default source root; the startup commands use the repository's demo data root unless overridden.
+
+Set `GRAPH_EXPLORER_ROOT` to an **existing** directory to use your own data. Custom roots are inspected without initialization or demo generation:
+
+```sh
+GRAPH_EXPLORER_ROOT=/absolute/path/to/data just start web
+```
+
+`GRAPH_EXPLORER_CONFIG` selects a different workspace directory; point both hosts at the same one to share appearance settings. `GRAPH_EXPLORER_PORT` changes the browser service port (default 3917). Restart with `just stop` before changing runtime configuration. `GRAPH_EXPLORER_NO_OPEN=1` suppresses Chrome launch for terminal-only checks.
+
+## Supported sources and mapping
+
+Open a single `.lance` directory for schema inspection, or a local directory whose immediate children are `.lance` table directories. Table names, versions, metadata row counts, Arrow property types and nested fields remain useful without a graph mapping. Remote stores, catalogs, nonstandard LanceDB layouts and arbitrary inferred graph relationships are outside this release.
+
+To explore a graph, put a version-1 `graph-explorer.json` descriptor next to its tables, or use **Schema → Mapping** to import/edit and validate one. Importing saves application metadata outside the dataset and validates actual keys/endpoints. For example:
+
+```json
+{
+  "version": 1,
+  "nodes": [
+    {"label":"Person","table":"people","key":"id","display":"name"}
+  ],
+  "edges": [
+    {"label":"KNOWS","table":"knows","key":"edge_id","source":"src","target":"dst","sourceType":"Person","targetType":"Person"}
+  ]
+}
+```
+
+Every node type needs a non-null unique key; every relationship type needs its own non-null unique key and compatible mapped endpoints. Each table has one graph role in this release. Duplicate keys, dangling endpoints, case-colliding names and missing columns fail validation. Labels must be ASCII identifiers. Properties may contain nested structs/lists, nulls and wide integers; 64-bit integers and decimals travel as exact strings with their Arrow types.
+
+This descriptor establishes a **graph mapping**, not a persisted CSR index. Sessions currently query bounded Arrow snapshots using joins; the app never builds a durable index or rewrites source schemas/data. Each table is pinned to its opened version. Reopening the source is the explicit refresh operation; the version set is not a cross-table transaction.
+
+## Exploration and Cypher
+
+Open a source and choose **Open graph** for a randomly seeded, connected one/two-hop sample. Pan, zoom, fit, drag, select nodes/relationships, and reveal type filters as needed. **Explore as table** and the query result Nodes/Relationships tabs provide keyboard-accessible selection; **Back to graph** restores the graph. Selecting an entity highlights its source table and opens the property inspector. Close the inspector or collapse/resize the query dock to reclaim space.
+
+The layers icon beside the fit/zoom controls reveals **Force**, **Tree**, **Sequence**, and **Chord** layouts in both graph views. Tree uses a spanning forest to handle cyclic graphs while keeping all actual edges visible; Sequence follows result order and does not imply chronology. Layout choice and drag positions are local to the source/version and graph mode.
+
+The editor supports syntax highlighting, Run, Cancel and Cmd/Ctrl+Enter. Use labels from your mapping:
+
+```cypher
+MATCH (p:Person)-[r:KNOWS]->(f)
+RETURN p, r, f
+LIMIT 50
+```
+
+```cypher
+MATCH path = (a:Person)-[:KNOWS]->(b:Person)
+RETURN path
+LIMIT 50
+```
+
+```cypher
+MATCH (p:Person)
+RETURN count(*) AS total
+```
+
+Nodes, relationships, named paths and relationship lists retain their graph identity and direction. Scalars/aggregates remain tables. Whole-entity graph conversion follows parsed MATCH/WITH bindings; ambiguous multi-label/UNION whole-entity projections stay tabular unless the engine returns typed path/entity records. Ordinary scalar columns never manufacture a graph.
+
+## Limits
+
+- Graph opening: at most 64 discovered tables, 10,000 total mapped rows and 64 MiB of source Arrow buffers. Larger graphs need prepared smaller datasets in this release; schema browsing still works.
+- Preview: at most 50 nodes/100 edges; query graph: 500 nodes/1,000 edges. Partial displays are labeled.
+- Query results: 5,000 retained rows, 100 rows per page, a conservative 5 MiB row budget, and a 10 MiB total worker-response cap. Paging reads retained results rather than rerunning the query.
+- One active query per host session; disposable worker processes are killed on Cancel or after 10 seconds. This isolates query failures but is **not a hard per-process RSS limit**. Rich paths can materialize their bounded source inventory, and blocking operators can use additional memory.
+- Multiple `UNWIND` clauses are rejected because the pinned upstream engine can panic on that shape. Other engine-supported read-only Cypher semantics apply; unsupported queries produce visible errors.
+- All 1,422 Font Awesome Free Solid icons are bundled locally, with search and progressive catalog browsing. Palette/custom colors, node radius (5–24), icon and display property save per node type. Concurrent workspace writes use revision checks and file locking; a conflicting edit asks you to reopen the source and retry. Run `npm run sync:icons` after updating Font Awesome; tests keep the backend allowlist aligned with the installed catalog.
+- This is a local single-user developer release. Windows/Linux builds, remote multi-user hosting, signing/notarization, installers, hard memory quotas, large-scale capacity and pixel parity across OS webviews are not qualified.
+
+The browser service binds only to loopback, validates host/origin and uses an in-memory session credential. Both adapters restrict opening to the configured source root, including canonical symlink containment. The native adapter uses Tauri commands and an explicit folder dialog; no HTTP server is required for desktop operation.
+
+## Architecture
+
+`packages/explorer` contains the shared React application and provider contract with no Tauri imports. `apps/web` supplies HTTP access; `apps/desktop` supplies native IPC and dialog access. `explorer-core` owns schema, mapping, identity, queries and atomic workspace persistence. `explorer-server` is a thin loopback/static-assets host. Query workers use the same core in both executables.
+
+The engine is pinned to `lance-csr` revision `dbb8e9fa1dcf0b87daa0700fa0795127e604b2d8`. Commit both lockfiles when changing dependencies; the Xet transport family is pinned in Cargo.lock to a release compatible with Rust 1.94.
+
+See the [current development plan](docs/development-plan.md) and the internal tracking issue for scope and remaining qualification work.

@@ -1,0 +1,13 @@
+{
+  "name": "research-graph-v1",
+  "source": "Synthetic fixed records in crates/explorer-core/src/fixture.rs",
+  "regenerate": "just start web",
+  "path": ".runtime/data/demo",
+  "dependencies": "Cargo.lock pins the Lance writer and engine",
+  "records": {"people":24,"projects":4,"papers":8,"knows":26,"works_on":24,"authored":16},
+  "graph": {"nodes":36,"relationships":66},
+  "determinism": "Record values and mappings are fixed. Lance-generated file names and timestamps may differ between regenerations.",
+  "features": ["overlapping keys across node types","parallel relationships","self-loop","nullable property","nested struct","integer beyond JavaScript safe range"],
+  "external_artifacts": [],
+  "access": "Generated locally from repository source; no private data, downloads, models, or credentials. Not factual assertions about named people."
+}

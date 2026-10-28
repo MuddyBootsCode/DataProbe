@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""Prepare and supervise this checkout's real desktop/browser runtime."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import sys
+import time
+import urllib.request
+
+ROOT = Path(__file__).resolve().parent.parent
+RUNTIME = ROOT / '.runtime'
+
+
+def environment():
+    """Find an installed Rust toolchain without relying on shell login files."""
+    env = os.environ.copy()
+    if sys.platform == 'darwin':
+        env.setdefault('MACOSX_DEPLOYMENT_TARGET', '11.0')
+    if not shutil.which('cargo'):
+        bins = list((Path.home() / '.rustup/toolchains').glob('stable-*/bin'))
+        if bins:
+            env['PATH'] = str(bins[0]) + os.pathsep + env.get('PATH', '')
+    for tool in ('cargo', 'node', 'npm', 'protoc'):
+        if not shutil.which(tool, path=env['PATH']):
+            raise RuntimeError(f'Missing {tool}. Install Rust (rustup), Node 22+, and protobuf (protoc), then retry just start.')
+    env.setdefault('GRAPH_EXPLORER_ROOT', str(RUNTIME / 'data'))
+    env.setdefault('GRAPH_EXPLORER_CONFIG', str(Path.home() / '.config/hdc-graph-explorer'))
+    return env
+
+
+def run(command, env):
+    subprocess.run(command, cwd=ROOT, env=env, check=True)
+
+
+def prepare(env):
+    """Lockfile changes trigger npm synchronization; startup preserves existing data."""
+    RUNTIME.mkdir(exist_ok=True)
+    digest = hashlib.sha256((ROOT / 'package-lock.json').read_bytes()).hexdigest()
+    stamp = RUNTIME / 'npm.sha256'
+    if not (ROOT / 'node_modules').exists() or not stamp.exists() or stamp.read_text() != digest:
+        run(['npm', 'ci', '--no-audit', '--no-fund'], env)
+        stamp.write_text(digest)
+    run(['cargo', 'build', '--locked', '-p', 'explorer-server'], env)
+    if Path(env['GRAPH_EXPLORER_ROOT']).resolve() == (RUNTIME / 'data').resolve():
+        run([str(ROOT / 'target/debug/explorer-server'), '--generate-demo'], env)
+    elif not Path(env['GRAPH_EXPLORER_ROOT']).is_dir():
+        raise RuntimeError('GRAPH_EXPLORER_ROOT must name an existing directory. Custom source roots are never initialized.')
+    run(['npm', 'run', 'build'], env)
+
+
+def process_start(pid):
+    return subprocess.run(['ps', '-p', str(pid), '-o', 'lstart='], capture_output=True, text=True).stdout.strip()
+
+
+def live(record):
+    return bool(record.get('started')) and process_start(record['pid']) == record['started']
+
+
+def start(mode, env):
+    record_path = RUNTIME / f'{mode}.json'
+    if record_path.exists() and live(json.loads(record_path.read_text())):
+        print(f'{mode} is already running. Use just stop to stop this checkout.')
+        if mode == 'web':
+            print('http://127.0.0.1:' + env.get('GRAPH_EXPLORER_PORT', '3917'))
+        return
+    prepare(env)
+    command = [str(ROOT / 'target/debug/explorer-server')] if mode == 'web' else ['npm', 'run', 'desktop']
+    log = (RUNTIME / f'{mode}.log').open('a')
+    log_offset = log.tell()
+    process = subprocess.Popen(command, cwd=ROOT, env=env, stdout=log, stderr=log, start_new_session=True)
+    log.close()
+    record_path.write_text(json.dumps({'pid': process.pid, 'started': process_start(process.pid)}))
+    if mode == 'desktop':
+        print('Building and opening Tauri. Log: ' + str(RUNTIME / 'desktop.log'))
+        for _ in range(1800):
+            if process.poll() is not None:
+                raise RuntimeError(f'Desktop failed to start. Read {RUNTIME / "desktop.log"}.')
+            with (RUNTIME / 'desktop.log').open() as output:
+                output.seek(log_offset)
+                if 'GRAPH_EXPLORER_DESKTOP_READY' in output.read():
+                    print('Graph Explorer desktop ready.')
+                    return
+            time.sleep(.5)
+        os.killpg(process.pid, signal.SIGTERM)
+        raise RuntimeError('Desktop startup exceeded 15 minutes; inspect .runtime/desktop.log.')
+    url = 'http://127.0.0.1:' + env.get('GRAPH_EXPLORER_PORT', '3917')
+    for _ in range(120):
+        if process.poll() is not None:
+            raise RuntimeError(f'Service failed to start. Read {RUNTIME / "web.log"}; the port may already be in use.')
+        try:
+            with urllib.request.urlopen(url + '/api/health', timeout=1) as response:
+                if response.status == 200:
+                    print('Graph Explorer ready: ' + url)
+                    if sys.platform == 'darwin' and not env.get('GRAPH_EXPLORER_NO_OPEN'):
+                        subprocess.run(['open', '-a', 'Google Chrome', url], check=False)
+                    return
+        except OSError:
+            time.sleep(.25)
+    process.terminate()
+    raise RuntimeError('Service readiness timed out; inspect .runtime/web.log.')
+
+
+def stop():
+    """Stop only process groups recorded by this checkout, checking PID reuse."""
+    for path in RUNTIME.glob('*.json'):
+        if path.stem not in ('web', 'desktop'):
+            continue
+        record = json.loads(path.read_text())
+        if live(record):
+            os.killpg(record['pid'], signal.SIGTERM)
+            print('Stopped ' + path.stem)
+        path.unlink(missing_ok=True)
+
+
+if __name__ == '__main__':
+    os.chdir(ROOT)
+    mode = sys.argv[1] if len(sys.argv) > 1 else 'desktop'
+    try:
+        if mode == 'stop':
+            stop()
+        elif mode in ('desktop', 'web'):
+            env = environment()
+            start(mode, env)
+        else:
+            raise RuntimeError('Use just start, just start web, or just stop.')
+    except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
+        sys.exit(str(error))

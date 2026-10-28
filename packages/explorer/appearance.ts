@@ -1,0 +1,81 @@
+/** One type-style resolver serves the schema, graph, legend and inspectors. */
+import {
+  faCircle,
+  faUser,
+  faBuilding,
+  faFlask,
+  faDatabase,
+  faFileLines,
+  faGlobe,
+  faCode,
+  faBook,
+  faBolt,
+  faUsers,
+  faFolder,
+  fas,
+} from "@fortawesome/free-solid-svg-icons";
+import type { IconDefinition } from "@fortawesome/fontawesome-svg-core";
+import type { Appearance, Entity, Source } from "./types";
+const legacyIcons = {
+  circle: faCircle,
+  person: faUser,
+  building: faBuilding,
+  flask: faFlask,
+  database: faDatabase,
+  file: faFileLines,
+  globe: faGlobe,
+  code: faCode,
+  book: faBook,
+  bolt: faBolt,
+  users: faUsers,
+  folder: faFolder,
+};
+const allIcons: Record<string, IconDefinition> = Object.fromEntries(
+  Object.values(fas).map((icon) => [icon.iconName, icon]),
+);
+export const icons: Record<string, IconDefinition> = Object.fromEntries(
+  [
+    ...new Set([
+      ...Object.values(legacyIcons).map((icon) => icon.iconName),
+      ...Object.keys(allIcons).sort(),
+    ]),
+  ].map((name) => [name, allIcons[name]]),
+);
+export const palette = [
+  "#80b5ff",
+  "#b19bff",
+  "#64cdb3",
+  "#edb572",
+  "#ed93ac",
+  "#96c979",
+  "#75cbdc",
+  "#d8a6e5",
+];
+export function typeStyle(source: Source, label: string): Appearance {
+  const index = Math.max(
+    0,
+    source.mapping?.nodes.findIndex((n) => n.label === label) ?? 0,
+  );
+  const node = source.mapping?.nodes.find((n) => n.label === label);
+  return (
+    source.workspace.appearance[label] ?? {
+      icon: ["person", "flask", "file"][index % 3],
+      color: palette[index % palette.length],
+      size: 10,
+      display: node?.display ?? null,
+    }
+  );
+}
+export function entityName(entity: Entity, source: Source): string {
+  const display = typeStyle(source, entity.label).display;
+  const value = display ? entity.properties[display] : null;
+  return value === null || value === undefined || typeof value === "object"
+    ? `${entity.label} ${String(entity.key)}`
+    : String(value);
+}
+export function iconFor(name: string) {
+  if (name.startsWith("solid:")) return allIcons[name.slice(6)] ?? faCircle;
+  return (
+    legacyIcons[name as keyof typeof legacyIcons] ?? icons[name] ?? faCircle
+  );
+}

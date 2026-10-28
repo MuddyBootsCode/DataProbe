@@ -1,0 +1,1515 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import {
+  faArrowRight,
+  faArrowRotateRight,
+  faCheck,
+  faChevronDown,
+  faChevronRight,
+  faCode,
+  faDiagramProject,
+  faFolderOpen,
+  faMagnifyingGlass,
+  faPlay,
+  faSliders,
+  faTable,
+  faXmark,
+  faCircleNodes,
+  faCircleInfo,
+  faStop,
+  faCopy,
+} from "@fortawesome/free-solid-svg-icons";
+import type {
+  Appearance,
+  Entity,
+  Field,
+  Graph,
+  Mapping,
+  Provider,
+  QueryResult,
+  Source,
+  Table,
+  Value,
+  Workspace,
+} from "./types";
+import { entityName, iconFor, icons, palette, typeStyle } from "./appearance";
+import { GraphCanvas } from "./GraphCanvas";
+import { QueryEditor } from "./QueryEditor";
+import { filterGraph } from "./graph-data";
+import { schemaGraph, schemaNodeId } from "./schema-graph";
+
+const emptyGraph: Graph = { nodes: [], edges: [], truncated: false };
+function starterQuery(mapping: Mapping | null): string {
+  const edge = mapping?.edges[0],
+    node = mapping?.nodes[0];
+  return edge
+    ? `MATCH path = (a:${edge.sourceType})-[:${edge.label}]->(b:${edge.targetType})\nRETURN path\nLIMIT 50`
+    : node
+      ? `MATCH (n:${node.label})\nRETURN n\nLIMIT 50`
+      : "";
+}
+type Sources = { root: string; sources: { name: string; path: string }[] };
+type Selection =
+  | { kind: "entity"; entity: Entity }
+  | { kind: "type"; label: string }
+  | { kind: "relationship"; label: string }
+  | { kind: "table"; table: Table }
+  | null;
+
+/** One application owns navigation and selection for both desktop and browser hosts. */
+export function GraphExplorer({ provider }: { provider: Provider }) {
+  const [source, setSource] = useState<Source | null>(null),
+    [graph, setGraph] = useState<Graph>(emptyGraph),
+    [view, setView] = useState<"graph" | "schema" | "table">("graph");
+  const [sources, setSources] = useState<Sources | null>(null),
+    [openDialog, setOpenDialog] = useState(false),
+    [mappingDialog, setMappingDialog] = useState(false);
+  const [selection, setSelection] = useState<Selection>(null),
+    [inspector, setInspector] = useState(true),
+    [query, setQuery] = useState(""),
+    [queryOpen, setQueryOpen] = useState(true),
+    [queryHeight, setQueryHeight] = useState(180);
+  const [result, setResult] = useState<QueryResult | null>(null),
+    [page, setPage] = useState(0),
+    [busy, setBusy] = useState(""),
+    [running, setRunning] = useState<string | null>(null),
+    [error, setError] = useState(""),
+    [saveStatus, setSaveStatus] = useState("");
+  const [typeFilter, setTypeFilter] = useState(""),
+    [drafts, setDrafts] = useState<Record<string, Appearance>>({});
+  const [hiddenTypes, setHiddenTypes] = useState<string[]>([]);
+  const visibleGraph = useMemo(
+    () => filterGraph(graph, hiddenTypes),
+    [graph, hiddenTypes],
+  );
+  const sourceRef = useRef(source);
+  sourceRef.current = source;
+  const resultRef = useRef(result);
+  resultRef.current = result;
+  const generation = useRef(0),
+    saveQueue = useRef(Promise.resolve()),
+    saveTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>()),
+    queryRef = useRef(query);
+  queryRef.current = query;
+  const effective = useMemo(
+    () =>
+      source
+        ? {
+            ...source,
+            workspace: {
+              ...source.workspace,
+              appearance: { ...source.workspace.appearance, ...drafts },
+            },
+          }
+        : null,
+    [source, drafts],
+  );
+  const request = async <T,>(op: string, extra: Record<string, unknown> = {}) =>
+    provider.rpc<T>({ op, sessionId: sourceRef.current?.sessionId, ...extra });
+  useEffect(() => {
+    provider
+      .rpc<Sources>({ op: "sources" })
+      .then(setSources)
+      .catch((e) => setError(String(e)));
+    return () => {
+      for (const timer of saveTimers.current.values()) clearTimeout(timer);
+    };
+  }, [provider]);
+  async function openSource(path: string) {
+    const ticket = ++generation.current;
+    setBusy("Opening source");
+    setError("");
+    for (const timer of saveTimers.current.values()) clearTimeout(timer);
+    saveTimers.current.clear();
+    try {
+      const value = await provider.rpc<Source>({ op: "open", path });
+      if (ticket !== generation.current) return;
+      setSource(value);
+      sourceRef.current = value;
+      setGraph(emptyGraph);
+      setHiddenTypes([]);
+      setResult(null);
+      setDrafts({});
+      setSelection(null);
+      setView("graph");
+      setOpenDialog(false);
+      setSaveStatus("");
+      setRunning(null);
+      setQuery(starterQuery(value.mapping));
+    } catch (e) {
+      if (ticket === generation.current) setError(String(e));
+    } finally {
+      if (ticket === generation.current) setBusy("");
+    }
+  }
+  async function sample() {
+    const ticket = generation.current;
+    setBusy("Loading graph");
+    setError("");
+    try {
+      const value = await request<Graph>("sample", {
+        seed: Math.floor(Math.random() * 1_000_000),
+      });
+      if (ticket !== generation.current) return;
+      setGraph(value);
+      setResult(null);
+      setView("graph");
+      setSelection(null);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      if (ticket === generation.current) setBusy("");
+    }
+  }
+  async function run() {
+    if (running || busy || !sourceRef.current?.mapping) return;
+    const ticket = generation.current,
+      id = crypto.randomUUID();
+    setRunning(id);
+    setError("");
+    try {
+      const value = await request<QueryResult>("query", {
+        query: queryRef.current,
+        requestId: id,
+      });
+      if (ticket !== generation.current) return;
+      setResult(value);
+      setGraph(value.graph);
+      setPage(0);
+      setView(value.graph.nodes.length ? "graph" : "table");
+      setSelection(null);
+    } catch (e) {
+      if (ticket === generation.current) setError(String(e));
+    } finally {
+      if (ticket === generation.current) setRunning(null);
+    }
+  }
+  async function selectEntity(entity: Entity) {
+    setSelection({ kind: "entity", entity });
+    setInspector(true);
+    const ticket = generation.current;
+    try {
+      const value = await request<Entity>("inspect", { id: entity.id });
+      if (ticket === generation.current)
+        setSelection((current) =>
+          current?.kind === "entity" && current.entity.id === value.id
+            ? { kind: "entity", entity: value }
+            : current,
+        );
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+  async function changePage(next: number) {
+    if (!result) return;
+    const ticket = generation.current;
+    try {
+      const value = await request<{ rows: QueryResult["rows"] }>("page", {
+        requestId: result.requestId,
+        offset: next * 100,
+      });
+      if (
+        ticket !== generation.current ||
+        resultRef.current?.requestId !== result.requestId
+      )
+        return;
+      setResult({ ...result, rows: value.rows });
+      setPage(next);
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+  function changeStyle(label: string, style: Appearance) {
+    setDrafts((current) => ({ ...current, [label]: style }));
+    setSaveStatus("Saving…");
+    clearTimeout(saveTimers.current.get(label));
+    const sessionId = sourceRef.current?.sessionId;
+    saveTimers.current.set(
+      label,
+      setTimeout(() => {
+        saveQueue.current = saveQueue.current.then(async () => {
+          const current = sourceRef.current;
+          if (!current || current.sessionId !== sessionId) return;
+          try {
+            const workspace = await provider.rpc<Workspace>({
+              op: "appearance",
+              sessionId,
+              label,
+              appearance: style,
+              revision: current.workspace.revision,
+            });
+            if (sourceRef.current?.sessionId !== sessionId) return;
+            setSource((old) => (old ? { ...old, workspace } : old));
+            sourceRef.current = { ...current, workspace };
+            setSaveStatus("Saved");
+          } catch (e) {
+            setSaveStatus("Unsaved · retry");
+            setError(String(e));
+          }
+        });
+      }, 450),
+    );
+  }
+  async function resetStyle(label: string) {
+    const current = sourceRef.current;
+    if (!current) return;
+    clearTimeout(saveTimers.current.get(label));
+    await saveQueue.current;
+    try {
+      const workspace = await request<Workspace>("appearance", {
+        label,
+        appearance: null,
+        revision: sourceRef.current!.workspace.revision,
+      });
+      setSource((old) => (old ? { ...old, workspace } : old));
+      setDrafts((old) => {
+        const next = { ...old };
+        delete next[label];
+        return next;
+      });
+      setSaveStatus("Saved");
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+  const selectedId = selection?.kind === "entity" ? selection.entity.id : null;
+  const selectedTable =
+    selection?.kind === "entity"
+      ? selection.entity.table
+      : selection?.kind === "table"
+        ? selection.table.name
+        : selection?.kind === "type"
+          ? source?.mapping?.nodes.find(
+              (node) => node.label === selection.label,
+            )?.table
+          : selection?.kind === "relationship"
+            ? source?.mapping?.edges.find(
+                (edge) => edge.label === selection.label,
+              )?.table
+            : undefined;
+  const demo = sources?.sources.find((s) => s.name === "demo");
+  const nodeTypes =
+    source?.mapping?.nodes.filter((n) =>
+      n.label.toLowerCase().includes(typeFilter.toLowerCase()),
+    ) ?? [];
+  return (
+    <div className="app-shell">
+      <header className="topbar">
+        <div className="brand">
+          <div className="brand-mark">
+            <FontAwesomeIcon icon={faCircleNodes} />
+          </div>
+          <strong>Graph Explorer</strong>
+          <span className="brand-org">HDC LABS</span>
+        </div>
+        <div className="source-crumb">
+          <span className="divider">/</span>
+          <FontAwesomeIcon icon={faDatabaseIcon} />
+          <span>{source?.name ?? "No source open"}</span>
+          {source && <span className="read-only">Read only</span>}
+        </div>
+        <button className="open-button" onClick={() => setOpenDialog(true)}>
+          <FontAwesomeIcon icon={faFolderOpen} /> Open source
+        </button>
+      </header>
+      <aside className="sidebar">
+        <div className="sidebar-label">WORKSPACE</div>
+        <nav aria-label="Workspace views">
+          <button
+            title="Explore graph"
+            className={view === "graph" ? "nav-item active" : "nav-item"}
+            onClick={() => setView("graph")}
+          >
+            <FontAwesomeIcon icon={faCircleNodes} /> Explore graph
+          </button>
+          <button
+            title="Schema"
+            className={view === "schema" ? "nav-item active" : "nav-item"}
+            onClick={() => setView("schema")}
+          >
+            <FontAwesomeIcon icon={faDiagramProject} /> Schema{" "}
+            {source?.mapping && <span>{source.mapping.nodes.length}</span>}
+          </button>
+          {result && (
+            <button
+              className={view === "table" ? "nav-item active" : "nav-item"}
+              onClick={() => setView("table")}
+            >
+              <FontAwesomeIcon icon={faTable} /> Query results{" "}
+              <span>{result.totalRows}</span>
+            </button>
+          )}
+        </nav>
+        {source && (
+          <>
+            <div className="sidebar-section">
+              <div className="sidebar-label">
+                TABLES <span>{source.tables.length}</span>
+              </div>
+              {source.tables.map((table) => (
+                <button
+                  className={`table-nav ${selectedTable === table.name ? "selected" : ""}`}
+                  key={table.name}
+                  onClick={() => {
+                    setSelection({ kind: "table", table });
+                    setInspector(true);
+                  }}
+                >
+                  <FontAwesomeIcon icon={faTable} />
+                  <span>{table.name}</span>
+                  <small>{table.rows?.toLocaleString() ?? "—"}</small>
+                </button>
+              ))}
+            </div>
+            {source.mapping && (
+              <div className="sidebar-section types-section">
+                <div className="sidebar-label">NODE TYPES</div>
+                {source.mapping.nodes.length > 6 && (
+                  <input
+                    className="type-search"
+                    aria-label="Filter node types"
+                    placeholder="Find type…"
+                    value={typeFilter}
+                    onChange={(e) => setTypeFilter(e.target.value)}
+                  />
+                )}{" "}
+                {nodeTypes.map((n) => {
+                  const style = typeStyle(effective!, n.label);
+                  return (
+                    <button
+                      key={n.label}
+                      className="type-nav"
+                      onClick={() => {
+                        setView("schema");
+                        setSelection({ kind: "type", label: n.label });
+                        setInspector(true);
+                      }}
+                    >
+                      <FontAwesomeIcon
+                        icon={iconFor(style.icon)}
+                        style={{ color: style.color }}
+                      />
+                      {n.label}
+                      <FontAwesomeIcon
+                        className="reveal-arrow"
+                        icon={faChevronRight}
+                      />
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </>
+        )}
+        <div className="sidebar-bottom">
+          <FontAwesomeIcon icon={faCircleInfo} />
+          <span>
+            Explore a sample.
+            <br />
+            Use Cypher to find what matters.
+          </span>
+        </div>
+      </aside>
+      <main className="main-workspace">
+        {error && (
+          <div className="error-banner" role="alert">
+            <span>{error}</span>
+            <button aria-label="Dismiss error" onClick={() => setError("")}>
+              <FontAwesomeIcon icon={faXmark} />
+            </button>
+          </div>
+        )}
+        <div className="workspace-heading">
+          <div>
+            <span className="eyebrow">
+              {view === "schema"
+                ? "DATA MODEL"
+                : view === "table"
+                  ? "QUERY OUTPUT"
+                  : "GRAPH WORKSPACE"}
+            </span>
+            <h1>
+              {view === "schema"
+                ? "Understand your graph"
+                : view === "table"
+                  ? "Query results"
+                  : source
+                    ? "Explore connections"
+                    : "Start with your data"}
+            </h1>
+          </div>
+          <div className="heading-actions">
+            {view === "table" && graph.nodes.length > 0 && (
+              <button
+                className="back-to-graph"
+                onClick={() => setView("graph")}
+              >
+                <FontAwesomeIcon icon={faCircleNodes} /> Back to graph
+              </button>
+            )}
+            {source?.mapping && view === "graph" && graph.nodes.length > 0 && (
+              <details className="filter-menu">
+                <summary>
+                  <FontAwesomeIcon icon={faSliders} /> Filters
+                  {hiddenTypes.length ? ` · ${hiddenTypes.length}` : ""}
+                </summary>
+                <div>
+                  {[...source.mapping.nodes, ...source.mapping.edges].map(
+                    (type) => (
+                      <label key={type.label}>
+                        <input
+                          type="checkbox"
+                          checked={!hiddenTypes.includes(type.label)}
+                          onChange={() =>
+                            setHiddenTypes((current) =>
+                              current.includes(type.label)
+                                ? current.filter(
+                                    (label) => label !== type.label,
+                                  )
+                                : [...current, type.label],
+                            )
+                          }
+                        />
+                        {type.label}
+                      </label>
+                    ),
+                  )}
+                  <button onClick={() => setHiddenTypes([])}>
+                    Show all types
+                  </button>
+                </div>
+              </details>
+            )}
+            {source?.mapping && view === "graph" && (
+              <button disabled={!!busy || !!running} onClick={sample}>
+                <FontAwesomeIcon icon={faArrowRotateRight} />
+                {graph.nodes.length ? "Re-sample" : "Open graph"}
+              </button>
+            )}
+            {source && view === "schema" && (
+              <button onClick={() => setMappingDialog(true)}>
+                <FontAwesomeIcon icon={faSliders} /> Mapping
+              </button>
+            )}
+            {selection && !inspector && (
+              <button
+                onClick={() => setInspector(true)}
+                aria-label="Show inspector"
+              >
+                <FontAwesomeIcon icon={faCircleInfo} />
+              </button>
+            )}
+          </div>
+        </div>
+        <div className="workspace-body">
+          <div className="primary-pane">
+            {!source ? (
+              <div className="empty-state">
+                <div className="empty-symbol">
+                  <FontAwesomeIcon icon={faCircleNodes} />
+                </div>
+                <span className="eyebrow">FOLLOW THE CONNECTIONS</span>
+                <h2>A clearer view of your graph.</h2>
+                <p>
+                  Open a Lance source to explore its structure,
+                  <br />
+                  query its connections, and inspect the details.
+                </p>
+                <div className="empty-actions">
+                  <button
+                    className="primary"
+                    onClick={() => setOpenDialog(true)}
+                  >
+                    <FontAwesomeIcon icon={faFolderOpen} /> Open source
+                  </button>
+                  {demo && (
+                    <button onClick={() => openSource(demo.path)}>
+                      Explore demo <FontAwesomeIcon icon={faArrowRight} />
+                    </button>
+                  )}
+                </div>
+                <div className="empty-note">
+                  {demo
+                    ? "Demo uses synthetic data in real Lance tables."
+                    : "Local Lance datasets · Read-only exploration"}
+                </div>
+              </div>
+            ) : view === "schema" ? (
+              <Schema
+                source={effective!}
+                selected={selection}
+                onSelect={(entity) => {
+                  setSelection(
+                    entity.source
+                      ? { kind: "relationship", label: entity.label }
+                      : { kind: "type", label: entity.label },
+                  );
+                  setInspector(true);
+                }}
+                onMapping={() => setMappingDialog(true)}
+              />
+            ) : view === "table" ? (
+              <Results
+                source={effective!}
+                result={result}
+                graph={graph}
+                page={page}
+                onPage={changePage}
+                onSelect={selectEntity}
+              />
+            ) : graph.nodes.length ? (
+              <>
+                <GraphCanvas
+                  graph={visibleGraph}
+                  source={effective!}
+                  selected={selectedId}
+                  onSelect={selectEntity}
+                />
+                <div className="graph-context">
+                  <span className="live-dot" />
+                  {result ? "Cypher result" : "Connected sample"}
+                  <span>·</span>
+                  {visibleGraph.nodes.length} nodes<span>·</span>
+                  {visibleGraph.edges.length} relationships
+                  {graph.truncated && (
+                    <span className="warning">Partial graph</span>
+                  )}
+                  <button onClick={() => setView("table")}>
+                    Explore as table <FontAwesomeIcon icon={faArrowRight} />
+                  </button>
+                </div>
+              </>
+            ) : (
+              <div className="empty-state compact">
+                <div className="empty-symbol">
+                  <FontAwesomeIcon
+                    icon={source.mapping ? faCircleNodes : faDiagramProject}
+                  />
+                </div>
+                <h2>
+                  {source.mapping
+                    ? "Your graph is ready to explore."
+                    : "Schema available. Graph mapping needed."}
+                </h2>
+                <p>
+                  {source.diagnostic ??
+                    (source.mapping
+                      ? "Start with a small connected sample, then use Cypher to focus your exploration."
+                      : "Browse the tables and their property types, or load an explicit graph mapping.")}
+                </p>
+                <div className="empty-actions">
+                  {source.mapping ? (
+                    <button
+                      className="primary"
+                      disabled={!!busy}
+                      onClick={sample}
+                    >
+                      Explore connected sample{" "}
+                      <FontAwesomeIcon icon={faArrowRight} />
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        className="primary"
+                        onClick={() => setView("schema")}
+                      >
+                        View schema
+                      </button>
+                      <button onClick={() => setMappingDialog(true)}>
+                        Load mapping
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
+            {busy && (
+              <div className="loading-overlay" role="status">
+                <span className="spinner" />
+                {busy}…
+              </div>
+            )}
+          </div>
+          {selection && inspector && effective && (
+            <aside className="inspector" aria-label="Inspector">
+              <div className="inspector-top">
+                <span>
+                  {selection.kind === "entity"
+                    ? "PROPERTIES"
+                    : selection.kind === "relationship"
+                      ? "RELATIONSHIP TYPE"
+                      : selection.kind === "type"
+                        ? "TYPE DETAILS"
+                        : "TABLE SCHEMA"}
+                </span>
+                <button
+                  aria-label="Close inspector"
+                  onClick={() => setInspector(false)}
+                >
+                  <FontAwesomeIcon icon={faXmark} />
+                </button>
+              </div>
+              {selection.kind === "entity" ? (
+                <EntityInspector source={effective} entity={selection.entity} />
+              ) : selection.kind === "table" ? (
+                <>
+                  <h2>{selection.table.name}</h2>
+                  <p className="muted">
+                    Version {selection.table.version} ·{" "}
+                    {selection.table.rows ?? "Unknown"} rows
+                  </p>
+                  <Fields fields={selection.table.fields} />
+                </>
+              ) : selection.kind === "relationship" ? (
+                <RelationshipInspector
+                  source={effective}
+                  label={selection.label}
+                />
+              ) : (
+                <TypeInspector
+                  source={effective}
+                  label={selection.label}
+                  onChange={(style) => changeStyle(selection.label, style)}
+                  onReset={() => resetStyle(selection.label)}
+                  saveStatus={saveStatus}
+                />
+              )}
+            </aside>
+          )}
+        </div>
+        {source?.mapping && (
+          <section
+            className={`query-dock ${queryOpen ? "" : "collapsed"}`}
+            style={queryOpen ? { height: queryHeight } : undefined}
+            aria-label="Cypher workspace"
+          >
+            <div
+              className="resize-handle"
+              role="separator"
+              aria-label="Resize Cypher editor"
+              aria-orientation="horizontal"
+              aria-valuenow={queryHeight}
+              aria-valuemin={110}
+              aria-valuemax={420}
+              tabIndex={0}
+              onKeyDown={(e) => {
+                if (e.key === "ArrowUp")
+                  setQueryHeight((h) => Math.min(400, h + 20));
+                if (e.key === "ArrowDown")
+                  setQueryHeight((h) => Math.max(110, h - 20));
+              }}
+              onPointerDown={(e) => {
+                const startY = e.clientY,
+                  start = queryHeight;
+                const move = (event: PointerEvent) =>
+                  setQueryHeight(
+                    Math.max(
+                      110,
+                      Math.min(420, start + startY - event.clientY),
+                    ),
+                  );
+                const end = () => {
+                  window.removeEventListener("pointermove", move);
+                  window.removeEventListener("pointerup", end);
+                };
+                window.addEventListener("pointermove", move);
+                window.addEventListener("pointerup", end);
+              }}
+            />
+            <div className="query-toolbar">
+              <button
+                className="query-title"
+                onClick={() => setQueryOpen(!queryOpen)}
+                aria-expanded={queryOpen}
+              >
+                <FontAwesomeIcon icon={faCode} /> Cypher{" "}
+                <FontAwesomeIcon
+                  icon={queryOpen ? faChevronDown : faChevronRight}
+                />
+              </button>
+              <span className="query-hint">
+                {result
+                  ? `${result.totalRows.toLocaleString()} rows · ${result.elapsedMs} ms${result.truncated ? " · truncated" : ""}`
+                  : "Read-only · 10 s execution limit"}
+              </span>
+              <kbd>⌘ / Ctrl ↵</kbd>
+              {running ? (
+                <button
+                  className="run-button stop"
+                  onClick={() =>
+                    request("cancel", { requestId: running }).catch((e) =>
+                      setError(String(e)),
+                    )
+                  }
+                >
+                  <FontAwesomeIcon icon={faStop} /> Cancel
+                </button>
+              ) : (
+                <button
+                  className="run-button"
+                  disabled={!!busy || !query.trim()}
+                  onClick={run}
+                >
+                  <FontAwesomeIcon icon={faPlay} /> Run query
+                </button>
+              )}
+            </div>
+            {queryOpen && (
+              <QueryEditor value={query} onChange={setQuery} onRun={run} />
+            )}
+          </section>
+        )}
+      </main>
+      <footer className="footer">
+        <span>
+          <span className={`status-dot ${source ? "connected" : ""}`} />
+          {source
+            ? source.mapping
+              ? "Mapping valid · session uses joins"
+              : "Schema only"
+            : "Ready to open a source"}
+        </span>
+        <span>
+          {source
+            ? `${source.tables.length} tables · ${source.name}`
+            : "Lance + lance-csr"}
+          <span className="footer-divider">|</span>
+          {provider.mode}
+          <span className="footer-divider">|</span>v0.1.0
+        </span>
+      </footer>
+      {openDialog && (
+        <Modal title="Open a source" onClose={() => setOpenDialog(false)}>
+          <p className="muted">
+            Choose a local Lance dataset or a directory of tables.
+          </p>
+          {provider.chooseSource && (
+            <button
+              className="wide primary"
+              onClick={async () => {
+                try {
+                  const path = await provider.chooseSource!();
+                  if (path) await openSource(path);
+                } catch (e) {
+                  setError(String(e));
+                }
+              }}
+            >
+              <FontAwesomeIcon icon={faFolderOpen} /> Choose folder…
+            </button>
+          )}
+          <label className="field-label">Available sources</label>
+          <div className="source-list">
+            {sources?.sources.map((s) => (
+              <button
+                key={s.path}
+                onClick={() => openSource(s.path)}
+                disabled={!!busy}
+              >
+                <FontAwesomeIcon icon={faFolderOpen} />
+                <span>
+                  <strong>{s.name}</strong>
+                  <small>{s.path}</small>
+                </span>
+                <FontAwesomeIcon icon={faArrowRight} />
+              </button>
+            ))}
+          </div>
+          <p className="small muted">
+            Data root: {sources?.root ?? "Connecting…"}
+          </p>
+          <SourcePath onOpen={openSource} busy={!!busy} />
+        </Modal>
+      )}
+      {mappingDialog && source && (
+        <MappingDialog
+          source={source}
+          onClose={() => setMappingDialog(false)}
+          onApply={async (mapping) => {
+            setBusy("Validating mapping");
+            try {
+              const value = await request<Source>("mapping", { mapping });
+              setSource(value);
+              sourceRef.current = value;
+              generation.current++;
+              setRunning(null);
+              setDrafts({});
+              setHiddenTypes([]);
+              setQuery(starterQuery(value.mapping));
+              setMappingDialog(false);
+              setGraph(emptyGraph);
+              setResult(null);
+              setSelection(null);
+            } catch (e) {
+              setError(String(e));
+              throw e;
+            } finally {
+              setBusy("");
+            }
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+import { faDatabase as faDatabaseIcon } from "@fortawesome/free-solid-svg-icons";
+
+function SourcePath({
+  onOpen,
+  busy,
+}: {
+  onOpen: (path: string) => void;
+  busy: boolean;
+}) {
+  const [path, setPath] = useState("");
+  return (
+    <form
+      className="source-path"
+      onSubmit={(e) => {
+        e.preventDefault();
+        onOpen(path);
+      }}
+    >
+      <label className="field-label" htmlFor="source-path">
+        Or enter a path inside the data root
+      </label>
+      <div>
+        <input
+          id="source-path"
+          value={path}
+          onChange={(e) => setPath(e.target.value)}
+          placeholder="/path/to/dataset.lance"
+        />
+        <button disabled={!path || busy}>Open</button>
+      </div>
+    </form>
+  );
+}
+
+function Schema({
+  source,
+  selected,
+  onSelect,
+  onMapping,
+}: {
+  source: Source;
+  selected: Selection;
+  onSelect: (entity: Entity) => void;
+  onMapping: () => void;
+}) {
+  const graph = useMemo(
+    () => schemaGraph(source),
+    [source.sourceId, source.mapping],
+  );
+  if (!source.mapping)
+    return (
+      <div className="schema-raw">
+        <div className="section-heading">
+          <h2>Source tables</h2>
+          <button onClick={onMapping}>Load graph mapping</button>
+        </div>
+        {source.tables.map((table) => (
+          <details key={table.name} className="raw-table">
+            <summary>
+              <FontAwesomeIcon icon={faTable} />
+              {table.name}
+              <span>{table.fields.length} properties</span>
+            </summary>
+            <Fields fields={table.fields} />
+          </details>
+        ))}
+      </div>
+    );
+  const selectedId =
+    selected?.kind === "type"
+      ? schemaNodeId(selected.label)
+      : selected?.kind === "relationship"
+        ? `schema:edge:${selected.label.toLowerCase()}`
+        : null;
+  return (
+    <>
+      <GraphCanvas
+        graph={graph}
+        source={source}
+        selected={selectedId}
+        onSelect={onSelect}
+        schema
+      />
+      <div className="graph-context">
+        <span className="live-dot" />
+        Schema graph<span>·</span>
+        {graph.nodes.length} node types<span>·</span>
+        {graph.edges.length} relationship types
+        <select
+          className="schema-select"
+          aria-label="Inspect schema type"
+          value={selectedId ?? ""}
+          onChange={(event) => {
+            const entity = [...graph.nodes, ...graph.edges].find(
+              (entity) => entity.id === event.target.value,
+            );
+            if (entity) onSelect(entity);
+          }}
+        >
+          <option value="">Inspect a type…</option>
+          <optgroup label="Node types">
+            {graph.nodes.map((node) => (
+              <option key={node.id} value={node.id}>
+                {node.label}
+              </option>
+            ))}
+          </optgroup>
+          <optgroup label="Relationship types">
+            {graph.edges.map((edge) => (
+              <option key={edge.id} value={edge.id}>
+                {edge.label}
+              </option>
+            ))}
+          </optgroup>
+        </select>
+      </div>
+    </>
+  );
+}
+
+function RelationshipInspector({
+  source,
+  label,
+}: {
+  source: Source;
+  label: string;
+}) {
+  const edge = source.mapping!.edges.find((edge) => edge.label === label)!;
+  const table = source.tables.find((table) => table.name === edge.table)!;
+  return (
+    <>
+      <div className="inspector-identity">
+        <span className="entity-icon">
+          <FontAwesomeIcon icon={faArrowRight} />
+        </span>
+        <div>
+          <h2>{edge.label}</h2>
+          <p>
+            {edge.sourceType} → {edge.targetType}
+          </p>
+        </div>
+      </div>
+      <p className="small muted">
+        {edge.table} · key: {edge.key}
+      </p>
+      <p className="small muted">
+        Endpoints: {edge.source} → {edge.target}
+      </p>
+      <Fields fields={table.fields} />
+    </>
+  );
+}
+
+function TypeInspector({
+  source,
+  label,
+  onChange,
+  onReset,
+  saveStatus,
+}: {
+  source: Source;
+  label: string;
+  onChange: (style: Appearance) => void;
+  onReset: () => void;
+  saveStatus: string;
+}) {
+  const node = source.mapping!.nodes.find((n) => n.label === label)!;
+  const table = source.tables.find((t) => t.name === node.table)!;
+  const style = typeStyle(source, label);
+  const [search, setSearch] = useState("");
+  const [iconLimit, setIconLimit] = useState(24);
+  const matches = Object.entries(icons).filter(([name]) =>
+    name.includes(search.trim().toLowerCase().replaceAll(" ", "-")),
+  );
+  return (
+    <>
+      <div className="inspector-identity">
+        <span
+          className="entity-icon"
+          style={{ color: style.color, background: style.color + "18" }}
+        >
+          <FontAwesomeIcon icon={iconFor(style.icon)} />
+        </span>
+        <div>
+          <h2>{label}</h2>
+          <p>
+            {node.table} · key: {node.key}
+          </p>
+        </div>
+      </div>
+      <details open className="inspector-section">
+        <summary>
+          Properties <span>{table.fields.length}</span>
+        </summary>
+        <Fields fields={table.fields} />
+      </details>
+      <details className="inspector-section appearance-section">
+        <summary>
+          <FontAwesomeIcon icon={faSliders} /> Appearance
+        </summary>
+        <p className="small muted">
+          Applies to every {label} node across graph views.
+        </p>
+        <label className="field-label" htmlFor="icon-search">
+          Icon{" "}
+          <span>{Object.keys(icons).length.toLocaleString()} Free icons</span>
+        </label>
+        <div className="search-box">
+          <FontAwesomeIcon icon={faMagnifyingGlass} />
+          <input
+            id="icon-search"
+            placeholder="Find an icon"
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setIconLimit(24);
+            }}
+          />
+        </div>
+        <div className="icon-picker">
+          {matches.slice(0, iconLimit).map(([name, icon]) => (
+            <button
+              key={name}
+              title={name}
+              aria-label={`Use ${name} icon`}
+              aria-pressed={iconFor(style.icon).iconName === name}
+              className={
+                iconFor(style.icon).iconName === name ? "selected" : ""
+              }
+              onClick={() => onChange({ ...style, icon: `solid:${name}` })}
+            >
+              <FontAwesomeIcon icon={icon} />
+            </button>
+          ))}
+        </div>
+        {matches.length > iconLimit && (
+          <button
+            className="more-icons"
+            onClick={() => setIconLimit((limit) => limit + 24)}
+          >
+            Show more · {matches.length - iconLimit} remaining
+          </button>
+        )}
+        {!matches.length && <p className="small muted">No matching icons.</p>}
+        <label className="field-label">Color</label>
+        <div className="color-picker">
+          {palette.map((color) => (
+            <button
+              key={color}
+              aria-label={`Use color ${color}`}
+              aria-pressed={style.color === color}
+              style={{ backgroundColor: color }}
+              onClick={() => onChange({ ...style, color })}
+            >
+              {style.color === color && <FontAwesomeIcon icon={faCheck} />}
+            </button>
+          ))}
+          <input
+            aria-label="Custom node color"
+            type="color"
+            value={style.color}
+            onChange={(e) => onChange({ ...style, color: e.target.value })}
+          />
+        </div>
+        <label className="field-label" htmlFor="node-size">
+          Node size <span>{style.size}px radius</span>
+        </label>
+        <input
+          id="node-size"
+          aria-label="Node size"
+          type="range"
+          min="5"
+          max="24"
+          value={style.size}
+          onChange={(e) => onChange({ ...style, size: Number(e.target.value) })}
+        />
+        <div className="range-labels">
+          <span>Small</span>
+          <span>Large</span>
+        </div>
+        <label className="field-label" htmlFor="display-property">
+          Display name
+        </label>
+        <select
+          id="display-property"
+          value={style.display ?? ""}
+          onChange={(e) =>
+            onChange({ ...style, display: e.target.value || null })
+          }
+        >
+          <option value="">Type + ID</option>
+          {table.fields
+            .filter((f) => !f.children.length)
+            .map((f) => (
+              <option key={f.name}>{f.name}</option>
+            ))}
+        </select>
+        <div className="save-row">
+          <span role="status">{saveStatus || "Saved per workspace"}</span>
+          <button onClick={onReset}>Reset type</button>
+          {saveStatus.startsWith("Unsaved") && (
+            <button onClick={() => onChange(style)}>Retry</button>
+          )}
+        </div>
+      </details>
+    </>
+  );
+}
+
+function EntityInspector({
+  entity,
+  source,
+}: {
+  entity: Entity;
+  source: Source;
+}) {
+  const fields =
+    source.tables.find((t) => t.name === entity.table)?.fields ?? [];
+  const style = typeStyle(source, entity.label);
+  return (
+    <>
+      <div className="inspector-identity">
+        <span
+          className="entity-icon"
+          style={{ color: style.color, background: style.color + "18" }}
+        >
+          <FontAwesomeIcon
+            icon={entity.source ? faArrowRight : iconFor(style.icon)}
+          />
+        </span>
+        <div>
+          <span className="type-tag">{entity.label}</span>
+          <h2>{entity.source ? entity.label : entityName(entity, source)}</h2>
+        </div>
+      </div>
+      <div className="source-context">
+        <FontAwesomeIcon icon={faTable} />
+        {entity.table}
+        <span>ID {String(entity.key)}</span>
+      </div>
+      <div className="property-list">
+        {Object.entries(entity.properties).map(([key, value]) => (
+          <div className="property" key={key}>
+            <div className="property-key">
+              <strong>{key}</strong>
+              <code>
+                {fields.find((f) => f.name === key)?.dataType ?? "Value"}
+              </code>
+              <Copy value={value} />
+            </div>
+            <ValueView value={value} />
+          </div>
+        ))}
+      </div>
+    </>
+  );
+}
+function Copy({ value }: { value: Value }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      className="copy"
+      aria-label="Copy value"
+      title={copied ? "Copied" : "Copy value"}
+      onClick={() => {
+        navigator.clipboard
+          .writeText(
+            typeof value === "string" ? value : JSON.stringify(value, null, 2),
+          )
+          .then(() => {
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1200);
+          })
+          .catch(() => setCopied(false));
+      }}
+    >
+      <FontAwesomeIcon icon={copied ? faCheck : faCopy} />
+    </button>
+  );
+}
+function ValueView({ value }: { value: Value }) {
+  if (value === null) return <span className="null-value">null</span>;
+  if (typeof value !== "object")
+    return <span className="property-value">{String(value)}</span>;
+  const entries = Object.entries(value);
+  return (
+    <details className="nested-value">
+      <summary>
+        {Array.isArray(value)
+          ? `${value.length} items`
+          : `${entries.length} fields`}
+      </summary>
+      {entries.slice(0, 100).map(([key, v]) => (
+        <div key={key}>
+          <small>{key}</small>
+          <ValueView value={v} />
+        </div>
+      ))}
+      {entries.length > 100 && <span>First 100 entries shown</span>}
+    </details>
+  );
+}
+function Fields({ fields }: { fields: Field[] }) {
+  return (
+    <div className="field-list">
+      {fields.map((f) => (
+        <div className="schema-field" key={f.name}>
+          <div>
+            <strong>{f.name}</strong>
+            <code>
+              {f.dataType}
+              {f.nullable ? " · nullable" : ""}
+            </code>
+          </div>
+          {f.children.length > 0 && (
+            <details>
+              <summary>Nested fields</summary>
+              <Fields fields={f.children} />
+            </details>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Results({
+  source,
+  result,
+  graph,
+  page,
+  onPage,
+  onSelect,
+}: {
+  source: Source;
+  result: QueryResult | null;
+  graph: Graph;
+  page: number;
+  onPage: (page: number) => void;
+  onSelect: (e: Entity) => void;
+}) {
+  const [kind, setKind] = useState<"records" | "nodes" | "edges">(
+    result ? "records" : "nodes",
+  );
+  const entities = kind === "nodes" ? graph.nodes : graph.edges;
+  const tabs = (
+    <div className="result-tabs">
+      {result && (
+        <button
+          className={kind === "records" ? "selected" : ""}
+          onClick={() => setKind("records")}
+        >
+          Records · {result.totalRows}
+        </button>
+      )}
+      {graph.nodes.length > 0 && (
+        <>
+          <button
+            className={kind === "nodes" ? "selected" : ""}
+            onClick={() => setKind("nodes")}
+          >
+            Nodes · {graph.nodes.length}
+          </button>
+          <button
+            className={kind === "edges" ? "selected" : ""}
+            onClick={() => setKind("edges")}
+          >
+            Relationships · {graph.edges.length}
+          </button>
+        </>
+      )}
+    </div>
+  );
+  if (!result || (kind !== "records" && graph.nodes.length > 0))
+    return (
+      <div className="results">
+        {tabs}
+        <div className="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Type</th>
+                <th>Source table</th>
+                <th>ID</th>
+              </tr>
+            </thead>
+            <tbody>
+              {entities.map((n) => (
+                <tr key={n.id}>
+                  <td>
+                    <button onClick={() => onSelect(n)}>
+                      {n.source ? n.label : entityName(n, source)}
+                    </button>
+                  </td>
+                  <td>{n.label}</td>
+                  <td>{n.table}</td>
+                  <td>{String(n.key)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {!entities.length && (
+            <p className="muted padded">No {kind} in this view.</p>
+          )}
+        </div>
+      </div>
+    );
+  return (
+    <div className="results">
+      {tabs}
+      <div className="result-summary">
+        {result.totalRows.toLocaleString()} rows retained
+        {result.truncated ? " · result limit reached" : ""}
+        <span>{result.elapsedMs} ms</span>
+      </div>
+      <div className="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              {result.fields.map((f) => (
+                <th key={f.name}>
+                  {f.name}
+                  <small>{f.dataType}</small>
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {result.rows.map((row, i) => (
+              <tr key={i}>
+                {result.fields.map((f) => (
+                  <td key={f.name}>
+                    <ValueView value={row[f.name] ?? null} />
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="pagination">
+        <span>
+          Rows {result.totalRows ? page * 100 + 1 : 0}–
+          {Math.min((page + 1) * 100, result.totalRows)} of {result.totalRows}
+        </span>
+        <button disabled={page === 0} onClick={() => onPage(page - 1)}>
+          Previous
+        </button>
+        <button
+          disabled={(page + 1) * 100 >= result.totalRows}
+          onClick={() => onPage(page + 1)}
+        >
+          Next
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function Modal({
+  title,
+  onClose,
+  children,
+}: {
+  title: string;
+  onClose: () => void;
+  children: React.ReactNode;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    ref.current?.showModal();
+    return () => ref.current?.close();
+  }, []);
+  return (
+    <dialog ref={ref} className="modal" onCancel={onClose}>
+      <div className="modal-heading">
+        <h2>{title}</h2>
+        <button aria-label="Close dialog" onClick={onClose}>
+          <FontAwesomeIcon icon={faXmark} />
+        </button>
+      </div>
+      {children}
+    </dialog>
+  );
+}
+
+function MappingDialog({
+  source,
+  onClose,
+  onApply,
+}: {
+  source: Source;
+  onClose: () => void;
+  onApply: (mapping: Mapping) => Promise<void>;
+}) {
+  const [text, setText] = useState(
+      JSON.stringify(
+        source.mapping ?? { version: 1, nodes: [], edges: [] },
+        null,
+        2,
+      ),
+    ),
+    [error, setError] = useState(""),
+    [busy, setBusy] = useState(false);
+  return (
+    <Modal title="Graph mapping" onClose={onClose}>
+      <p className="muted">
+        Explicitly map table keys and relationship endpoints. Validation checks
+        real source data before saving.
+      </p>
+      <label className="field-label" htmlFor="mapping-file">
+        Import descriptor
+      </label>
+      <input
+        id="mapping-file"
+        type="file"
+        accept=".json,application/json"
+        onChange={async (e) => {
+          const file = e.target.files?.[0];
+          if (file) setText(await file.text());
+        }}
+      />
+      <details className="mapping-editor" open>
+        <summary>Mapping JSON</summary>
+        <textarea
+          aria-label="Graph mapping JSON"
+          spellCheck={false}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+        />
+      </details>
+      {error && (
+        <p role="alert" className="form-error">
+          {error}
+        </p>
+      )}
+      <div className="dialog-actions">
+        <button onClick={onClose}>Cancel</button>
+        <button
+          className="primary"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            setError("");
+            try {
+              await onApply(JSON.parse(text) as Mapping);
+            } catch (e) {
+              setError(String(e));
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          {busy ? "Validating…" : "Validate and save"}
+        </button>
+      </div>
+    </Modal>
+  );
+}

@@ -1,0 +1,313 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import ForceGraph from "react-force-graph-2d";
+import type {
+  ForceGraphMethods,
+  NodeObject,
+  LinkObject,
+} from "react-force-graph-2d";
+import type { Entity, Graph, Source } from "./types";
+import { entityName, iconFor, typeStyle } from "./appearance";
+import { forceCollide } from "d3-force-3d";
+import { graphData } from "./graph-data";
+import { layouts, layoutPositions } from "./layouts";
+import type { Layout } from "./layouts";
+import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import { faLayerGroup } from "@fortawesome/free-solid-svg-icons";
+
+type Node = NodeObject & Entity;
+type Link = LinkObject<Node> & { entity: Entity };
+/** Graph canvas with direction arrows, fit and persistent drag positions. */
+export function GraphCanvas({
+  graph,
+  source,
+  selected,
+  onSelect,
+  schema = false,
+}: {
+  graph: Graph;
+  source: Source;
+  selected: string | null;
+  onSelect: (entity: Entity) => void;
+  schema?: boolean;
+}) {
+  const container = useRef<HTMLDivElement>(null);
+  const api = useRef<ForceGraphMethods<Node, Link> | undefined>(undefined);
+  const dragged = useRef(false);
+  const initiallyFitted = useRef(false);
+  const lastFit = useRef(0);
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  const positions = useRef<
+    Record<string, Record<string, { x: number; y: number }>>
+  >({});
+  const scope =
+    source.sourceId +
+    source.tables.map((t) => `${t.name}:${t.version}`).join("|") +
+    (schema ? ":schema" : ":explore");
+  const [layout, setLayout] = useState<Layout>(() => {
+    try {
+      const saved = localStorage.getItem(
+        `graph-layout-mode:${scope}`,
+      ) as Layout;
+      return layouts.includes(saved) ? saved : "force";
+    } catch {
+      return "force";
+    }
+  });
+  const positionScope = `${scope}:${layout}`;
+  if (!positions.current[positionScope]) {
+    try {
+      positions.current[positionScope] = JSON.parse(
+        localStorage.getItem(`graph-layout:${positionScope}`) ?? "{}",
+      );
+    } catch {
+      positions.current[positionScope] = {};
+    }
+  }
+  const data = useMemo(
+    () =>
+      graphData(
+        graph,
+        layout === "force"
+          ? (positions.current[positionScope] ?? {})
+          : layoutPositions(graph, layout),
+      ),
+    [graph, positionScope, layout],
+  );
+  const styleRef = useRef(source);
+  styleRef.current = source;
+  const paths = useRef(new Map<string, Path2D>());
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  useEffect(() => {
+    dragged.current = false;
+    const observer = new ResizeObserver(([entry]) =>
+      setSize({
+        width: entry.contentRect.width,
+        height: entry.contentRect.height,
+      }),
+    );
+    if (container.current) observer.observe(container.current);
+    return () => observer.disconnect();
+  }, []);
+  useEffect(() => {
+    initiallyFitted.current = false;
+    const frame = requestAnimationFrame(() => api.current?.zoomToFit(0, 70));
+    return () => cancelAnimationFrame(frame);
+  }, [data, size.width, size.height, reduced]);
+  useEffect(() => {
+    api.current?.d3Force(
+      "collide",
+      forceCollide<Node>(
+        (node) => typeStyle(styleRef.current, node.label).size + 8,
+      ),
+    );
+    api.current?.d3ReheatSimulation();
+  }, [data, source.workspace.appearance, size.width, size.height]);
+  return (
+    <div className="graph-canvas" ref={container}>
+      {size.width > 0 && size.height > 0 && (
+        <ForceGraph<Node, Link>
+          ref={api}
+          width={size.width}
+          height={size.height}
+          graphData={data}
+          backgroundColor="#101319"
+          nodeId="id"
+          nodeLabel={(n) => (schema ? n.label : entityName(n, source))}
+          nodeVal={(n) => typeStyle(source, n.label).size ** 2}
+          linkLabel={(l) => l.entity.label}
+          linkColor={(l) => (selected === l.entity.id ? "#e9f0ff" : "#425266")}
+          linkWidth={(l) => (selected === l.entity.id ? 2.5 : 1.2)}
+          linkDirectionalArrowLength={5}
+          linkDirectionalArrowRelPos={0.85}
+          linkCurvature={(l) =>
+            l.entity.source === l.entity.target
+              ? 0.5
+              : layout === "chord"
+                ? 0.35
+                : 0.12
+          }
+          warmupTicks={layout !== "force" ? 0 : reduced ? 80 : 40}
+          cooldownTicks={layout !== "force" ? 0 : reduced ? 0 : 100}
+          onEngineTick={() => {
+            if (
+              !dragged.current &&
+              !initiallyFitted.current &&
+              performance.now() - lastFit.current > 50
+            ) {
+              api.current?.zoomToFit(0, 70);
+              lastFit.current = performance.now();
+            }
+          }}
+          onEngineStop={() => {
+            if (!dragged.current) api.current?.zoomToFit(0, 70);
+            initiallyFitted.current = true;
+          }}
+          onNodeDrag={() => {
+            dragged.current = true;
+          }}
+          onNodeClick={(n) => onSelect(n)}
+          onLinkClick={(l) => onSelect(l.entity)}
+          onNodeDragEnd={(n) => {
+            if (n.x !== undefined && n.y !== undefined) {
+              n.fx = n.x;
+              n.fy = n.y;
+              positions.current[positionScope] ??= {};
+              positions.current[positionScope][n.id] = { x: n.x, y: n.y };
+              try {
+                localStorage.setItem(
+                  `graph-layout:${positionScope}`,
+                  JSON.stringify(positions.current[positionScope]),
+                );
+              } catch {
+                /* Layout is optional when browser storage is unavailable. */
+              }
+            }
+          }}
+          nodeCanvasObject={(n, ctx, scale) => {
+            const style = typeStyle(styleRef.current, n.label);
+            const x = n.x ?? 0,
+              y = n.y ?? 0,
+              r = style.size;
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(x, y, r, 0, Math.PI * 2);
+            ctx.fillStyle = style.color;
+            ctx.fill();
+            if (selected === n.id) {
+              ctx.strokeStyle = "#ffffff";
+              ctx.lineWidth = 2 / scale;
+              ctx.stroke();
+              ctx.beginPath();
+              ctx.arc(x, y, r + 5 / scale, 0, Math.PI * 2);
+              ctx.strokeStyle = style.color;
+              ctx.stroke();
+            }
+            const icon = iconFor(style.icon);
+            const [w, h, , , path] = icon.icon;
+            const key = icon.iconName;
+            if (!paths.current.has(key))
+              paths.current.set(
+                key,
+                new Path2D(Array.isArray(path) ? path.join(" ") : path),
+              );
+            const factor = (r * 1.13) / Math.max(w, h);
+            ctx.translate(x - (w * factor) / 2, y - (h * factor) / 2);
+            ctx.scale(factor, factor);
+            ctx.fillStyle = "#101319";
+            ctx.fill(paths.current.get(key)!);
+            ctx.restore();
+            if (scale > 0.55 || selected === n.id) {
+              ctx.save();
+              ctx.font = `${Math.max(3, 11 / scale)}px Inter, system-ui`;
+              ctx.textAlign = "center";
+              ctx.fillStyle = selected === n.id ? "#ffffff" : "#b8c4d6";
+              const label = schema ? n.label : entityName(n, source);
+              ctx.fillText(
+                label.length > 28 ? label.slice(0, 27) + "…" : label,
+                x,
+                y + r + 13 / scale,
+              );
+              ctx.restore();
+            }
+          }}
+          nodePointerAreaPaint={(n, color, ctx) => {
+            ctx.fillStyle = color;
+            ctx.beginPath();
+            ctx.arc(
+              n.x ?? 0,
+              n.y ?? 0,
+              typeStyle(source, n.label).size + 3,
+              0,
+              2 * Math.PI,
+            );
+            ctx.fill();
+          }}
+          linkCanvasObjectMode={() => "after"}
+          linkCanvasObject={(l, ctx, scale) => {
+            if (scale < 0.85) return;
+            const a = l.source as Node,
+              b = l.target as Node;
+            if (a.x === undefined || b.x === undefined) return;
+            ctx.save();
+            ctx.font = `${9 / scale}px system-ui`;
+            ctx.fillStyle = "#8493a8";
+            ctx.textAlign = "center";
+            ctx.fillText(
+              l.entity.label,
+              l.entity.source === l.entity.target
+                ? a.x + typeStyle(source, a.label).size + 30
+                : (a.x + b.x) / 2,
+              l.entity.source === l.entity.target
+                ? (a.y ?? 0) - typeStyle(source, a.label).size - 20
+                : ((a.y ?? 0) + (b.y ?? 0)) / 2 -
+                    (layout === "sequence" ? 32 : 5) / scale,
+            );
+            ctx.restore();
+          }}
+        />
+      )}
+      <div className="canvas-controls">
+        <details className="layout-picker">
+          <summary title="Graph layout" aria-label="Graph layout">
+            <FontAwesomeIcon icon={faLayerGroup} />
+          </summary>
+          <div>
+            <span className="sidebar-label">LAYOUT</span>
+            {layouts.map((option) => (
+              <button
+                key={option}
+                aria-label={`${option[0].toUpperCase() + option.slice(1)} layout`}
+                aria-pressed={layout === option}
+                onClick={(event) => {
+                  setLayout(option);
+                  try {
+                    localStorage.setItem(`graph-layout-mode:${scope}`, option);
+                  } catch {}
+                  event.currentTarget
+                    .closest("details")
+                    ?.removeAttribute("open");
+                }}
+              >
+                <strong>{option[0].toUpperCase() + option.slice(1)}</strong>
+                <small>
+                  {option === "force"
+                    ? "Follow natural connections"
+                    : option === "tree"
+                      ? "Arrange a spanning forest"
+                      : option === "sequence"
+                        ? "Arrange in result order"
+                        : "Arrange around a circle"}
+                </small>
+              </button>
+            ))}
+          </div>
+        </details>
+        <button
+          title="Fit graph"
+          aria-label="Fit graph"
+          onClick={() => api.current?.zoomToFit(reduced ? 0 : 300, 70)}
+        >
+          ⌖
+        </button>
+        <button
+          title="Zoom in"
+          aria-label="Zoom in"
+          onClick={() =>
+            api.current?.zoom((api.current.zoom() ?? 1) * 1.3, 200)
+          }
+        >
+          +
+        </button>
+        <button
+          title="Zoom out"
+          aria-label="Zoom out"
+          onClick={() =>
+            api.current?.zoom((api.current.zoom() ?? 1) / 1.3, 200)
+          }
+        >
+          −
+        </button>
+      </div>
+    </div>
+  );
+}

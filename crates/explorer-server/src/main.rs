@@ -1,0 +1,108 @@
+//! Same-origin loopback host for the shared React explorer.
+use axum::{
+    extract::{DefaultBodyLimit, State},
+    http::{HeaderMap, StatusCode},
+    response::IntoResponse,
+    routing::{get, post},
+    Json, Router,
+};
+use explorer_core::Service;
+use serde_json::{json, Value};
+use std::{path::PathBuf, sync::Arc};
+use tower_http::services::ServeDir;
+
+struct App {
+    service: Service,
+    token: String,
+    host: String,
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    if std::env::args().any(|a| a == "--query-worker") {
+        return explorer_core::query::worker_main().await;
+    }
+    let root =
+        PathBuf::from(std::env::var("GRAPH_EXPLORER_ROOT").unwrap_or(".runtime/data".into()));
+    if std::env::args().any(|a| a == "--generate-demo") {
+        explorer_core::fixture::generate(&root.join("demo")).await?;
+        println!("Demo ready: {}", root.join("demo").display());
+        return Ok(());
+    }
+    let config = PathBuf::from(std::env::var("GRAPH_EXPLORER_CONFIG").unwrap_or_else(|_| {
+        format!(
+            "{}/.config/hdc-graph-explorer",
+            std::env::var("HOME").unwrap_or(".".into())
+        )
+    }));
+    let port = std::env::var("GRAPH_EXPLORER_PORT").unwrap_or("3917".into());
+    let host = format!("127.0.0.1:{port}");
+    let app = Arc::new(App {
+        service: Service::new(root, config)?,
+        token: uuid::Uuid::new_v4().to_string(),
+        host: host.clone(),
+    });
+    let routes = Router::new()
+        .route(
+            "/api/health",
+            get(|| async { Json(json!({"status":"ok","version":env!("CARGO_PKG_VERSION")})) }),
+        )
+        .route("/api/session", get(session))
+        .route("/api/rpc", post(rpc))
+        .layer(DefaultBodyLimit::max(1024 * 1024))
+        .fallback_service(ServeDir::new("dist").append_index_html_on_directories(true))
+        .with_state(app);
+    let listener = tokio::net::TcpListener::bind(&host).await?;
+    println!("Graph Explorer ready at http://{host}");
+    axum::serve(listener, routes)
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
+        .await?;
+    Ok(())
+}
+
+fn allowed(headers: &HeaderMap, app: &App) -> bool {
+    let host = headers.get("host").and_then(|v| v.to_str().ok());
+    let origin = headers.get("origin").and_then(|v| v.to_str().ok());
+    let expected = format!("http://{}", app.host);
+    host == Some(app.host.as_str()) && origin.is_none_or(|o| o == expected)
+}
+
+async fn session(State(app): State<Arc<App>>, headers: HeaderMap) -> impl IntoResponse {
+    if !allowed(&headers, &app) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({"error":"Origin not allowed"})),
+        );
+    }
+    (
+        StatusCode::OK,
+        Json(json!({"token":app.token,"root":app.service.root})),
+    )
+}
+
+async fn rpc(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Json(request): Json<Value>,
+) -> impl IntoResponse {
+    if !allowed(&headers, &app)
+        || headers
+            .get("x-explorer-token")
+            .and_then(|v| v.to_str().ok())
+            != Some(app.token.as_str())
+    {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({"error":"Session credential or origin is invalid"})),
+        );
+    }
+    match app.service.dispatch(request).await {
+        Ok(value) => (StatusCode::OK, Json(value)),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error":format!("{e:#}")})),
+        ),
+    }
+}

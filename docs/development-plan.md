@@ -1,10 +1,24 @@
 # Tauri and Chrome graph explorer development plan
 
-Updated: October 28, 2026. Status: proposed implementation plan. Delivery owner: David Hughes. Requirements review: David, Ryan and Prashanth, as requested in the internal tracking issue. Milestones below are exit gates, not delivery-date commitments.
+Updated: October 28, 2026. Status: v0.1 implemented on the implementation feature branch, with qualification limits below. Delivery owner: David Hughes. David authorized implementation on October 28; broader review by Ryan and Prashanth remains available through the internal tracking issue. Milestones below describe the development sequence, not delivery-date commitments.
 
 Build one React graph exploration interface that runs inside Tauri and in Chrome. Both hosts use the same Rust application service and `lance-csr` engine. Users open a supported Lance source, understand its schema, explore a bounded graph, run read-only Cypher, and inspect results. Node-type appearance is configured in the schema view and reused throughout the explorer.
 
 Font Awesome Free is confirmed.
+
+## Implemented scope and remaining qualification
+
+The shared React explorer runs through both a native Tauri provider and a real Rust HTTP provider in Chrome. Source metadata, mapping validation, bounded connected samples, Cypher graph/table results, selected-entity properties, exact keys, atomic appearance persistence and source isolation are implemented. Schema inspection is itself a graph using the same canvas. Both canvases expose Force, Tree, Sequence and Chord layouts beside fit/zoom controls. Table exploration has an explicit Back to graph action. The searchable icon catalog contains all 1,422 icons in the pinned Font Awesome Free Solid package, initially revealing 24 choices.
+
+The adopted discovery contract is a version-1 `graph-explorer.json` descriptor or a validated application workspace mapping. It identifies graph semantics; it does not claim an existing persisted CSR. Query sessions use bounded Arrow snapshots and the pinned `lance-csr` join engine. Stable node/edge keys, table versions, parser-based projection provenance and typed path records resolve the identity/result questions without an upstream engine refactor.
+
+The initial source guard is 10,000 mapped rows / 64 MiB of source Arrow buffers, with one graph role per table. Queries run in disposable processes, with one active query, cancellation, a 10-second deadline and bounded retained/paged output. These controls isolate failures but do not establish a hard RSS quota. Multiple UNWIND clauses are explicitly rejected after a stress probe exposed an upstream panic in that shape. See the README for all supported layouts, limits and operations.
+
+Validation on October 28 used macOS 26.6.2 arm64, Chrome 156.0.8078.48, Rust 1.94.0 and Node 23.9.0. Six frontend contract tests and three real Lance integration tests pass. The HTTP smoke suite covers credentials/origin/path scope, graph inspection, entity/scalar results, paging caps, read-only queries, real worker cancellation, error recovery and unchanged source checksums. Strict workspace Clippy checks pass. The native app bundle builds and opens; native Cypher returned the expected 24-node/26-edge KNOWS graph from the generated demo. That single demo query reported 55 ms and is descriptive only.
+
+Visual checks in Chrome and the native app cover schema/data graphs, tree/sequence layouts, contextual property types, query results and returning from tables. Saving a catalog icon and node radius in Tauri and reopening the source in Chrome restored the same settings. The demo and unrelated-layout tests use actual Lance tables; the [fixture manifest](../fixtures/manifest.json) records regeneration and input provenance.
+
+Remaining qualification: a full automated UI matrix, macOS versions other than the tested host, Windows/Linux, signed/notarized distribution, broad query/performance capacity, hard memory quotas, clean-checkout startup without author build caches, and independent teammate access/reproduction. No merge, PR, deployment, or reviewer notifications are part of this implementation.
 
 ## Product decisions
 
@@ -32,7 +46,7 @@ Planning inspected `lance-csr` at `dbb8e9fa1dcf0b87daa0700fa0795127e604b2d8`. Th
 - Whole-node projection expands configured properties, while [rich paths](https://github.com/hyperdimensionalcomputingai/lance-csr/blob/dbb8e9fa1dcf0b87daa0700fa0795127e604b2d8/docs/cypher.md) have an Arrow struct representation. Rich paths can materialize participating tables and carry query-local relationship identities. Neither arbitrary result-column names nor those relationship IDs establish durable graph identity.
 - The [Rust usage contract](https://github.com/hyperdimensionalcomputingai/lance-csr/blob/dbb8e9fa1dcf0b87daa0700fa0795127e604b2d8/docs/rust.md) supports streamed results and cooperative deadlines, but joins, sorts and aggregates can buffer. Engine construction can scan endpoint statistics even without CSR. A small canvas limit therefore does not establish bounded backend memory or startup cost.
 
-**Resolve during milestone 0:** the issue describes detecting an existing graph index and excludes index creation. The proposed application contract accepts a saved graph descriptor, reports mapping validity separately from acceleration state, and starts a bounded query session explicitly. It never writes a persistent index. Confirm this interpretation with the issue reviewers before implementation expands. If an existing persisted index is mandatory, identifying and supporting its format is a blocking dependency.
+The implementation adopts the saved-descriptor interpretation under David's implementation authorization: mapping validity is reported separately from acceleration, and no persistent index is created. Supporting an externally persisted CSR format remains a future compatibility task requiring a specified format.
 
 ## Progressive reveal and the main journey
 
@@ -176,7 +190,7 @@ Use Chrome end-to-end tests against the real local service, plus native Tauri in
 
 Record cold/warm startup, first useful graph, query latency, peak backend memory, transferred bytes and interaction responsiveness on named hardware/dataset sizes. Tune provisional limits using those measurements. Cancel must make the UI immediately responsive; verify backend work actually stops or record/restrict noninterruptible operations. Confirm read-only operation by comparing source versions and file inventories/checksums before and after the journey.
 
-Planned commands: `just start` prepares dependencies/configuration and starts desktop; `just start web` prepares the same core plus local web service and reports the Chrome URL; `just test`, `just lint`, `just build`, and `just stop` cover applicable workflows. Repeated startup preserves data/configuration and safely reuses dependencies. The README will document unavoidable host prerequisites, credentials, generated data and exact platform qualification. These commands do not exist yet in this planning-only repository.
+Implemented commands: `just start` prepares dependencies/configuration and starts desktop; `just start web` prepares the same core plus local web service and reports the Chrome URL; `just test`, `just lint`, `just build`, `just smoke` and `just stop` cover validation and lifecycle. Repeated startup preserves data/configuration and recognizes its running process. The README documents host prerequisites, generated data and qualification limits.
 
 Before delivery, run documented startup and validation from a clean checkout on the exact proposed revision. A teammate must obtain or deterministically regenerate every needed dataset without David's paths/caches. No hosted CI is required. Any later PR or merge needs the workspace remote-team reproducibility assessment; this plan does not authorize a merge or deployment.
 
@@ -184,4 +198,4 @@ Before delivery, run documented startup and validation from a clean checkout on 
 
 Defer graph/property writes, source-schema migrations, persistent index creation, 3D, analytics/Graph500, LLM features, Vortex, production cloud authentication and complex version comparison. Query history, schema autocomplete, interactive neighbor expansion and image export are later enhancements. Keep the provider boundary suitable for embedding without adding a universal storage layer.
 
-Milestone 0 must settle the descriptor/index interpretation, named initial dataset and mapping format, stable relationship identity, exact result metadata available from the selected engine, enforceable resource bounds, and initial OS distribution/signing scope. All requested schema/appearance features and live Chrome support are in v0.1; these open decisions affect their implementation, not whether they are included.
+The contracts above settle the initial implementation choices. Remaining work expands qualification and distribution rather than adding the requested schema/appearance features or live Chrome support, which are included in v0.1.
