@@ -18,7 +18,9 @@ Validation on October 28 used macOS 26.6.2 arm64, Chrome 156.0.8078.48, Rust 1.9
 
 Visual checks in Chrome and the native app cover schema/data graphs, tree/sequence layouts, contextual property types, query results and returning from tables. Saving a catalog icon and node radius in Tauri and reopening the source in Chrome restored the same settings. The demo and unrelated-layout tests use actual Lance tables; the [fixture manifest](../fixtures/manifest.json) records regeneration and input provenance.
 
-Remaining qualification: a full automated UI matrix, macOS versions other than the tested host, Windows/Linux, signed/notarized distribution, broad query/performance capacity, hard memory quotas, clean-checkout startup without author build caches, and independent teammate access/reproduction. No merge, PR, deployment, or reviewer notifications are part of this implementation.
+Clean-source startup also passed at code revision `f662f76`: a separate source archive used empty npm and Cargo caches, a new build directory, fresh data and a separate workspace directory. `just start web` downloaded locked dependencies, compiled the Rust service (4 minutes 10 seconds on this host), generated its own Lance demo and served the UI on a separate loopback port. Repeat startup recognized the existing process. The complete HTTP/query smoke suite then passed from that copy, including source checksums and cancellation; its temporary runtime was stopped. The regular `just start` desktop command also reached its readiness signal. Native table-based keyboard selection opened the node inspector with nested fields, nulls and the exact `9007199254740993` value.
+
+Remaining qualification: a full automated UI matrix, macOS versions other than the tested host, Windows/Linux, signed/notarized distribution, broad query/performance capacity, hard memory quotas, and independent teammate access/reproduction. No merge, PR, deployment, or reviewer notifications are part of this implementation.
 
 ## Product decisions
 
