@@ -49,6 +49,14 @@ export interface Workspace {
   queryParameters?: QueryParameters;
   savedQueries?: SavedQuery[];
   layouts?: Partial<Record<"schema" | "explore", import("./layouts").Layout>>;
+  etlLink?: {
+    installationId: string;
+    projectId: string;
+    publicationId: string;
+    dataRoot: string;
+    manifestPath: string;
+    follow: boolean;
+  };
 }
 export interface QueryParameter {
   type: "integer" | "number" | "string" | "boolean" | "null";
@@ -128,6 +136,8 @@ export interface Source {
   workspace: Workspace;
   diagnostic: string | null;
   project?: ProjectInfo | null;
+  publishedTables?: Table[] | null;
+  sampleScope?: string | null;
 }
 export interface Entity {
   id: string;

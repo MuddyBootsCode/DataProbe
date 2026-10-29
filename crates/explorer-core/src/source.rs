@@ -51,6 +51,12 @@ pub(crate) async fn open_with_workspace(
     config: &Path,
     workspace: Option<Workspace>,
 ) -> Result<Source> {
+    if let Some(workspace) = workspace
+        .as_ref()
+        .filter(|workspace| workspace.etl_link.is_some())
+    {
+        return crate::etl::open_linked(config, workspace.clone()).await;
+    }
     let path = contained(root, path)?;
     ensure!(
         path.is_dir(),
@@ -130,6 +136,8 @@ pub(crate) async fn open_with_workspace(
         mapping,
         workspace,
         project: None,
+        published_tables: None,
+        sample_scope: None,
         diagnostic,
     })
 }

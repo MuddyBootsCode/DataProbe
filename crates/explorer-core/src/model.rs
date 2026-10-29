@@ -76,6 +76,8 @@ pub struct Workspace {
     pub saved_queries: Vec<SavedQuery>,
     #[serde(default)]
     pub layouts: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub etl_link: Option<crate::etl::EtlLink>,
 }
 
 /// String-encoded scalar preserves integer precision across both JavaScript hosts.
@@ -193,6 +195,10 @@ pub struct Source {
     pub diagnostic: Option<String>,
     #[serde(default)]
     pub project: Option<ProjectInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub published_tables: Option<Vec<Table>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sample_scope: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

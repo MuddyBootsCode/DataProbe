@@ -57,6 +57,7 @@ import { GraphCanvas } from "./GraphCanvas";
 import { QueryEditor } from "./QueryEditor";
 import { SavedQueries } from "./SavedQueries";
 import { AdvancedExpand } from "./AdvancedExpand";
+import { EtlConnections } from "./EtlConnections";
 import { filterGraph, mergeGraph } from "./graph-data";
 import { schemaGraph, schemaNodeId } from "./schema-graph";
 import { valueEntries, valuePath, pathSummary } from "./value-presentation";
@@ -96,6 +97,7 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
     [openDialog, setOpenDialog] = useState(false),
     [mappingDialog, setMappingDialog] = useState(false);
   const [projectsOpen, setProjectsOpen] = useState(false),
+    [etlOpen, setEtlOpen] = useState(false),
     [savedQueriesOpen, setSavedQueriesOpen] = useState(false),
     [savedQueriesDraft, setSavedQueriesDraft] = useState<SavedQuery[]>([]),
     [advancedExpandOpen, setAdvancedExpandOpen] = useState(false),
@@ -316,10 +318,19 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
           ? { settings, query, queryParameters, layouts: projectLayouts }
           : {}),
       });
-      if (op === "project-open" || op === "project-create") {
+      if (
+        [
+          "project-open",
+          "project-create",
+          "etl-link",
+          "etl-refresh",
+          "etl-unlink",
+        ].includes(op)
+      ) {
         generation.current++;
         acceptSource(value as Source);
         setProjectsOpen(false);
+        setEtlOpen(false);
       } else if (op === "project-import") {
         generation.current++;
         acceptSource(value as Source);
@@ -875,7 +886,15 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
               </button>
             )}
             {source && view === "schema" && (
-              <button onClick={() => setMappingDialog(true)}>
+              <button
+                disabled={source.workspace.etlLink?.follow}
+                title={
+                  source.workspace.etlLink?.follow
+                    ? "Schema is managed by HDC Ingest"
+                    : "Edit graph mapping"
+                }
+                onClick={() => setMappingDialog(true)}
+              >
                 <FontAwesomeIcon icon={faSliders} /> Mapping
               </button>
             )}
@@ -1270,7 +1289,11 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
           <span className={`status-dot ${source ? "connected" : ""}`} />
           {source
             ? source.mapping
-              ? "Mapping valid · session uses joins"
+              ? source.sampleScope
+                ? "Sample scope · queries cover sampled data only"
+                : source.workspace.etlLink?.follow
+                  ? `ETL publication ${source.workspace.etlLink.publicationId.slice(0, 8)}`
+                  : "Mapping valid · session uses joins"
               : "Schema only"
             : "Ready to open a source"}
         </span>
@@ -1289,6 +1312,10 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
           projectName={source?.project?.name}
           onExport={exportProject}
           onImport={beginImport}
+          onEtl={() => {
+            setSettingsOpen(false);
+            setEtlOpen(true);
+          }}
           onClose={() => setSettingsOpen(false)}
           onSave={async (next) => {
             await flushSaves();
@@ -1315,6 +1342,10 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
           onClose={() => setProjectsOpen(false)}
           onAction={projectAction}
           onImport={beginImport}
+          onEtl={() => {
+            setProjectsOpen(false);
+            setEtlOpen(true);
+          }}
         />
       )}
       {importDocument && (
@@ -1331,6 +1362,15 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
             });
           }}
         />
+      )}
+      {etlOpen && (
+        <Modal title="HDC Ingest connections" onClose={() => setEtlOpen(false)}>
+          <EtlConnections
+            provider={provider}
+            source={source}
+            onAction={projectAction}
+          />
+        </Modal>
       )}
       {savedQueriesOpen && source?.mapping && (
         <Modal
@@ -1465,12 +1505,14 @@ function ProjectsDialog({
   onClose,
   onAction,
   onImport,
+  onEtl,
 }: {
   provider: Provider;
   source: Source | null;
   onClose: () => void;
   onAction: (op: string, extra: Record<string, unknown>) => Promise<void>;
   onImport: () => Promise<void>;
+  onEtl: () => void;
 }) {
   const [projects, setProjects] = useState<ProjectInfo[]>([]),
     [name, setName] = useState(""),
@@ -1515,6 +1557,7 @@ function ProjectsDialog({
         Save a source, its appearance, query, layouts, and display settings
         together. Changes save automatically.
       </p>
+      <button onClick={onEtl}>Link ETL project…</button>
       <button
         disabled={busy}
         onClick={() => onImport().catch((failure) => setError(String(failure)))}
@@ -1790,6 +1833,7 @@ function SettingsDialog({
   onSave,
   onExport,
   onImport,
+  onEtl,
 }: {
   settings: Settings;
   projectName?: string;
@@ -1797,6 +1841,7 @@ function SettingsDialog({
   onSave: (settings: Settings) => Promise<Settings>;
   onExport: () => Promise<void>;
   onImport: () => Promise<void>;
+  onEtl: () => void;
 }) {
   const [theme, setTheme] = useState(settings.theme),
     [limit, setLimit] = useState(String(settings.nodeLimit)),
@@ -1805,6 +1850,7 @@ function SettingsDialog({
     [saving, setSaving] = useState(false);
   return (
     <Modal title="Settings" onClose={onClose}>
+      <button onClick={onEtl}>HDC Ingest connections…</button>
       <form
         onSubmit={async (event) => {
           event.preventDefault();

@@ -1,0 +1,503 @@
+//! Optional local ETL discovery; standalone Lance sources never depend on this module.
+use crate::{model::*, source};
+use anyhow::{ensure, Context, Result};
+use reqwest::Url;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::BTreeMap,
+    io::Write,
+    path::{Component, Path, PathBuf},
+};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Installation {
+    pub version: u32,
+    pub installation_id: String,
+    pub name: String,
+    pub api_url: Option<String>,
+    pub temporal_ui_url: Option<String>,
+    pub data_root: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EtlLink {
+    pub installation_id: String,
+    pub project_id: String,
+    pub publication_id: String,
+    pub data_root: String,
+    pub manifest_path: String,
+    #[serde(default = "follow_default")]
+    pub follow: bool,
+}
+fn follow_default() -> bool {
+    true
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PublishedTable {
+    pub name: String,
+    pub path: String,
+    pub version: u64,
+    pub rows: u64,
+    pub fields: Vec<Field>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PublishedSample {
+    pub tables: Vec<PublishedTable>,
+    pub description: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PublishedProject {
+    pub format: String,
+    pub version: u32,
+    pub installation_id: String,
+    pub project_id: String,
+    pub publication_id: String,
+    pub name: String,
+    pub schema_revision: i64,
+    pub published_at: String,
+    pub tables: Vec<PublishedTable>,
+    pub mapping: Option<Mapping>,
+    pub sample: Option<PublishedSample>,
+}
+
+/// Use platform data locations, not the Explorer bundle's private configuration directory.
+pub fn discovery_directory() -> Result<PathBuf> {
+    let base =
+        dirs::data_local_dir().context("Platform application-data directory is unavailable")?;
+    Ok(if cfg!(target_os = "linux") {
+        base.join("hdclabs/ingest/instances")
+    } else {
+        base.join("HDC Labs/Ingest/instances")
+    })
+}
+
+pub fn local_url(value: &str) -> Result<Url> {
+    let url = Url::parse(value)?;
+    let local = url
+        .host_str()
+        .and_then(|host| {
+            host.trim_matches(['[', ']'])
+                .parse::<std::net::IpAddr>()
+                .ok()
+        })
+        .is_some_and(|ip| ip.is_loopback());
+    ensure!(
+        url.scheme() == "http"
+            && local
+            && url.path() == "/"
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.query().is_none()
+            && url.fragment().is_none(),
+        "Choose an http:// literal loopback origin, such as http://127.0.0.1:49173"
+    );
+    Ok(url)
+}
+
+impl Installation {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(self.version == 1, "Unsupported ETL descriptor version");
+        uuid::Uuid::parse_str(&self.installation_id)?;
+        ensure!(
+            !self.name.trim().is_empty() && self.name.len() <= 120,
+            "Invalid ETL installation name"
+        );
+        ensure!(
+            Path::new(&self.data_root).is_absolute(),
+            "ETL data root must be absolute"
+        );
+        for url in [&self.api_url, &self.temporal_ui_url].into_iter().flatten() {
+            local_url(url)?;
+        }
+        Ok(())
+    }
+}
+
+fn credential(id: &str) -> Result<keyring::Entry> {
+    uuid::Uuid::parse_str(id)?;
+    Ok(keyring::Entry::new("ai.hdclabs.graph-explorer.ingest", id)?)
+}
+fn client() -> Result<reqwest::Client> {
+    Ok(reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(3))
+        .build()?)
+}
+
+async fn response_bytes(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>> {
+    ensure!(
+        response.content_length().unwrap_or(0) <= limit as u64,
+        "ETL response exceeds its size limit"
+    );
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        ensure!(
+            bytes.len() + chunk.len() <= limit,
+            "ETL response exceeds its size limit"
+        );
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
+/// Verify protocol and stable identity before sending any pairing credential.
+pub async fn health(installation: &Installation) -> Result<Value> {
+    installation.validate()?;
+    let url = installation
+        .api_url
+        .as_deref()
+        .context("ETL is registered but has not started a backend")?;
+    let response = client()?
+        .get(format!("{url}/api/v1/health"))
+        .send()
+        .await?
+        .error_for_status()?;
+    ensure!(
+        response.content_length().unwrap_or(0) <= 65536,
+        "Unexpected ETL health response"
+    );
+    let bytes = response_bytes(response, 65536).await?;
+    let value: Value = serde_json::from_slice(&bytes)?;
+    ensure!(
+        value["installationId"].as_str() == Some(&installation.installation_id)
+            && value["version"] == 1
+            && value["status"] == "ready",
+        "ETL identity or protocol mismatch"
+    );
+    Ok(value)
+}
+
+pub fn read_installation(path: &Path) -> Result<Installation> {
+    let installation: Installation = source::read_json(path)?;
+    installation.validate()?;
+    Ok(installation)
+}
+
+/// Missing, malformed, offline and unpaired installations are visible without blocking ordinary use.
+pub async fn discover(config: &Path) -> Result<Value> {
+    let directory = discovery_directory()?;
+    let mut installations = BTreeMap::<String, (Installation, String)>::new();
+    let mut diagnostics = Vec::new();
+    for root in [&directory, &config.join("etl-connections")] {
+        if !root.is_dir() {
+            continue;
+        }
+        for entry in std::fs::read_dir(root)? {
+            let path = entry?.path();
+            if path.extension().is_none_or(|e| e != "json") {
+                continue;
+            }
+            match read_installation(&path) {
+                Ok(value) => {
+                    if !installations.contains_key(&value.installation_id) {
+                        installations.insert(
+                            value.installation_id.clone(),
+                            (value, path.to_string_lossy().into()),
+                        );
+                    }
+                }
+                Err(e) => diagnostics.push(json!({"path":path,"error":e.to_string()})),
+            }
+        }
+    }
+    let mut values = Vec::new();
+    for (_, (installation, path)) in installations {
+        let status = health(&installation).await;
+        let paired = credential(&installation.installation_id)
+            .and_then(|c| Ok(c.get_password()?))
+            .is_ok();
+        values.push(json!({"installation":installation,"registryPath":path,"online":status.is_ok(),"paired":paired,"error":status.err().map(|e|e.to_string())}));
+    }
+    Ok(json!({"directory":directory,"installations":values,"diagnostics":diagnostics}))
+}
+
+pub fn installation(config: &Path, id: &str) -> Result<Installation> {
+    uuid::Uuid::parse_str(id)?;
+    let file = format!("{id}.json");
+    let automatic = discovery_directory()?.join(&file);
+    if automatic.is_file() {
+        return read_installation(&automatic);
+    }
+    read_installation(&config.join("etl-connections").join(file))
+}
+
+pub fn save_connection(config: &Path, value: &Installation) -> Result<()> {
+    value.validate()?;
+    write_json(
+        &config
+            .join("etl-connections")
+            .join(format!("{}.json", value.installation_id)),
+        value,
+    )
+}
+
+pub async fn pair(config: &Path, id: &str, token: &str) -> Result<()> {
+    ensure!(
+        (32..=512).contains(&token.len()) && !token.chars().any(char::is_control),
+        "Invalid pairing credential"
+    );
+    let connection = installation(config, id)?;
+    health(&connection).await?;
+    let result = client()?
+        .get(format!(
+            "{}/api/v1/projects",
+            connection.api_url.as_deref().unwrap()
+        ))
+        .bearer_auth(token)
+        .send()
+        .await?
+        .error_for_status()?;
+    ensure!(
+        result.content_length().unwrap_or(0) <= 1024 * 1024,
+        "Unexpected project catalog size"
+    );
+    credential(id)?.set_password(token)?;
+    save_connection(config, &connection)?;
+    Ok(())
+}
+
+pub fn disconnect(config: &Path, id: &str) -> Result<()> {
+    match credential(id)?.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => {}
+        Err(error) => return Err(error.into()),
+    }
+    let path = config.join("etl-connections").join(format!("{id}.json"));
+    if path.exists() {
+        std::fs::remove_file(path)?;
+    }
+    Ok(())
+}
+
+pub async fn get(config: &Path, id: &str, path: &str) -> Result<Value> {
+    let connection = installation(config, id)?;
+    health(&connection).await?;
+    ensure!(
+        path == "/api/v1/projects"
+            || (path.starts_with("/api/v1/projects/") && path.ends_with("/publications/latest")),
+        "Unsupported integration request"
+    );
+    let token = credential(id)?
+        .get_password()
+        .context("Pair Graph Explorer with this ETL installation first")?;
+    let response = client()?
+        .get(format!("{}{path}", connection.api_url.as_deref().unwrap()))
+        .bearer_auth(token)
+        .send()
+        .await?
+        .error_for_status()?;
+    let bytes = response_bytes(response, 1024 * 1024).await?;
+    Ok(serde_json::from_slice(&bytes)?)
+}
+
+pub fn cache(
+    config: &Path,
+    connection: &Installation,
+    manifest: &PublishedProject,
+) -> Result<EtlLink> {
+    ensure!(
+        manifest.format == "hdc-ingest-project"
+            && manifest.version == 1
+            && manifest.installation_id == connection.installation_id,
+        "Unsupported publication or installation mismatch"
+    );
+    uuid::Uuid::parse_str(&manifest.project_id)?;
+    uuid::Uuid::parse_str(&manifest.publication_id)?;
+    ensure!(
+        manifest.tables.len() <= 64,
+        "Publication exceeds 64-table limit"
+    );
+    let path = config
+        .join("etl-publications")
+        .join(&manifest.installation_id)
+        .join(&manifest.project_id)
+        .join(format!("{}.json", manifest.publication_id));
+    write_json(&path, manifest)?;
+    Ok(EtlLink {
+        installation_id: manifest.installation_id.clone(),
+        project_id: manifest.project_id.clone(),
+        publication_id: manifest.publication_id.clone(),
+        data_root: connection.data_root.clone(),
+        manifest_path: path.to_string_lossy().into(),
+        follow: true,
+    })
+}
+
+/// Open exact published versions even offline; never replace missing metadata with latest table heads.
+pub async fn open_linked(config: &Path, mut workspace: Workspace) -> Result<Source> {
+    let link = workspace
+        .etl_link
+        .as_ref()
+        .context("Missing ETL link")?
+        .clone();
+    let cache_root = config
+        .join("etl-publications")
+        .canonicalize()
+        .context("Cached publication is missing; reconnect to ETL")?;
+    let path = PathBuf::from(&link.manifest_path)
+        .canonicalize()
+        .context("Cached publication is missing; reconnect to ETL")?;
+    ensure!(
+        path.starts_with(cache_root),
+        "Publication cache escapes the application workspace"
+    );
+    let manifest: PublishedProject = source::read_json(&path)?;
+    ensure!(
+        manifest.version == 1
+            && manifest.format == "hdc-ingest-project"
+            && manifest.installation_id == link.installation_id
+            && manifest.project_id == link.project_id
+            && manifest.publication_id == link.publication_id,
+        "Cached publication identity mismatch"
+    );
+    let root = PathBuf::from(&link.data_root)
+        .canonicalize()
+        .context("ETL data directory is unavailable")?;
+    async fn tables(root: &Path, values: &[PublishedTable]) -> Result<Vec<Table>> {
+        let mut result = Vec::new();
+        for table in values {
+            let relative = Path::new(&table.path);
+            ensure!(
+                !relative.is_absolute()
+                    && relative
+                        .components()
+                        .all(|c| matches!(c, Component::Normal(_))),
+                "Invalid publication table path"
+            );
+            let path = source::contained(root, &root.join(relative))?;
+            let dataset =
+                lance::dataset::Dataset::open(path.to_str().context("Data path must be UTF-8")?)
+                    .await?
+                    .checkout_version(table.version)
+                    .await?;
+            let schema: arrow::datatypes::Schema = dataset.schema().into();
+            result.push(Table {
+                name: table.name.clone(),
+                path: path.to_string_lossy().into(),
+                version: table.version,
+                rows: Some(dataset.count_rows(None).await?),
+                fields: schema
+                    .fields()
+                    .iter()
+                    .map(|f| crate::values::field(f))
+                    .collect(),
+            });
+        }
+        Ok(result)
+    }
+    let full = tables(&root, &manifest.tables).await?;
+    let selected = if let Some(sample) = &manifest.sample {
+        tables(&root, &sample.tables).await?
+    } else {
+        full.clone()
+    };
+    let mapping = if link.follow {
+        manifest.mapping.clone()
+    } else {
+        workspace.mapping.clone().or(manifest.mapping.clone())
+    };
+    if let Some(mapping) = &mapping {
+        source::validate_mapping(mapping, &selected)?;
+    }
+    workspace.mapping = mapping.clone();
+    Ok(Source {
+        session_id: uuid::Uuid::new_v4().to_string(),
+        source_id: format!(
+            "{:x}",
+            Sha256::digest(
+                format!(
+                    "{}:{}:{}",
+                    link.installation_id, link.project_id, link.publication_id
+                )
+                .as_bytes()
+            )
+        ),
+        name: manifest.name,
+        path: root
+            .join("projects")
+            .join(&link.project_id)
+            .to_string_lossy()
+            .into(),
+        tables: selected,
+        mapping,
+        workspace,
+        diagnostic: None,
+        project: None,
+        published_tables: Some(full),
+        sample_scope: manifest.sample.map(|s| s.description),
+    })
+}
+
+fn write_json(path: &Path, value: &impl Serialize) -> Result<()> {
+    let parent = path.parent().context("Invalid metadata path")?;
+    std::fs::create_dir_all(parent)?;
+    let temporary = parent.join(format!(".{}.tmp", uuid::Uuid::new_v4()));
+    let result = (|| -> Result<()> {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)?;
+        file.write_all(&serde_json::to_vec_pretty(value)?)?;
+        file.sync_all()?;
+        std::fs::rename(&temporary, path)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(temporary);
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_literal_loopback_origins_can_receive_credentials() {
+        for url in ["http://127.0.0.1:49173", "http://[::1]:49173/"] {
+            assert!(local_url(url).is_ok())
+        }
+        for url in [
+            "http://example.com",
+            "http://localhost:8000",
+            "http://user@127.0.0.1",
+            "http://127.0.0.1/api",
+            "file:///tmp/config",
+        ] {
+            assert!(local_url(url).is_err())
+        }
+    }
+    #[test]
+    fn imported_descriptors_are_versioned_and_non_secret() {
+        let directory = tempfile::tempdir().unwrap();
+        let installation = Installation {
+            version: 1,
+            installation_id: uuid::Uuid::new_v4().to_string(),
+            name: "Test installation".into(),
+            api_url: None,
+            temporal_ui_url: None,
+            data_root: directory.path().to_string_lossy().into(),
+        };
+        save_connection(directory.path(), &installation).unwrap();
+        assert_eq!(
+            read_installation(
+                &directory
+                    .path()
+                    .join("etl-connections")
+                    .join(format!("{}.json", installation.installation_id))
+            )
+            .unwrap()
+            .installation_id,
+            installation.installation_id
+        );
+        let mut invalid = installation;
+        invalid.version = 2;
+        assert!(invalid.validate().is_err());
+    }
+}
