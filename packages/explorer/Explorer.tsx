@@ -18,6 +18,9 @@ import {
   faCircleInfo,
   faStop,
   faCopy,
+  faGear,
+  faSun,
+  faMoon,
 } from "@fortawesome/free-solid-svg-icons";
 import type {
   Appearance,
@@ -31,6 +34,7 @@ import type {
   Table,
   Value,
   Workspace,
+  Settings,
 } from "./types";
 import { entityName, iconFor, icons, palette, typeStyle } from "./appearance";
 import { GraphCanvas } from "./GraphCanvas";
@@ -58,6 +62,12 @@ type Selection =
 
 /** One application owns navigation and selection for both desktop and browser hosts. */
 export function GraphExplorer({ provider }: { provider: Provider }) {
+  const [settings, setSettings] = useState<Settings>({
+      theme: "dark",
+      nodeLimit: 500,
+    }),
+    [settingsOpen, setSettingsOpen] = useState(false),
+    [settingsReady, setSettingsReady] = useState(false);
   const [source, setSource] = useState<Source | null>(null),
     [graph, setGraph] = useState<Graph>(emptyGraph),
     [view, setView] = useState<"graph" | "schema" | "table">("graph");
@@ -79,8 +89,8 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
     [drafts, setDrafts] = useState<Record<string, Appearance>>({});
   const [hiddenTypes, setHiddenTypes] = useState<string[]>([]);
   const visibleGraph = useMemo(
-    () => filterGraph(graph, hiddenTypes),
-    [graph, hiddenTypes],
+    () => filterGraph(graph, hiddenTypes, settings.nodeLimit),
+    [graph, hiddenTypes, settings.nodeLimit],
   );
   const sourceRef = useRef(source);
   sourceRef.current = source;
@@ -107,6 +117,16 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
   const request = async <T,>(op: string, extra: Record<string, unknown> = {}) =>
     provider.rpc<T>({ op, sessionId: sourceRef.current?.sessionId, ...extra });
   useEffect(() => {
+    document.documentElement.dataset.theme = settings.theme;
+  }, [settings.theme]);
+  useEffect(() => {
+    provider
+      .rpc<Settings>({ op: "settings" })
+      .then((value) => {
+        setSettings(value);
+        setSettingsReady(true);
+      })
+      .catch((e) => setError(String(e)));
     provider
       .rpc<Sources>({ op: "sources" })
       .then(setSources)
@@ -131,7 +151,7 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
       setResult(null);
       setDrafts({});
       setSelection(null);
-      setView("graph");
+      setView("schema");
       setOpenDialog(false);
       setSaveStatus("");
       setRunning(null);
@@ -409,6 +429,15 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
             Use Cypher to find what matters.
           </span>
         </div>
+        <button
+          className="nav-item settings-button"
+          title="Settings"
+          aria-label="Settings"
+          disabled={!settingsReady}
+          onClick={() => setSettingsOpen(true)}
+        >
+          <FontAwesomeIcon icon={faGear} /> Settings
+        </button>
       </aside>
       <main className="main-workspace">
         {error && (
@@ -537,6 +566,7 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
             ) : view === "schema" ? (
               <Schema
                 source={effective!}
+                theme={settings.theme}
                 selected={selection}
                 onSelect={(entity) => {
                   setSelection(
@@ -552,7 +582,7 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
               <Results
                 source={effective!}
                 result={result}
-                graph={graph}
+                graph={visibleGraph}
                 page={page}
                 onPage={changePage}
                 onSelect={selectEntity}
@@ -564,14 +594,15 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
                   source={effective!}
                   selected={selectedId}
                   onSelect={selectEntity}
+                  theme={settings.theme}
                 />
                 <div className="graph-context">
                   <span className="live-dot" />
-                  {result ? "Cypher result" : "Connected sample"}
+                  {result ? "Cypher result" : "Graph sample"}
                   <span>·</span>
                   {visibleGraph.nodes.length} nodes<span>·</span>
                   {visibleGraph.edges.length} relationships
-                  {graph.truncated && (
+                  {visibleGraph.truncated && (
                     <span className="warning">Partial graph</span>
                   )}
                   <button onClick={() => setView("table")}>
@@ -604,8 +635,7 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
                       disabled={!!busy}
                       onClick={sample}
                     >
-                      Explore connected sample{" "}
-                      <FontAwesomeIcon icon={faArrowRight} />
+                      Explore sample <FontAwesomeIcon icon={faArrowRight} />
                     </button>
                   ) : (
                     <>
@@ -778,6 +808,20 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
           <span className="footer-divider">|</span>v0.1.0
         </span>
       </footer>
+      {settingsOpen && (
+        <SettingsDialog
+          settings={settings}
+          onClose={() => setSettingsOpen(false)}
+          onSave={async (next) => {
+            const saved = await provider.rpc<Settings>({
+              op: "settings",
+              settings: next,
+            });
+            setSettings(saved);
+            return saved;
+          }}
+        />
+      )}
       {openDialog && (
         <Modal title="Open a source" onClose={() => setOpenDialog(false)}>
           <p className="muted">
@@ -855,6 +899,90 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
 
 import { faDatabase as faDatabaseIcon } from "@fortawesome/free-solid-svg-icons";
 
+/** Save application preferences explicitly, with native form bounds and inline feedback. */
+function SettingsDialog({
+  settings,
+  onClose,
+  onSave,
+}: {
+  settings: Settings;
+  onClose: () => void;
+  onSave: (settings: Settings) => Promise<Settings>;
+}) {
+  const [theme, setTheme] = useState(settings.theme),
+    [limit, setLimit] = useState(String(settings.nodeLimit)),
+    [status, setStatus] = useState(""),
+    [saving, setSaving] = useState(false);
+  return (
+    <Modal title="Settings" onClose={onClose}>
+      <form
+        onSubmit={async (event) => {
+          event.preventDefault();
+          setSaving(true);
+          setStatus("");
+          try {
+            await onSave({ theme, nodeLimit: Number(limit) });
+            setStatus("Saved");
+          } catch (error) {
+            setStatus(String(error));
+          } finally {
+            setSaving(false);
+          }
+        }}
+      >
+        <fieldset className="theme-setting" disabled={saving}>
+          <legend>Appearance</legend>
+          <div className="theme-options" role="group" aria-label="Color mode">
+            {(["light", "dark"] as const).map((mode) => (
+              <button
+                type="button"
+                key={mode}
+                aria-pressed={theme === mode}
+                onClick={() => {
+                  setTheme(mode);
+                  setStatus("");
+                }}
+              >
+                <FontAwesomeIcon icon={mode === "light" ? faSun : faMoon} />
+                {mode === "light" ? "Light" : "Dark"}
+              </button>
+            ))}
+          </div>
+        </fieldset>
+        <label className="field-label" htmlFor="graph-node-limit">
+          Maximum nodes displayed
+        </label>
+        <input
+          id="graph-node-limit"
+          type="number"
+          min="1"
+          max="5000"
+          step="1"
+          required
+          aria-describedby="node-limit-help"
+          value={limit}
+          disabled={saving}
+          onChange={(event) => {
+            setLimit(event.target.value);
+            setStatus("");
+          }}
+        />
+        <p id="node-limit-help" className="small muted settings-help">
+          Default 500 · maximum 5,000. Applies to Explore graphs; schema always
+          shows every type. Re-sample or rerun your query to load more nodes
+          after increasing the limit.
+        </p>
+        <div className="dialog-actions">
+          <span role="status">{status}</span>
+          <button type="submit" className="primary" disabled={saving}>
+            {saving ? "Saving…" : "Save settings"}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
 function SourcePath({
   onOpen,
   busy,
@@ -889,18 +1017,20 @@ function SourcePath({
 
 function Schema({
   source,
+  theme,
   selected,
   onSelect,
   onMapping,
 }: {
   source: Source;
+  theme: Settings["theme"];
   selected: Selection;
   onSelect: (entity: Entity) => void;
   onMapping: () => void;
 }) {
   const graph = useMemo(
     () => schemaGraph(source),
-    [source.sourceId, source.mapping],
+    [source.sourceId, source.mapping, source.tables],
   );
   if (!source.mapping)
     return (
@@ -935,6 +1065,7 @@ function Schema({
         selected={selectedId}
         onSelect={onSelect}
         schema
+        theme={theme}
       />
       <div className="graph-context">
         <span className="live-dot" />
@@ -956,14 +1087,15 @@ function Schema({
           <optgroup label="Node types">
             {graph.nodes.map((node) => (
               <option key={node.id} value={node.id}>
-                {node.label}
+                {node.label} · {node.schemaCount?.toLocaleString() ?? "?"} nodes
               </option>
             ))}
           </optgroup>
           <optgroup label="Relationship types">
             {graph.edges.map((edge) => (
               <option key={edge.id} value={edge.id}>
-                {edge.label}
+                {edge.label} · {edge.schemaCount?.toLocaleString() ?? "?"}{" "}
+                relationships
               </option>
             ))}
           </optgroup>

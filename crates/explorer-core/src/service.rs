@@ -41,6 +41,14 @@ impl Service {
             self.cancel_all().await;
         }
         match op {
+            "settings" => {
+                if let Some(value) = request.get("settings") {
+                    let settings: Settings = serde_json::from_value(value.clone())?;
+                    validate_settings(&settings)?;
+                    write_json(&self.config.join("settings.json"), &settings)?;
+                }
+                Ok(json!(self.settings()?))
+            }
             "sources" => {
                 let mut entries = vec![
                     json!({"name":self.root.file_name().unwrap_or_default().to_string_lossy(),"path":self.root}),
@@ -119,7 +127,8 @@ impl Service {
                         }
                         Ok(json!(source::sample(
                             &session.snapshot.as_ref().unwrap().graph,
-                            request["seed"].as_u64().unwrap_or(0) as usize
+                            request["seed"].as_u64().unwrap_or(0) as usize,
+                            self.settings()?.node_limit,
                         )))
                     }
                     "inspect" => {
@@ -222,6 +231,7 @@ impl Service {
             .context("Missing Cypher query")?
             .to_string();
         ensure!(query.len() <= 16_384, "Query exceeds 16 KiB");
+        let node_limit = self.settings()?.node_limit;
         let notify = Arc::new(Notify::new());
         {
             let mut active = self.active.lock().await;
@@ -243,6 +253,7 @@ impl Service {
                 source: source.clone(),
                 query,
                 request_id: id.clone(),
+                node_limit,
             };
             let mut stdin = child.stdin.take().unwrap();
             stdin.write_all(&serde_json::to_vec(&input)?).await?;
@@ -288,6 +299,17 @@ impl Service {
         Ok(json!(first))
     }
 
+    fn settings(&self) -> Result<Settings> {
+        let path = self.config.join("settings.json");
+        let settings = if path.exists() {
+            source::read_json(&path)?
+        } else {
+            Settings::default()
+        };
+        validate_settings(&settings)?;
+        Ok(settings)
+    }
+
     fn save_workspace(
         &self,
         source: &Source,
@@ -313,16 +335,34 @@ impl Service {
         );
         let mut next = workspace.clone();
         next.revision = current.revision + 1;
-        let temp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
-        let mut file = std::fs::OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(&temp)?;
-        std::io::Write::write_all(&mut file, &serde_json::to_vec_pretty(&next)?)?;
-        file.sync_all()?;
-        std::fs::rename(&temp, &path)?;
+        write_json(&path, &next)?;
         Ok(next)
     }
+}
+
+/// Replace complete configuration files atomically so readers never see partial JSON.
+fn write_json(path: &std::path::Path, value: &impl serde::Serialize) -> Result<()> {
+    let temp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+    let mut file = std::fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(&temp)?;
+    std::io::Write::write_all(&mut file, &serde_json::to_vec_pretty(value)?)?;
+    file.sync_all()?;
+    std::fs::rename(&temp, path)?;
+    Ok(())
+}
+
+fn validate_settings(settings: &Settings) -> Result<()> {
+    ensure!(
+        matches!(settings.theme.as_str(), "light" | "dark"),
+        "Choose light or dark mode"
+    );
+    ensure!(
+        (1..=5000).contains(&settings.node_limit),
+        "Graph node limit must be between 1 and 5000"
+    );
+    Ok(())
 }
 
 fn validate_appearance(style: &Appearance) -> Result<()> {

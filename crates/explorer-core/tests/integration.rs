@@ -41,12 +41,14 @@ async fn real_lance_identity_schema_and_read_only_queries() -> anyhow::Result<()
         "9007199254740993"
     );
     assert!(snapshot.graph.nodes[0].properties["research"].is_object());
-    let sampled = source::sample(&snapshot.graph, 0);
-    assert!(sampled.nodes.len() <= 50 && sampled.edges.len() <= 100);
+    let sampled = source::sample(&snapshot.graph, 0, 500);
+    assert_eq!(sampled.nodes.len(), 36);
+    assert_eq!(sampled.edges.len(), 66);
     let scalar = query::execute(QueryInput {
         source: opened.clone(),
         query: "MATCH (p:Person) RETURN count(*) AS total".into(),
         request_id: "count".into(),
+        node_limit: 500,
     })
     .await?;
     assert_eq!(scalar.rows[0]["total"], "24");
@@ -55,6 +57,7 @@ async fn real_lance_identity_schema_and_read_only_queries() -> anyhow::Result<()
         source: opened.clone(),
         query: "MATCH path = (a:Person)-[:KNOWS]->(b:Person) RETURN path LIMIT 50".into(),
         request_id: "path".into(),
+        node_limit: 500,
     })
     .await?;
     assert_eq!(path.graph.edges.len(), 26);
@@ -63,6 +66,7 @@ async fn real_lance_identity_schema_and_read_only_queries() -> anyhow::Result<()
         source: opened.clone(),
         query: "MATCH (p:Person) RETURN p LIMIT 3".into(),
         request_id: "nodes".into(),
+        node_limit: 500,
     })
     .await?;
     assert_eq!(
@@ -74,7 +78,8 @@ async fn real_lance_identity_schema_and_read_only_queries() -> anyhow::Result<()
     assert!(query::execute(QueryInput {
         source: opened.clone(),
         query: "MATCH (p:Person) DELETE p".into(),
-        request_id: "write".into()
+        request_id: "write".into(),
+        node_limit: 500,
     })
     .await
     .is_err());
@@ -82,6 +87,7 @@ async fn real_lance_identity_schema_and_read_only_queries() -> anyhow::Result<()
         source: opened.clone(),
         query: "MATCH (p:Person)-[r:KNOWS]->(f) RETURN p,r,f LIMIT 5".into(),
         request_id: "entities".into(),
+        node_limit: 500,
     })
     .await?;
     assert_eq!(entities.graph.edges.len(), 5);
@@ -90,6 +96,7 @@ async fn real_lance_identity_schema_and_read_only_queries() -> anyhow::Result<()
         source: opened.clone(),
         query: "MATCH (p:Person) WITH p AS friend RETURN friend AS person LIMIT 3".into(),
         request_id: "alias".into(),
+        node_limit: 500,
     })
     .await?;
     assert_eq!(alias.graph.nodes.len(), 3);
@@ -97,13 +104,15 @@ async fn real_lance_identity_schema_and_read_only_queries() -> anyhow::Result<()
         source: opened.clone(),
         query: "MATCH (p:Person) RETURN p.id AS p LIMIT 3".into(),
         request_id: "scalar-alias".into(),
+        node_limit: 500,
     })
     .await?;
     assert!(scalar_alias.graph.nodes.is_empty());
     assert!(query::execute(QueryInput {
         source: opened.clone(),
         query: "UNWIND [1,2] AS x UNWIND [3,4] AS y RETURN x,y".into(),
-        request_id: "nested-unwind".into()
+        request_id: "nested-unwind".into(),
+        node_limit: 500,
     })
     .await
     .unwrap_err()
@@ -163,15 +172,16 @@ async fn unrelated_mapping_and_source_budget_are_enforced() -> anyhow::Result<()
     )?;
     let source = source::open(&root, &directory, &root.join("config")).await?;
     assert_eq!(
-        source::sample(&source::snapshot(&source).await?.graph, 2)
+        source::sample(&source::snapshot(&source).await?.graph, 2, 500)
             .nodes
             .len(),
-        1
+        3
     );
     let result = query::execute(QueryInput {
         source: source.clone(),
         query: "MATCH (d:Device) RETURN d".into(),
         request_id: "different".into(),
+        node_limit: 500,
     })
     .await?;
     assert_eq!(result.graph.nodes.len(), 3);
@@ -243,5 +253,116 @@ async fn appearance_survives_reopen_and_rejects_conflicting_or_invalid_writes() 
     let mut mapping = reopened.mapping.unwrap();
     mapping.nodes[0].key = "missing".into();
     assert!(source::validate_mapping(&mapping, &reopened.tables).is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn settings_persist_and_graph_limits_apply_to_real_lance_data() -> anyhow::Result<()> {
+    use arrow::{
+        array::{Int64Array, RecordBatch, RecordBatchIterator},
+        datatypes::{DataType, Field, Schema},
+    };
+    use lance::dataset::{Dataset, WriteMode, WriteParams};
+    use std::sync::Arc;
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().canonicalize()?;
+    let config = root.join("config");
+    let service = Service::new(root.clone(), config.clone())?;
+    assert_eq!(
+        service.dispatch(json!({"op":"settings"})).await?,
+        json!({"theme":"dark","nodeLimit":500})
+    );
+    for settings in [
+        json!({"theme":"light","nodeLimit":0}),
+        json!({"theme":"light","nodeLimit":5001}),
+        json!({"theme":"light","nodeLimit":1.5}),
+        json!({"theme":"other","nodeLimit":500}),
+    ] {
+        assert!(service
+            .dispatch(json!({"op":"settings","settings":settings}))
+            .await
+            .is_err());
+    }
+    let settings = json!({"theme":"light","nodeLimit":5000});
+    assert_eq!(
+        service
+            .dispatch(json!({"op":"settings","settings":settings}))
+            .await?,
+        settings
+    );
+    let reopened = Service::new(root.clone(), config.clone())?;
+    assert_eq!(reopened.dispatch(json!({"op":"settings"})).await?, settings);
+
+    let directory = root.join("large");
+    std::fs::create_dir(&directory)?;
+    let path = directory.join("nodes.lance");
+    let schema = Arc::new(Schema::new(vec![Field::new("id", DataType::Int64, false)]));
+    let batch = RecordBatch::try_new(
+        schema.clone(),
+        vec![Arc::new(Int64Array::from_iter_values(0..6001))],
+    )?;
+    let mut dataset = Dataset::write(
+        RecordBatchIterator::new([Ok(batch)], schema),
+        path.to_str().unwrap(),
+        Some(WriteParams {
+            mode: WriteMode::Create,
+            ..Default::default()
+        }),
+    )
+    .await?;
+    dataset.delete("id = 6000").await?;
+    let mapping = Mapping {
+        version: 1,
+        nodes: vec![NodeMapping {
+            label: "Item".into(),
+            table: "nodes".into(),
+            key: "id".into(),
+            display: None,
+        }],
+        edges: vec![],
+    };
+    std::fs::write(
+        directory.join("graph-explorer.json"),
+        serde_json::to_vec(&mapping)?,
+    )?;
+    let opened: Source = serde_json::from_value(
+        reopened
+            .dispatch(json!({"op":"open","path":directory}))
+            .await?,
+    )?;
+    assert_eq!(
+        opened.tables[0].rows,
+        Some(6000),
+        "Schema badge counts must exclude deleted rows"
+    );
+    for limit in [1, 500, 5000] {
+        reopened
+            .dispatch(json!({"op":"settings","settings":{"theme":"dark","nodeLimit":limit}}))
+            .await?;
+        let sample: Graph = serde_json::from_value(
+            reopened
+                .dispatch(json!({"op":"sample","sessionId":opened.session_id,"seed":7}))
+                .await?,
+        )?;
+        assert_eq!(sample.nodes.len(), limit);
+        assert!(sample.truncated);
+        let result = query::execute(QueryInput {
+            source: opened.clone(),
+            query: "MATCH (n:Item) RETURN n".into(),
+            request_id: format!("limit-{limit}"),
+            node_limit: limit,
+        })
+        .await?;
+        assert_eq!(result.graph.nodes.len(), limit);
+        assert!(result.graph.truncated || limit == 5000);
+    }
+    assert!(query::execute(QueryInput {
+        source: opened,
+        query: "MATCH (n:Item) RETURN n".into(),
+        request_id: "bad-limit".into(),
+        node_limit: 5001
+    })
+    .await
+    .is_err());
     Ok(())
 }

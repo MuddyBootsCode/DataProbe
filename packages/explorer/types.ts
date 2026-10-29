@@ -45,6 +45,10 @@ export interface Workspace {
   mapping: Mapping | null;
   appearance: Record<string, Appearance>;
 }
+export interface Settings {
+  theme: "light" | "dark";
+  nodeLimit: number;
+}
 export interface Source {
   sessionId: string;
   sourceId: string;
@@ -63,6 +67,7 @@ export interface Entity {
   properties: Record<string, Value>;
   source: string | null;
   target: string | null;
+  schemaCount?: number;
 }
 export interface Graph {
   nodes: Entity[];

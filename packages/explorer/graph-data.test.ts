@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { graphData, filterGraph } from "./graph-data";
+import { graphData, filterGraph, linkMidpoint } from "./graph-data";
 import { entityName, typeStyle } from "./appearance";
 import type { Entity, Graph, Source } from "./types";
 
@@ -73,5 +73,29 @@ describe("graph presentation contract", () => {
     expect(typeStyle(changed, "Person").size).toBe(21);
     expect(entityName(person, changed)).toBe("9007199254740993");
     expect(entityName({ ...person, properties: {} }, source)).toBe("Person 1");
+  });
+  it("caps visible nodes after filtering without leaving dangling edges or mutating results", () => {
+    const many = {
+      ...graph,
+      nodes: Array.from({ length: 5001 }, (_, i) => ({
+        ...person,
+        id: `p:${i}`,
+      })),
+      edges: [{ ...graph.edges[0], source: "p:0", target: "p:5000" }],
+    };
+    expect(filterGraph(many, []).nodes).toHaveLength(500);
+    const limited = filterGraph(many, [], 5000);
+    expect(limited.nodes).toHaveLength(5000);
+    expect(limited.edges).toHaveLength(0);
+    expect(limited.truncated).toBe(true);
+    expect(filterGraph(many, ["Person"], 5000).nodes).toHaveLength(0);
+    expect(many.nodes).toHaveLength(5001);
+  });
+  it("anchors relationship counts on straight, curved and self-loop links", () => {
+    const start = { x: 0, y: 0 },
+      end = { x: 8, y: 0 };
+    expect(linkMidpoint(start, end)).toEqual({ x: 4, y: 0 });
+    expect(linkMidpoint(start, end, [4, 8])).toEqual({ x: 4, y: 4 });
+    expect(linkMidpoint(start, start, [8, 8, -8, 8])).toEqual({ x: 0, y: 6 });
   });
 });

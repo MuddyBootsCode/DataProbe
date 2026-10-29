@@ -68,6 +68,23 @@ pub struct Workspace {
     pub appearance: BTreeMap<String, Appearance>,
 }
 
+/// Application preferences shared by desktop and the local browser host.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct Settings {
+    pub theme: String,
+    pub node_limit: usize,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            theme: "dark".into(),
+            node_limit: 500,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Source {
@@ -119,6 +136,7 @@ pub struct QueryInput {
     pub source: Source,
     pub query: String,
     pub request_id: String,
+    pub node_limit: usize,
 }
 
 /// Namespaced exact keys keep types and overlapping table IDs distinct.

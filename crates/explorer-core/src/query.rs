@@ -18,6 +18,10 @@ pub const RESULT_BYTES: usize = 10 * 1024 * 1024;
 
 /// Parse the complete statement before executing the engine's read-only language.
 pub async fn execute(input: QueryInput) -> Result<QueryResult> {
+    ensure!(
+        (1..=5000).contains(&input.node_limit),
+        "Graph node limit must be between 1 and 5000"
+    );
     ensure!(input.query.len() <= 16_384, "Query text exceeds 16 KiB");
     let ast = parse_cypher_query(&input.query)?;
     validate_query_shape(&ast)?;
@@ -129,7 +133,7 @@ pub async fn execute(input: QueryInput) -> Result<QueryResult> {
     let mut graph = Graph::default();
     for e in &snapshot.graph.edges {
         if edge_ids.contains(&e.id) {
-            if graph.edges.len() >= 1000 {
+            if graph.edges.len() >= input.node_limit * 2 {
                 graph.truncated = true;
                 break;
             }
@@ -140,7 +144,7 @@ pub async fn execute(input: QueryInput) -> Result<QueryResult> {
     }
     for n in &snapshot.graph.nodes {
         if node_ids.contains(&n.id) {
-            if graph.nodes.len() >= 500 {
+            if graph.nodes.len() >= input.node_limit {
                 graph.truncated = true;
                 break;
             }
@@ -148,9 +152,11 @@ pub async fn execute(input: QueryInput) -> Result<QueryResult> {
         }
     }
     let visible: HashSet<_> = graph.nodes.iter().map(|n| n.id.clone()).collect();
+    let edge_count = graph.edges.len();
     graph.edges.retain(|e| {
         visible.contains(e.source.as_ref().unwrap()) && visible.contains(e.target.as_ref().unwrap())
     });
+    graph.truncated |= edge_count != graph.edges.len();
     let total_rows = rows.len();
     let result = QueryResult {
         request_id: input.request_id,

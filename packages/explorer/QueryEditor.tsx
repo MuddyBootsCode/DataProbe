@@ -33,12 +33,12 @@ export function QueryEditor({
         StreamLanguage.define(cypher),
         syntaxHighlighting(
           HighlightStyle.define([
-            { tag: tags.keyword, color: "#bda8ff" },
-            { tag: tags.string, color: "#8fceb0" },
-            { tag: tags.number, color: "#e8bc7a" },
-            { tag: tags.variableName, color: "#d6e4f8" },
-            { tag: tags.typeName, color: "#9dccff" },
-            { tag: tags.comment, color: "#7f93ae" },
+            { tag: tags.keyword, color: "var(--syntax-keyword)" },
+            { tag: tags.string, color: "var(--syntax-string)" },
+            { tag: tags.number, color: "var(--syntax-number)" },
+            { tag: tags.variableName, color: "var(--text)" },
+            { tag: tags.typeName, color: "var(--syntax-type)" },
+            { tag: tags.comment, color: "var(--muted)" },
           ]),
         ),
         keymap.of([
@@ -58,8 +58,8 @@ export function QueryEditor({
         EditorView.theme(
           {
             "&": {
-              backgroundColor: "#141821",
-              color: "#dce7f6",
+              backgroundColor: "var(--editor-bg)",
+              color: "var(--text)",
               height: "100%",
             },
             ".cm-scroller": {
@@ -67,14 +67,14 @@ export function QueryEditor({
               fontSize: "12px",
             },
             ".cm-gutters": {
-              backgroundColor: "#141821",
-              color: "#58677c",
+              backgroundColor: "var(--editor-bg)",
+              color: "var(--muted)",
               border: "none",
             },
-            ".cm-activeLine": { backgroundColor: "#1b2230" },
-            ".cm-activeLineGutter": { backgroundColor: "#1b2230" },
+            ".cm-activeLine": { backgroundColor: "var(--editor-active)" },
+            ".cm-activeLineGutter": { backgroundColor: "var(--editor-active)" },
             "&.cm-focused": { outline: "none" },
-            ".cm-cursor": { borderLeftColor: "#9dbfff" },
+            ".cm-cursor": { borderLeftColor: "var(--focus)" },
           },
           { dark: true },
         ),

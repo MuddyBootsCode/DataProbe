@@ -32,7 +32,7 @@ GRAPH_EXPLORER_ROOT=/absolute/path/to/data just start web
 
 ## Supported sources and mapping
 
-Open a single `.lance` directory for schema inspection, or a local directory whose immediate children are `.lance` table directories. Table names, versions, metadata row counts, Arrow property types and nested fields remain useful without a graph mapping. Remote stores, catalogs, nonstandard LanceDB layouts and arbitrary inferred graph relationships are outside this release.
+Open a single `.lance` directory for schema inspection, or a local directory whose immediate children are `.lance` table directories. Table names, versions, live row counts, Arrow property types and nested fields remain useful without a graph mapping. Counts use [Lance 13 `Dataset::count_rows`](https://docs.rs/lance/13.0.0/lance/dataset/struct.Dataset.html#method.count_rows), which supports metadata counting while respecting deletions. Remote stores, catalogs, nonstandard LanceDB layouts and arbitrary inferred graph relationships are outside this release.
 
 To explore a graph, put a version-1 `graph-explorer.json` descriptor next to its tables, or use **Schema → Mapping** to import/edit and validate one. Importing saves application metadata outside the dataset and validates actual keys/endpoints. For example:
 
@@ -54,7 +54,11 @@ This descriptor establishes a **graph mapping**, not a persisted CSR index. Sess
 
 ## Exploration and Cypher
 
-Open a source and choose **Open graph** for a randomly seeded, connected one/two-hop sample. Pan, zoom, fit, drag, select nodes/relationships, and reveal type filters as needed. **Explore as table** and the query result Nodes/Relationships tabs provide keyboard-accessible selection; **Back to graph** restores the graph. Selecting an entity highlights its source table and opens the property inspector. Close the inspector or collapse/resize the query dock to reclaim space.
+Selecting a source opens **Schema** immediately. Black circular badges show live source counts for each node and relationship type, including zero counts. Counts use the opened table versions, exclude deleted rows, and are independent of the displayed graph limit.
+
+Use the **Settings** cog at the bottom of the left panel to save **Light** or **Dark** mode and the maximum displayed node count: **500 by default**, adjustable from **1 to 5,000**. Preferences live in the same configuration directory as workspaces and survive restarts in both hosts. A lower limit immediately trims the displayed Explore graph; after raising it, re-sample or rerun your query to fetch more nodes. Schema always shows every mapped type.
+
+Choose **Explore graph → Open graph** for a randomly seeded breadth-first sample, filling from additional components and isolated nodes until the selected limit. Pan, zoom, fit, drag, select nodes/relationships, and reveal type filters as needed. **Explore as table** and the query result Nodes/Relationships tabs provide keyboard-accessible selection; **Back to graph** restores the graph. Selecting an entity highlights its source table and opens the property inspector. Close the inspector or collapse/resize the query dock to reclaim space.
 
 The layers icon beside the fit/zoom controls reveals **Force**, **Tree**, **Sequence**, and **Chord** layouts in both graph views. Tree uses a spanning forest to handle cyclic graphs while keeping all actual edges visible; Sequence follows result order and does not imply chronology. Layout choice and drag positions are local to the source/version and graph mode.
 
@@ -82,7 +86,7 @@ Nodes, relationships, named paths and relationship lists retain their graph iden
 ## Limits
 
 - Graph opening: at most 64 discovered tables, 10,000 total mapped rows and 64 MiB of source Arrow buffers. Larger graphs need prepared smaller datasets in this release; schema browsing still works.
-- Preview: at most 50 nodes/100 edges; query graph: 500 nodes/1,000 edges. Partial displays are labeled.
+- Samples and query graphs: at most the configured node limit (default 500, maximum 5,000) and twice as many edges. Result-byte and source budgets still apply; these settings are display bounds, not measured capacity claims. Partial displays are labeled.
 - Query results: 5,000 retained rows, 100 rows per page, a conservative 5 MiB row budget, and a 10 MiB total worker-response cap. Paging reads retained results rather than rerunning the query.
 - One active query per host session; disposable worker processes are killed on Cancel or after 10 seconds. This isolates query failures but is **not a hard per-process RSS limit**. Rich paths can materialize their bounded source inventory, and blocking operators can use additional memory.
 - Multiple `UNWIND` clauses are rejected because the pinned upstream engine can panic on that shape. Other engine-supported read-only Cypher semantics apply; unsupported queries produce visible errors.

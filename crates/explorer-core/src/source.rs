@@ -75,12 +75,7 @@ pub async fn open(root: &Path, path: &Path, config: &Path) -> Result<Source> {
     for uri in paths {
         let dataset = Dataset::open(uri.to_str().context("Source path must be UTF-8")?).await?;
         let schema: arrow::datatypes::Schema = dataset.schema().into();
-        let count: Option<usize> = dataset
-            .manifest()
-            .fragments
-            .iter()
-            .map(|f| f.num_rows())
-            .sum();
+        let count = Some(dataset.count_rows(None).await?);
         tables.push(Table {
             name: uri.file_stem().unwrap().to_string_lossy().into(),
             path: uri.to_string_lossy().into(),
@@ -336,30 +331,48 @@ fn valid_key(row: &BTreeMap<String, serde_json::Value>, column: &str) -> Result<
 }
 
 /// A seeded breadth-first sample preserves real direction and parallel edges.
-pub fn sample(graph: &Graph, seed: usize) -> Graph {
+/// The validated node limit is 1..=5000; displayed edges are capped at twice that limit.
+pub fn sample(graph: &Graph, seed: usize, limit: usize) -> Graph {
+    assert!((1..=5000).contains(&limit));
     if graph.nodes.is_empty() {
         return Graph::default();
     }
-    let mut ids = HashSet::from([graph.nodes[seed % graph.nodes.len()].id.clone()]);
-    for _ in 0..2 {
-        let frontier = ids.clone();
-        for e in &graph.edges {
-            let (a, b) = (e.source.as_ref().unwrap(), e.target.as_ref().unwrap());
-            if frontier.contains(a) || frontier.contains(b) {
-                if ids.len() < 50 {
-                    ids.insert(a.clone());
-                }
-                if ids.len() < 50 {
-                    ids.insert(b.clone());
-                }
+    let mut neighbors: HashMap<&str, Vec<&str>> = HashMap::new();
+    for edge in &graph.edges {
+        let (a, b) = (
+            edge.source.as_deref().unwrap(),
+            edge.target.as_deref().unwrap(),
+        );
+        neighbors.entry(a).or_default().push(b);
+        neighbors.entry(b).or_default().push(a);
+    }
+    let mut ids = HashSet::new();
+    let offset = seed % graph.nodes.len();
+    for node in graph
+        .nodes
+        .iter()
+        .cycle()
+        .skip(offset)
+        .take(graph.nodes.len())
+    {
+        let mut queue = std::collections::VecDeque::from([node.id.as_str()]);
+        while let Some(id) = queue.pop_front() {
+            if ids.len() >= limit {
+                break;
             }
+            if ids.insert(id) {
+                queue.extend(neighbors.get(id).into_iter().flatten().copied());
+            }
+        }
+        if ids.len() >= limit {
+            break;
         }
     }
     let edges: Vec<_> = graph
         .edges
         .iter()
         .filter(|e| {
-            ids.contains(e.source.as_ref().unwrap()) && ids.contains(e.target.as_ref().unwrap())
+            ids.contains(e.source.as_deref().unwrap()) && ids.contains(e.target.as_deref().unwrap())
         })
         .cloned()
         .collect();
@@ -367,10 +380,10 @@ pub fn sample(graph: &Graph, seed: usize) -> Graph {
         nodes: graph
             .nodes
             .iter()
-            .filter(|n| ids.contains(&n.id))
+            .filter(|n| ids.contains(n.id.as_str()))
             .cloned()
             .collect(),
-        truncated: ids.len() < graph.nodes.len() || edges.len() > 100,
-        edges: edges.into_iter().take(100).collect(),
+        truncated: graph.truncated || ids.len() < graph.nodes.len() || edges.len() > limit * 2,
+        edges: edges.into_iter().take(limit * 2).collect(),
     }
 }

@@ -60,6 +60,8 @@ def main():
 
             assert rpc({'op': 'sources'}, credential='invalid')[0] == 403
             assert rpc({'op': 'sources'}, origin='https://other.example')[0] == 403
+            assert rpc({'op': 'settings'})[1] == {'theme': 'dark', 'nodeLimit': 500}
+            assert rpc({'op': 'settings', 'settings': {'theme': 'light', 'nodeLimit': 5001}})[0] == 400
             assert rpc({'op': 'open', 'path': str(root)})[0] == 400
             status, source = rpc({'op': 'open', 'path': str(root / 'data/demo')})
             assert status == 200, source
@@ -72,6 +74,15 @@ def main():
 
             def query(text, request_id='smoke'):
                 return rpc({'op': 'query', 'sessionId': sid, 'query': text, 'requestId': request_id})
+
+            assert rpc({'op': 'settings', 'settings': {'theme': 'light', 'nodeLimit': 2}})[0] == 200
+            status, limited = rpc({'op': 'sample', 'sessionId': sid, 'seed': 0})
+            assert status == 200 and len(limited['nodes']) == 2 and limited['truncated'], limited
+            status, limited = query('MATCH (p:Person)-[r:KNOWS]->(f) RETURN p,r,f LIMIT 5')
+            assert status == 200 and len(limited['graph']['nodes']) == 2 and limited['graph']['truncated'], limited
+            visible = {node['id'] for node in limited['graph']['nodes']}
+            assert all(edge['source'] in visible and edge['target'] in visible for edge in limited['graph']['edges'])
+            assert rpc({'op': 'settings', 'settings': {'theme': 'dark', 'nodeLimit': 500}})[0] == 200
 
             status, result = query('MATCH (p:Person)-[r:KNOWS]->(f) RETURN p,r,f LIMIT 5')
             assert status == 200 and len(result['graph']['edges']) == 5, result
@@ -98,7 +109,7 @@ def main():
             assert status == 400 and 'Multiple UNWIND' in unsupported['error'], unsupported
             assert query('MATCH (p:Person) RETURN count(*) AS total')[0] == 200
             assert inventory(root / 'data') == before, 'Browsing changed source files'
-            print('PASS: HTTP credentials/origin/path scope, real graph inspection, entity/scalar queries, bounded paging, read-only enforcement, real worker cancellation, unsupported-query recovery, and unchanged source checksums.')
+            print('PASS: HTTP credentials/origin/path scope, persisted settings and graph limits, real graph inspection, entity/scalar queries, bounded paging, read-only enforcement, real worker cancellation, unsupported-query recovery, and unchanged source checksums.')
         finally:
             process.terminate()
             process.wait(timeout=10)

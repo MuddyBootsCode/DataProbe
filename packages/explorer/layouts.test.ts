@@ -10,7 +10,36 @@ const source: Source = {
   sessionId: "session",
   name: "schema",
   path: "/source",
-  tables: [],
+  tables: [
+    {
+      name: "people",
+      path: "/source/people.lance",
+      version: 1,
+      rows: 1200,
+      fields: [],
+    },
+    {
+      name: "projects",
+      path: "/source/projects.lance",
+      version: 1,
+      rows: 0,
+      fields: [],
+    },
+    {
+      name: "knows",
+      path: "/source/knows.lance",
+      version: 1,
+      rows: 3500,
+      fields: [],
+    },
+    {
+      name: "works",
+      path: "/source/works.lance",
+      version: 1,
+      rows: 27,
+      fields: [],
+    },
+  ],
   diagnostic: null,
   workspace: { revision: 0, mapping: null, appearance: {} },
   mapping: {
@@ -50,6 +79,8 @@ describe("schema canvas and layout contracts", () => {
     expect(graph.edges[0].source).toBe(graph.edges[0].target);
     expect(graph.edges[1].target).toBe(graph.nodes[1].id);
     expect(graph.nodes[0].label).toBe("Person");
+    expect(graph.nodes.map((node) => node.schemaCount)).toEqual([1200, 0]);
+    expect(graph.edges.map((edge) => edge.schemaCount)).toEqual([3500, 27]);
   });
   it("places every node with finite coordinates despite cycles and keeps topology intact", () => {
     for (const layout of layouts) {

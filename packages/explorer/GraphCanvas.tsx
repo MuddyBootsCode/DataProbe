@@ -8,14 +8,44 @@ import type {
 import type { Entity, Graph, Source } from "./types";
 import { entityName, iconFor, typeStyle } from "./appearance";
 import { forceCollide } from "d3-force-3d";
-import { graphData } from "./graph-data";
+import { graphData, linkMidpoint } from "./graph-data";
 import { layouts, layoutPositions } from "./layouts";
 import type { Layout } from "./layouts";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faLayerGroup } from "@fortawesome/free-solid-svg-icons";
 
 type Node = NodeObject & Entity;
-type Link = LinkObject<Node> & { entity: Entity };
+type Link = LinkObject<Node> & {
+  entity: Entity;
+  __controlPoints?: number[] | null;
+};
+
+/** Counts stay legible in screen pixels while anchored to graph coordinates. */
+function countBadge(
+  ctx: CanvasRenderingContext2D,
+  count: number | undefined,
+  x: number,
+  y: number,
+  scale: number,
+) {
+  if (count === undefined) return;
+  const text = count.toLocaleString();
+  ctx.save();
+  ctx.font = `600 ${10 / scale}px system-ui`;
+  const radius = Math.max(
+    8 / scale,
+    ctx.measureText(text).width / 2 + 3 / scale,
+  );
+  ctx.beginPath();
+  ctx.arc(x, y, radius, 0, Math.PI * 2);
+  ctx.fillStyle = "#080808";
+  ctx.fill();
+  ctx.fillStyle = "#f5f1e8";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, x, y);
+  ctx.restore();
+}
 /** Graph canvas with direction arrows, fit and persistent drag positions. */
 export function GraphCanvas({
   graph,
@@ -23,12 +53,14 @@ export function GraphCanvas({
   selected,
   onSelect,
   schema = false,
+  theme,
 }: {
   graph: Graph;
   source: Source;
   selected: string | null;
   onSelect: (entity: Entity) => void;
   schema?: boolean;
+  theme: "light" | "dark";
 }) {
   const container = useRef<HTMLDivElement>(null);
   const api = useRef<ForceGraphMethods<Node, Link> | undefined>(undefined);
@@ -77,6 +109,22 @@ export function GraphCanvas({
   styleRef.current = source;
   const paths = useRef(new Map<string, Path2D>());
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const colors =
+    theme === "light"
+      ? {
+          background: "#f7f9fc",
+          text: "#41516a",
+          selected: "#142c50",
+          link: "#9aa9bd",
+          linkText: "#526680",
+        }
+      : {
+          background: "#101319",
+          text: "#b8c4d6",
+          selected: "#ffffff",
+          link: "#425266",
+          linkText: "#8493a8",
+        };
   useEffect(() => {
     dragged.current = false;
     const observer = new ResizeObserver(([entry]) =>
@@ -110,18 +158,30 @@ export function GraphCanvas({
           width={size.width}
           height={size.height}
           graphData={data}
-          backgroundColor="#101319"
+          backgroundColor={colors.background}
           nodeId="id"
-          nodeLabel={(n) => (schema ? n.label : entityName(n, source))}
+          nodeLabel={(n) =>
+            schema
+              ? `${n.label}: ${n.schemaCount?.toLocaleString() ?? "unknown"} nodes`
+              : entityName(n, source)
+          }
           nodeVal={(n) => typeStyle(source, n.label).size ** 2}
-          linkLabel={(l) => l.entity.label}
-          linkColor={(l) => (selected === l.entity.id ? "#e9f0ff" : "#425266")}
+          linkLabel={(l) =>
+            schema
+              ? `${l.entity.label}: ${l.entity.schemaCount?.toLocaleString() ?? "unknown"} relationships`
+              : l.entity.label
+          }
+          linkColor={(l) =>
+            selected === l.entity.id ? colors.selected : colors.link
+          }
           linkWidth={(l) => (selected === l.entity.id ? 2.5 : 1.2)}
           linkDirectionalArrowLength={5}
           linkDirectionalArrowRelPos={0.85}
           linkCurvature={(l) =>
             l.entity.source === l.entity.target
-              ? 0.5
+              ? schema
+                ? 1.5
+                : 0.5
               : layout === "chord"
                 ? 0.35
                 : 0.12
@@ -174,7 +234,7 @@ export function GraphCanvas({
             ctx.fillStyle = style.color;
             ctx.fill();
             if (selected === n.id) {
-              ctx.strokeStyle = "#ffffff";
+              ctx.strokeStyle = colors.selected;
               ctx.lineWidth = 2 / scale;
               ctx.stroke();
               ctx.beginPath();
@@ -200,7 +260,7 @@ export function GraphCanvas({
               ctx.save();
               ctx.font = `${Math.max(3, 11 / scale)}px Inter, system-ui`;
               ctx.textAlign = "center";
-              ctx.fillStyle = selected === n.id ? "#ffffff" : "#b8c4d6";
+              ctx.fillStyle = selected === n.id ? colors.selected : colors.text;
               const label = schema ? n.label : entityName(n, source);
               ctx.fillText(
                 label.length > 28 ? label.slice(0, 27) + "…" : label,
@@ -209,6 +269,8 @@ export function GraphCanvas({
               );
               ctx.restore();
             }
+            if (schema)
+              countBadge(ctx, n.schemaCount, x + r * 0.72, y - r * 0.72, scale);
           }}
           nodePointerAreaPaint={(n, color, ctx) => {
             ctx.fillStyle = color;
@@ -224,25 +286,33 @@ export function GraphCanvas({
           }}
           linkCanvasObjectMode={() => "after"}
           linkCanvasObject={(l, ctx, scale) => {
-            if (scale < 0.85) return;
+            if (!schema && scale < 0.85) return;
             const a = l.source as Node,
               b = l.target as Node;
             if (a.x === undefined || b.x === undefined) return;
+            const midpoint = linkMidpoint(
+              { x: a.x, y: a.y ?? 0 },
+              { x: b.x, y: b.y ?? 0 },
+              l.__controlPoints,
+            );
             ctx.save();
             ctx.font = `${9 / scale}px system-ui`;
-            ctx.fillStyle = "#8493a8";
+            ctx.fillStyle = colors.linkText;
             ctx.textAlign = "center";
             ctx.fillText(
               l.entity.label,
-              l.entity.source === l.entity.target
-                ? a.x + typeStyle(source, a.label).size + 30
-                : (a.x + b.x) / 2,
-              l.entity.source === l.entity.target
-                ? (a.y ?? 0) - typeStyle(source, a.label).size - 20
-                : ((a.y ?? 0) + (b.y ?? 0)) / 2 -
-                    (layout === "sequence" ? 32 : 5) / scale,
+              midpoint.x,
+              midpoint.y - (schema ? 14 : 5) / scale,
             );
             ctx.restore();
+            if (schema)
+              countBadge(
+                ctx,
+                l.entity.schemaCount,
+                midpoint.x,
+                midpoint.y,
+                scale,
+              );
           }}
         />
       )}

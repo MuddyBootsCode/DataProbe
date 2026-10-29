@@ -15,6 +15,9 @@ export function schemaGraph(source: Source): Graph {
       properties: { name: node.label },
       source: null,
       target: null,
+      schemaCount:
+        source.tables.find((table) => table.name === node.table)?.rows ??
+        undefined,
     })),
     edges: mapping.edges.map((edge) => ({
       id: `schema:edge:${edge.label.toLowerCase()}`,
@@ -24,6 +27,9 @@ export function schemaGraph(source: Source): Graph {
       properties: {},
       source: schemaNodeId(edge.sourceType),
       target: schemaNodeId(edge.targetType),
+      schemaCount:
+        source.tables.find((table) => table.name === edge.table)?.rows ??
+        undefined,
     })),
     truncated: false,
   };
