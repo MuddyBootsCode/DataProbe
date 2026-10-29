@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { removeBranch } from "./advanced-expand-model";
-import type { ExpansionPattern } from "./types";
+import {
+  patternPositions,
+  removeBranch,
+  selectedPreviewGraph,
+} from "./advanced-expand-model";
+import type { ExpansionPattern, Graph } from "./types";
 
 describe("Advanced Expand branch edits", () => {
   it("removes a branch and descendants while preserving its sibling and anchor", () => {
@@ -52,5 +56,51 @@ describe("Advanced Expand branch edits", () => {
       "n3",
     ]);
     expect(pattern.nodes).toHaveLength(4);
+  });
+  it("lays out a multi-hop branch from left to right and stages complete selected relationships", () => {
+    const pattern: ExpansionPattern = {
+      nodes: ["n0", "n1", "n2", "n3"].map((id) => ({ id, label: "Person" })),
+      edges: [
+        { id: "e0", from: "n0", to: "n1", label: "KNOWS", direction: "out" },
+        { id: "e1", from: "n1", to: "n2", label: "KNOWS", direction: "out" },
+        { id: "e2", from: "n0", to: "n3", label: "KNOWS", direction: "out" },
+      ],
+      filters: [],
+      limit: 50,
+    };
+    const positions = patternPositions(pattern);
+    expect(positions.n0.x).toBeLessThan(positions.n1.x);
+    expect(positions.n1.x).toBeLessThan(positions.n2.x);
+    expect(positions.n0.y).toBeGreaterThan(positions.n2.y);
+    expect(positions.n0.y).toBeLessThan(positions.n3.y);
+    const nodes = pattern.nodes.map(({ id, label }) => ({
+      id,
+      label,
+      table: "",
+      key: id,
+      properties: {},
+      source: null,
+      target: null,
+    }));
+    const edge = {
+      id: "e1",
+      label: "KNOWS",
+      table: "",
+      key: "e1",
+      properties: {},
+      source: "n1",
+      target: "n2",
+    };
+    const graph: Graph = { nodes, edges: [edge], truncated: true };
+    expect(selectedPreviewGraph(graph, edge)).toEqual({
+      nodes: [nodes[1], nodes[2]],
+      edges: [edge],
+      truncated: false,
+    });
+    expect(selectedPreviewGraph(graph, nodes[0])).toEqual({
+      nodes: [nodes[0]],
+      edges: [],
+      truncated: false,
+    });
   });
 });

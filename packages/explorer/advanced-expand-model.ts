@@ -1,4 +1,43 @@
-import type { ExpansionPattern } from "./types";
+import type { Entity, ExpansionPattern, Graph } from "./types";
+
+/** Stable left-to-right positions keep every hop and branch readable while editing. */
+export function patternPositions(pattern: ExpansionPattern) {
+  const children = new Map(
+    pattern.nodes.map((node) => [node.id, [] as string[]]),
+  );
+  for (const edge of pattern.edges) children.get(edge.from)?.push(edge.to);
+  const positions: Record<string, { x: number; y: number }> = {};
+  let row = 0;
+  function place(id: string, depth: number): number {
+    const next = children.get(id) ?? [];
+    const childRows = next.map((child) => place(child, depth + 1));
+    const y = childRows.length
+      ? (childRows[0] + childRows[childRows.length - 1]) / 2
+      : 56 + row++ * 116;
+    positions[id] = { x: 28 + depth * 300, y };
+    return y;
+  }
+  if (pattern.nodes[0]) place(pattern.nodes[0].id, 0);
+  return positions;
+}
+
+/** Selecting a relationship stages its endpoints as well, so the graph remains valid. */
+export function selectedPreviewGraph(graph: Graph, entity: Entity): Graph {
+  if (!entity.source || !entity.target)
+    return {
+      ...graph,
+      nodes: graph.nodes.filter((node) => node.id === entity.id),
+      edges: [],
+      truncated: false,
+    };
+  const ids = new Set([entity.source, entity.target]);
+  return {
+    ...graph,
+    nodes: graph.nodes.filter((node) => ids.has(node.id)),
+    edges: graph.edges.filter((edge) => edge.id === entity.id),
+    truncated: false,
+  };
+}
 
 /** A tree pattern can remove any branch without leaving orphaned filters. */
 export function removeBranch(

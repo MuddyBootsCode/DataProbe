@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import type {
   CompiledExpansion,
   Entity,
@@ -13,8 +14,13 @@ import type {
   Source,
 } from "./types";
 import { GraphCanvas } from "./GraphCanvas";
+import { iconFor, typeStyle } from "./appearance";
 import { valueEntries, valuePath } from "./value-presentation";
-import { removeBranch } from "./advanced-expand-model";
+import {
+  patternPositions,
+  removeBranch,
+  selectedPreviewGraph,
+} from "./advanced-expand-model";
 
 export interface ExpandStart {
   kind: "node" | "relationship";
@@ -31,7 +37,7 @@ export interface AdvancedExpandProps {
   onClose: () => void;
   onCompile: (pattern: ExpansionPattern) => Promise<CompiledExpansion>;
   onPreview: (compiled: CompiledExpansion) => Promise<QueryResult>;
-  onAdd: (graph: Graph) => void;
+  onAdd: (graph: Graph) => { nodes: number; edges: number; limited: boolean };
   onLoadQuery: (compiled: CompiledExpansion) => void;
   onSaveQuery?: (compiled: CompiledExpansion) => void;
 }
@@ -101,28 +107,163 @@ function fieldsFor(
   return source.tables.find((item) => item.name === table)?.fields ?? [];
 }
 
-function patternGraph(pattern: ExpansionPattern): Graph {
-  return {
-    nodes: pattern.nodes.map((node) => ({
-      id: node.id,
-      label: node.label,
-      table: "",
-      key: node.id,
-      properties: {},
-      source: null,
-      target: null,
-    })),
-    edges: pattern.edges.map((edge) => ({
-      id: edge.id,
-      label: edge.label,
-      table: "",
-      key: edge.id,
-      properties: {},
-      source: edge.from,
-      target: edge.to,
-    })),
-    truncated: false,
-  };
+function PatternCanvas({
+  pattern,
+  source,
+  selected,
+  onSelect,
+  onAddHop,
+}: {
+  pattern: ExpansionPattern;
+  source: Source;
+  selected: string | null;
+  onSelect: (id: string) => void;
+  onAddHop: (id: string) => void;
+}) {
+  const scroller = useRef<HTMLDivElement>(null);
+  const positions = patternPositions(pattern);
+  const width = Math.max(
+    400,
+    ...Object.values(positions).map(({ x }) => x + 190),
+  );
+  const height = Math.max(
+    240,
+    ...Object.values(positions).map(({ y }) => y + 60),
+  );
+  useLayoutEffect(() => {
+    const viewport = scroller.current;
+    const item = viewport?.querySelector<HTMLElement>(
+      ".advanced-expand-pattern-node.selected, .advanced-expand-pattern-edge.selected",
+    );
+    if (!viewport || !item) return;
+    const right = item.offsetLeft + item.offsetWidth;
+    if (right > viewport.scrollLeft + viewport.clientWidth - 24)
+      viewport.scrollLeft = right - viewport.clientWidth + 24;
+    else if (item.offsetLeft < viewport.scrollLeft + 24)
+      viewport.scrollLeft = Math.max(0, item.offsetLeft - 24);
+  }, [pattern, selected]);
+  return (
+    <div className="advanced-expand-pattern-scroll" ref={scroller}>
+      <div className="advanced-expand-pattern-tree" style={{ width, height }}>
+        <svg width={width} height={height} aria-hidden="true">
+          <defs>
+            <marker
+              id="pattern-arrow"
+              markerWidth="8"
+              markerHeight="8"
+              refX="7"
+              refY="4"
+              orient="auto"
+              markerUnits="userSpaceOnUse"
+            >
+              <path d="M0 0 L8 4 L0 8 Z" fill="currentColor" />
+            </marker>
+            <marker
+              id="pattern-arrow-back"
+              markerWidth="8"
+              markerHeight="8"
+              refX="1"
+              refY="4"
+              orient="auto"
+              markerUnits="userSpaceOnUse"
+            >
+              <path d="M8 0 L0 4 L8 8 Z" fill="currentColor" />
+            </marker>
+          </defs>
+          {pattern.edges.map((edge) => {
+            const from = positions[edge.from],
+              to = positions[edge.to];
+            if (!from || !to) return null;
+            const x1 = from.x + 172,
+              x2 = to.x,
+              mid = (x1 + x2) / 2;
+            return (
+              <path
+                key={edge.id}
+                d={`M${x1} ${from.y} C${mid} ${from.y} ${mid} ${to.y} ${x2 - 8} ${to.y}`}
+                className={selected === edge.id ? "selected" : ""}
+                markerEnd={
+                  edge.direction === "out" ? "url(#pattern-arrow)" : undefined
+                }
+                markerStart={
+                  edge.direction === "in"
+                    ? "url(#pattern-arrow-back)"
+                    : undefined
+                }
+              />
+            );
+          })}
+        </svg>
+        {pattern.edges.map((edge) => {
+          const from = positions[edge.from],
+            to = positions[edge.to];
+          if (!from || !to) return null;
+          return (
+            <button
+              type="button"
+              key={edge.id}
+              className={`advanced-expand-pattern-edge ${selected === edge.id ? "selected" : ""}`}
+              style={{
+                left: (from.x + 172 + to.x) / 2,
+                top: (from.y + to.y) / 2,
+              }}
+              onClick={() => onSelect(edge.id)}
+              aria-pressed={selected === edge.id}
+              aria-label={`${edge.label}, ${edge.direction === "in" ? "incoming" : edge.direction === "out" ? "outgoing" : "either direction"}${edge.entityId ? ", selected relationship" : ""}`}
+              title="Select relationship to filter or remove branch"
+            >
+              {edge.label}
+              {edge.entityId ? " · pinned" : ""}
+            </button>
+          );
+        })}
+        {pattern.nodes.map((node, index) => {
+          const position = positions[node.id];
+          if (!position) return null;
+          const style = typeStyle(source, node.label);
+          return (
+            <div
+              key={node.id}
+              className={`advanced-expand-pattern-node ${selected === node.id ? "selected" : ""}`}
+              style={{
+                left: position.x,
+                top: position.y - 34,
+                borderColor: style.color,
+              }}
+            >
+              <button
+                type="button"
+                className="advanced-expand-pattern-node-main"
+                onClick={() => onSelect(node.id)}
+                aria-pressed={selected === node.id}
+                aria-label={`${index === 0 ? "Start node" : "Node"} ${node.label}${node.entityId ? ", selected record" : ""}`}
+              >
+                <FontAwesomeIcon
+                  icon={iconFor(style.icon)}
+                  style={{ color: style.color }}
+                />
+                <span>
+                  <strong>{node.label}</strong>
+                  <small>
+                    {index === 0 ? "START" : node.entityId ? "PINNED" : "NODE"}
+                  </small>
+                </span>
+              </button>
+              <button
+                type="button"
+                className="advanced-expand-pattern-node-add"
+                onClick={() => onAddHop(node.id)}
+                aria-label={`Add a hop from ${node.label}`}
+                title="Add a hop or branch"
+              >
+                +
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
 }
 
 function operatorLabel(operator: ExpansionFilter["operator"]): string {
@@ -165,12 +306,14 @@ export function AdvancedExpand({
   const [compiled, setCompiled] = useState<CompiledExpansion | null>(null);
   const [preview, setPreview] = useState<QueryResult | null>(null);
   const [previewSelection, setPreviewSelection] = useState<Entity | null>(null);
+  const [canvasTab, setCanvasTab] = useState<"pattern" | "preview">("pattern");
+  const [stageStatus, setStageStatus] = useState("");
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
   const editGeneration = useRef(0);
   const active = useRef(true);
   const busy = useRef(false);
-  const graph = useMemo(() => patternGraph(pattern), [pattern]);
+  const searchInput = useRef<HTMLInputElement>(null);
   const selectedNode = pattern.nodes.find((node) => node.id === selected);
   const selectedEdge = pattern.edges.find((edge) => edge.id === selected);
   const selectedItem = selectedNode ?? selectedEdge;
@@ -223,6 +366,8 @@ export function AdvancedExpand({
     setCompiled(null);
     setPreview(null);
     setPreviewSelection(null);
+    setCanvasTab("pattern");
+    setStageStatus("");
     setError("");
   }
 
@@ -292,6 +437,7 @@ export function AdvancedExpand({
         const result = await onPreview(next);
         if (!active.current || editGeneration.current !== generation) return;
         setPreview(result);
+        setCanvasTab("preview");
       }
     } catch (cause) {
       if (active.current && editGeneration.current === generation)
@@ -300,6 +446,13 @@ export function AdvancedExpand({
       busy.current = false;
       if (active.current) setWorking(false);
     }
+  }
+
+  function stage(incoming: Graph) {
+    const summary = onAdd(incoming);
+    setStageStatus(
+      `Staged ${summary.nodes} ${summary.nodes === 1 ? "node" : "nodes"} and ${summary.edges} ${summary.edges === 1 ? "relationship" : "relationships"}${summary.limited ? " · canvas limit reached" : ""}.`,
+    );
   }
 
   return (
@@ -340,7 +493,7 @@ export function AdvancedExpand({
         <header className="advanced-expand-header">
           <div>
             <h2>Advanced Expand</h2>
-            <p>Build a path from the loaded schema.</p>
+            <p>Build paths from the loaded schema.</p>
           </div>
           <button
             type="button"
@@ -379,39 +532,20 @@ export function AdvancedExpand({
               </label>
             ) : (
               <>
-                <div className="advanced-expand-section-title">
-                  Path builder
-                </div>
-                <div className="advanced-expand-pattern-list">
-                  {pattern.nodes.map((node, i) => (
-                    <button
-                      type="button"
-                      key={node.id}
-                      className={selected === node.id ? "selected" : ""}
-                      onClick={() => setSelected(node.id)}
-                    >
-                      {i === 0 ? "Start · " : "Node · "}
-                      {node.label}
-                      {node.entityId ? " · selected record" : ""}
-                    </button>
-                  ))}
-                  {pattern.edges.map((edge) => (
-                    <button
-                      type="button"
-                      key={edge.id}
-                      className={selected === edge.id ? "selected" : ""}
-                      onClick={() => setSelected(edge.id)}
-                    >
-                      ↳ {edge.label} · {edge.direction}
-                      {edge.entityId ? " · selected record" : ""}
-                    </button>
-                  ))}
-                </div>
+                <div className="advanced-expand-section-title">Add a hop</div>
+                <p className="advanced-expand-help">
+                  Select any node on the canvas to extend that path or start a
+                  branch.
+                </p>
                 {selectedNode && (
                   <>
+                    <strong className="advanced-expand-from">
+                      From {selectedNode.label}
+                    </strong>
                     <label>
-                      Find connected classes
+                      Find connected types
                       <input
+                        ref={searchInput}
                         value={search}
                         onChange={(event) => setSearch(event.target.value)}
                         placeholder="Search types or relationships"
@@ -421,12 +555,12 @@ export function AdvancedExpand({
                       {available.map((item) => (
                         <button
                           type="button"
-                          key={`${item.edge.label}:${item.direction}`}
+                          key={`${item.edge.label}:${item.direction}:${item.target}`}
                           onClick={() => addRelation(item)}
                         >
                           <strong>{item.edge.label}</strong>
                           <span>
-                            {item.direction} → {item.target}
+                            {item.direction === "in" ? "←" : "→"} {item.target}
                           </span>
                         </button>
                       ))}
@@ -495,10 +629,35 @@ export function AdvancedExpand({
           </aside>
           <div className="advanced-expand-center">
             <div className="advanced-expand-canvas-label">
-              {preview ? "Graph preview" : "Pattern canvas"}
+              <span>
+                {pattern.edges.length}{" "}
+                {pattern.edges.length === 1 ? "hop" : "hops"} ·{" "}
+                {pattern.nodes.length}{" "}
+                {pattern.nodes.length === 1 ? "node" : "nodes"}
+              </span>
+              {preview && (
+                <div className="advanced-expand-canvas-tabs">
+                  <button
+                    type="button"
+                    className={canvasTab === "pattern" ? "selected" : ""}
+                    onClick={() => setCanvasTab("pattern")}
+                    aria-pressed={canvasTab === "pattern"}
+                  >
+                    Pattern
+                  </button>
+                  <button
+                    type="button"
+                    className={canvasTab === "preview" ? "selected" : ""}
+                    onClick={() => setCanvasTab("preview")}
+                    aria-pressed={canvasTab === "preview"}
+                  >
+                    Graph preview
+                  </button>
+                </div>
+              )}
             </div>
             <div className="advanced-expand-canvas">
-              {preview ? (
+              {canvasTab === "preview" && preview ? (
                 preview.graph.nodes.length > 0 ? (
                   <GraphCanvas
                     graph={preview.graph}
@@ -513,15 +672,17 @@ export function AdvancedExpand({
                     No graph entities matched. Adjust the pattern or filters.
                   </p>
                 )
-              ) : graph.nodes.length > 0 ? (
-                <GraphCanvas
-                  graph={graph}
+              ) : pattern.nodes.length > 0 ? (
+                <PatternCanvas
+                  pattern={pattern}
                   source={source}
-                  theme={theme}
-                  schema
                   selected={selected}
-                  onSelect={(entity) => setSelected(entity.id)}
-                  nodeDistance={nodeDistance}
+                  onSelect={setSelected}
+                  onAddHop={(id) => {
+                    setSelected(id);
+                    setCanvasTab("pattern");
+                    searchInput.current?.focus();
+                  }}
                 />
               ) : (
                 <p className="advanced-expand-empty">
@@ -529,7 +690,7 @@ export function AdvancedExpand({
                 </p>
               )}
             </div>
-            {preview && (
+            {preview && canvasTab === "preview" && (
               <div className="advanced-expand-preview-info">
                 <strong>
                   {preview.totalRows.toLocaleString()} results ·{" "}
@@ -542,6 +703,16 @@ export function AdvancedExpand({
                 {previewSelection && (
                   <div className="advanced-expand-preview-details">
                     <strong>{previewSelection.label}</strong>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        stage(
+                          selectedPreviewGraph(preview.graph, previewSelection),
+                        )
+                      }
+                    >
+                      Stage selected
+                    </button>
                     <dl>
                       {valueEntries(
                         previewSelection.properties,
@@ -746,6 +917,11 @@ export function AdvancedExpand({
               Complete filter values before previewing.
             </span>
           )}
+          {stageStatus && (
+            <span className="advanced-expand-stage-status" role="status">
+              {stageStatus}
+            </span>
+          )}
           <button
             type="button"
             disabled={working || !pattern.nodes.length || invalidFilter}
@@ -790,12 +966,9 @@ export function AdvancedExpand({
           <button
             type="button"
             disabled={!preview || !preview.graph.nodes.length}
-            onClick={() => {
-              onAdd(preview!.graph);
-              onClose();
-            }}
+            onClick={() => stage(preview!.graph)}
           >
-            Add results to graph
+            Stage results
           </button>
         </footer>
       </section>

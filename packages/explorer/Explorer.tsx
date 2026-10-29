@@ -126,6 +126,8 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
   );
   const sourceRef = useRef(source);
   sourceRef.current = source;
+  const graphRef = useRef(graph);
+  graphRef.current = graph;
   const resultRef = useRef(result);
   resultRef.current = result;
   const generation = useRef(0),
@@ -447,9 +449,22 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
     return value;
   }
   function addExpandedGraph(incoming: Graph) {
-    setGraph((current) => mergeGraph(current, incoming, settings.nodeLimit));
+    autoExplore.current = false;
+    const current = graphRef.current;
+    const next = mergeGraph(current, incoming, settings.nodeLimit);
+    graphRef.current = next;
+    setGraph(next);
     setExpandedGraph(true);
     setView("graph");
+    return {
+      nodes: next.nodes.length - current.nodes.length,
+      edges: next.edges.length - current.edges.length,
+      limited:
+        new Set([...current.nodes, ...incoming.nodes].map((node) => node.id))
+          .size > next.nodes.length ||
+        new Set([...current.edges, ...incoming.edges].map((edge) => edge.id))
+          .size > next.edges.length,
+    };
   }
   function changeLayout(view: "schema" | "explore", layout: Layout) {
     const layouts = { ...projectLayouts, [view]: layout };
@@ -882,7 +897,7 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
                   <FontAwesomeIcon icon={faCircleNodes} />
                 </div>
                 <span className="eyebrow">FOLLOW THE CONNECTIONS</span>
-                <h2>A clearer view of your graph.</h2>
+                <h2>A clearer view of your connected data.</h2>
                 <p>
                   Open a Lance source to explore its structure,
                   <br />

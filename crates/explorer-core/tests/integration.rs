@@ -551,6 +551,18 @@ async fn schema_expansion_binds_exact_values_and_returns_branches() -> anyhow::R
     .await?;
     assert!(result.graph.edges.iter().any(|e| e.label == "KNOWS"));
     assert!(result.graph.edges.iter().any(|e| e.label == "WORKS_ON"));
+    let multihop = json!({
+        "nodes":[{"id":"start","label":"Person","entityId":person.id},{"id":"friend","label":"Person"},{"id":"project","label":"Project"}],
+        "edges":[{"id":"knows","from":"start","to":"friend","label":"KNOWS","direction":"out"},{"id":"work","from":"friend","to":"project","label":"WORKS_ON","direction":"out"}],
+        "filters":[], "limit":50
+    });
+    let compiled = explorer_core::expand::compile(&opened, serde_json::from_value(multihop)?)?;
+    let result = query::execute(QueryInput {
+        source: opened.clone(), query: compiled.query, request_id: "multihop".into(),
+        node_limit: 500, parameters: compiled.parameters,
+    }).await?;
+    assert!(result.graph.edges.iter().any(|e| e.label == "KNOWS"));
+    assert!(result.graph.edges.iter().any(|e| e.label == "WORKS_ON"));
     let mut quoted = pattern;
     quoted["filters"][1]["value"]["value"] = json!("O'Brien");
     let compiled = explorer_core::expand::compile(&opened, serde_json::from_value(quoted)?)?;
