@@ -21,8 +21,8 @@ export function QueryEditor({
 }) {
   const host = useRef<HTMLDivElement>(null),
     view = useRef<EditorView | null>(null),
-    callbacks = useRef({ onChange, onRun });
-  callbacks.current = { onChange, onRun };
+    callbacks = useRef({ onChange, onRun, value });
+  callbacks.current = { onChange, onRun, value };
   useEffect(() => {
     if (!host.current) return;
     view.current = new EditorView({
@@ -51,7 +51,10 @@ export function QueryEditor({
           },
         ]),
         EditorView.updateListener.of((update) => {
-          if (update.docChanged)
+          if (
+            update.docChanged &&
+            update.state.doc.toString() !== callbacks.current.value
+          )
             callbacks.current.onChange(update.state.doc.toString());
         }),
         EditorView.contentAttributes.of({ "aria-label": "Cypher query" }),

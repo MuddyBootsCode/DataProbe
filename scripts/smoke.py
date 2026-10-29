@@ -115,8 +115,34 @@ def main():
             status, unsupported = query('UNWIND range(1, 10) AS x UNWIND range(1, 10) AS y RETURN count(*) AS total')
             assert status == 400 and 'Multiple UNWIND' in unsupported['error'], unsupported
             assert query('MATCH (p:Person) RETURN count(*) AS total')[0] == 200
+            status, project = rpc({'op': 'project-create', 'sessionId': sid, 'name': 'Smoke project',
+                                   'settings': {'theme': 'light', 'nodeLimit': 2},
+                                   'query': 'MATCH path = (a)-[]-(b) RETURN path',
+                                   'layouts': {'schema': 'tree', 'explore': 'chord'}})
+            assert status == 200, project
+            project_id = project['project']['id']
+            sid = project['sessionId']
+            status, limited = query('MATCH path = (a)-[]-(b) RETURN path', 'project-limit')
+            assert status == 200 and len(limited['graph']['nodes']) == 2, limited
+            status, workspace = rpc({'op': 'preferences', 'sessionId': sid, 'revision': 0,
+                                     'settings': {'theme': 'dark', 'nodeLimit': 4}, 'query': 'RETURN 42'})
+            assert status == 200 and workspace['revision'] == 1, workspace
+            assert rpc({'op': 'project-rename', 'id': project_id, 'name': 'Renamed project'})[0] == 200
+            assert rpc({'op': 'close'})[0] == 200
+            status, project = rpc({'op': 'project-open', 'id': project_id})
+            assert status == 200 and project['project']['name'] == 'Renamed project', project
+            assert project['workspace']['settings'] == {'theme': 'dark', 'nodeLimit': 4}
+            assert project['workspace']['query'] == 'RETURN 42' and project['workspace']['layouts']['schema'] == 'tree'
+            sid = project['sessionId']
+            status, limited = query('MATCH path = (a)-[]-(b) RETURN path', 'reopened-project')
+            assert status == 200 and len(limited['graph']['nodes']) == 4, limited
+            assert len(rpc({'op': 'projects'})[1]) == 1
+            assert rpc({'op': 'project-delete', 'id': project_id})[0] == 200
+            assert rpc({'op': 'projects'})[1] == []
+            assert rpc({'op': 'project-open', 'id': project_id})[0] == 400
+            assert rpc({'op': 'open', 'path': str(root / 'data/demo')})[0] == 200
             assert inventory(root / 'data') == before, 'Browsing changed source files'
-            print('PASS: HTTP credentials/origin/path scope, persisted settings and graph limits, real graph inspection, anonymous/entity/scalar queries, bounded paging, read-only enforcement, real worker cancellation, unsupported-query recovery, and unchanged source checksums.')
+            print('PASS: HTTP credentials/origin/path scope, project CRUD/preferences/reopening/query limits, persisted settings and graph limits, real graph inspection, anonymous/entity/scalar queries, bounded paging, read-only enforcement, real worker cancellation, unsupported-query recovery, and unchanged source checksums.')
         finally:
             process.terminate()
             process.wait(timeout=10)

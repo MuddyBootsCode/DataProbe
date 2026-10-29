@@ -9,7 +9,7 @@ import type { Entity, Graph, Source } from "./types";
 import { entityName, iconFor, typeStyle } from "./appearance";
 import { forceCollide } from "d3-force-3d";
 import { graphData, linkMidpoint } from "./graph-data";
-import { layouts, layoutPositions } from "./layouts";
+import { layouts, layoutPositions, graphScope } from "./layouts";
 import type { Layout } from "./layouts";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faLayerGroup } from "@fortawesome/free-solid-svg-icons";
@@ -54,6 +54,8 @@ export function GraphCanvas({
   onSelect,
   schema = false,
   theme,
+  savedLayout,
+  onLayoutChange,
 }: {
   graph: Graph;
   source: Source;
@@ -61,6 +63,8 @@ export function GraphCanvas({
   onSelect: (entity: Entity) => void;
   schema?: boolean;
   theme: "light" | "dark";
+  savedLayout?: Layout;
+  onLayoutChange?: (layout: Layout) => void;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const api = useRef<ForceGraphMethods<Node, Link> | undefined>(undefined);
@@ -71,11 +75,8 @@ export function GraphCanvas({
   const positions = useRef<
     Record<string, Record<string, { x: number; y: number }>>
   >({});
-  const scope =
-    source.sourceId +
-    source.tables.map((t) => `${t.name}:${t.version}`).join("|") +
-    (schema ? ":schema" : ":explore");
-  const [layout, setLayout] = useState<Layout>(() => {
+  const scope = graphScope(source, schema);
+  const [localLayout, setLayout] = useState<Layout>(() => {
     try {
       const saved = localStorage.getItem(
         `graph-layout-mode:${scope}`,
@@ -85,6 +86,7 @@ export function GraphCanvas({
       return "force";
     }
   });
+  const layout = savedLayout ?? localLayout;
   const positionScope = `${scope}:${layout}`;
   if (!positions.current[positionScope]) {
     try {
@@ -330,6 +332,7 @@ export function GraphCanvas({
                 aria-pressed={layout === option}
                 onClick={(event) => {
                   setLayout(option);
+                  onLayoutChange?.(option);
                   try {
                     localStorage.setItem(`graph-layout-mode:${scope}`, option);
                   } catch {}

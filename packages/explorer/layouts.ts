@@ -1,6 +1,16 @@
-import type { Graph } from "./types";
+import type { Graph, Source } from "./types";
 export type Layout = "force" | "tree" | "sequence" | "chord";
 export const layouts: Layout[] = ["force", "tree", "sequence", "chord"];
+
+/** Drag positions and legacy layout choices are isolated by project and dataset versions. */
+export function graphScope(source: Source, schema: boolean): string {
+  return (
+    (source.project ? `${source.project.id}:` : "") +
+    source.sourceId +
+    source.tables.map((t) => `${t.name}:${t.version}`).join("|") +
+    (schema ? ":schema" : ":explore")
+  );
+}
 
 /** A spanning forest places cycles without deleting their real relationship edges. */
 export function layoutPositions(

@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
-import { layouts, layoutPositions } from "./layouts";
+import { layouts, layoutPositions, graphScope } from "./layouts";
 import { schemaGraph } from "./schema-graph";
 import { icons, iconFor } from "./appearance";
 import type { Source } from "./types";
@@ -73,6 +73,21 @@ const source: Source = {
 
 describe("schema canvas and layout contracts", () => {
   const graph = schemaGraph(source);
+  it("isolates local drag positions by project, view and dataset version", () => {
+    const first = {
+      ...source,
+      project: { id: "one", name: "First", path: source.path },
+    };
+    const second = { ...first, project: { ...first.project, id: "two" } };
+    expect(graphScope(first, true)).not.toBe(graphScope(second, true));
+    expect(graphScope(first, true)).not.toBe(graphScope(first, false));
+    expect(graphScope(first, true)).not.toBe(
+      graphScope(
+        { ...first, tables: first.tables.map((t) => ({ ...t, version: 2 })) },
+        true,
+      ),
+    );
+  });
   it("uses mapped types and directed relationships as a graph, including self loops", () => {
     expect(graph.nodes).toHaveLength(2);
     expect(graph.edges).toHaveLength(2);

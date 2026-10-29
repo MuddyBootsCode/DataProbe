@@ -41,6 +41,16 @@ pub fn contained(root: &Path, path: &Path) -> Result<PathBuf> {
 }
 
 pub async fn open(root: &Path, path: &Path, config: &Path) -> Result<Source> {
+    open_with_workspace(root, path, config, None).await
+}
+
+/// Reopen current database versions with either legacy or project-owned metadata.
+pub(crate) async fn open_with_workspace(
+    root: &Path,
+    path: &Path,
+    config: &Path,
+    workspace: Option<Workspace>,
+) -> Result<Source> {
     let path = contained(root, path)?;
     ensure!(
         path.is_dir(),
@@ -48,7 +58,9 @@ pub async fn open(root: &Path, path: &Path, config: &Path) -> Result<Source> {
     );
     let source_id = format!("{:x}", Sha256::digest(path.to_string_lossy().as_bytes()));
     let workspace_path = config.join(format!("{source_id}.json"));
-    let workspace: Workspace = if workspace_path.exists() {
+    let workspace: Workspace = if let Some(workspace) = workspace {
+        workspace
+    } else if workspace_path.exists() {
         read_json(&workspace_path)?
     } else {
         Workspace::default()
@@ -117,6 +129,7 @@ pub async fn open(root: &Path, path: &Path, config: &Path) -> Result<Source> {
         tables,
         mapping,
         workspace,
+        project: None,
         diagnostic,
     })
 }

@@ -1296,6 +1296,102 @@ th.row-index {
   flex-direction: column;
   gap: 6px;
 }
+.project-button strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-button > svg:last-child {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+.project-status {
+  color: var(--muted);
+  font-size: 10px;
+  padding: 0 12px;
+}
+.project-status button {
+  margin-left: 6px;
+  padding: 2px 6px;
+}
+.project-list {
+  margin-top: 20px;
+}
+.project-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.project-open {
+  flex: 1;
+  min-width: 0;
+  justify-content: flex-start;
+  background: none;
+  border: 0;
+  padding: 14px 8px;
+  text-align: left;
+}
+.project-open > span:first-of-type {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.project-open small {
+  font-size: 10px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.project-edit {
+  margin-top: 20px;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.project-edit > input {
+  width: 100%;
+}
+.project-edit > p {
+  overflow-wrap: anywhere;
+}
+.project-menu {
+  position: relative;
+}
+.project-menu summary {
+  cursor: pointer;
+  padding: 10px;
+  list-style: none;
+  border-radius: 6px;
+}
+.project-menu > summary:before {
+  display: none;
+}
+.project-menu summary:hover {
+  background: var(--selected-bg);
+}
+.project-menu > div {
+  position: absolute;
+  right: 0;
+  top: 100%;
+  z-index: 2;
+  background: var(--raised);
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  padding: 5px;
+  min-width: 115px;
+  box-shadow: 0 8px 24px #0004;
+}
+.project-menu button {
+  display: flex;
+  width: 100%;
+  justify-content: flex-start;
+  border: 0;
+  background: none;
+}
+.danger {
+  color: var(--error-text);
+}
 .source-list > button {
   justify-content: flex-start;
   padding: 13px;

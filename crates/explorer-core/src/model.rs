@@ -66,6 +66,28 @@ pub struct Workspace {
     pub revision: u64,
     pub mapping: Option<Mapping>,
     pub appearance: BTreeMap<String, Appearance>,
+    #[serde(default)]
+    pub settings: Option<Settings>,
+    #[serde(default)]
+    pub query: Option<String>,
+    #[serde(default)]
+    pub layouts: BTreeMap<String, String>,
+}
+
+/// Named local configuration; deleting it never deletes the referenced database.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProjectInfo {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Project {
+    pub info: ProjectInfo,
+    pub workspace: Workspace,
 }
 
 /// Application preferences shared by desktop and the local browser host.
@@ -96,6 +118,8 @@ pub struct Source {
     pub mapping: Option<Mapping>,
     pub workspace: Workspace,
     pub diagnostic: Option<String>,
+    #[serde(default)]
+    pub project: Option<ProjectInfo>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

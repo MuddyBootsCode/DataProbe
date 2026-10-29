@@ -21,6 +21,10 @@ import {
   faGear,
   faSun,
   faMoon,
+  faEllipsis,
+  faPlus,
+  faPen,
+  faTrash,
 } from "@fortawesome/free-solid-svg-icons";
 import type {
   Appearance,
@@ -35,7 +39,10 @@ import type {
   Value,
   Workspace,
   Settings,
+  ProjectInfo,
 } from "./types";
+import type { Layout } from "./layouts";
+import { graphScope, layouts } from "./layouts";
 import { entityName, iconFor, icons, palette, typeStyle } from "./appearance";
 import { GraphCanvas } from "./GraphCanvas";
 import { QueryEditor } from "./QueryEditor";
@@ -76,6 +83,11 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
   const [sources, setSources] = useState<Sources | null>(null),
     [openDialog, setOpenDialog] = useState(false),
     [mappingDialog, setMappingDialog] = useState(false);
+  const [projectsOpen, setProjectsOpen] = useState(false),
+    [projectLayouts, setProjectLayouts] = useState<
+      Partial<Record<"schema" | "explore", Layout>>
+    >({});
+  const defaultSettings = useRef(settings);
   const [selection, setSelection] = useState<Selection>(null),
     [inspector, setInspector] = useState(true),
     [query, setQuery] = useState(""),
@@ -100,7 +112,14 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
   resultRef.current = result;
   const generation = useRef(0),
     saveQueue = useRef(Promise.resolve()),
+    queuedSaves = useRef(0),
     saveTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>()),
+    pendingSaves = useRef(
+      new Map<
+        string,
+        { op: string; extra: Record<string, unknown>; sessionId: string }
+      >(),
+    ),
     queryRef = useRef(query);
   queryRef.current = query;
   const effective = useMemo(
@@ -126,6 +145,7 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
       .rpc<Settings>({ op: "settings" })
       .then((value) => {
         setSettings(value);
+        defaultSettings.current = value;
         setSettingsReady(true);
       })
       .catch((e) => setError(String(e)));
@@ -137,32 +157,185 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
       for (const timer of saveTimers.current.values()) clearTimeout(timer);
     };
   }, [provider]);
+  /** Drain debounced edits before changing sources or projects. Failed writes stay retryable. */
+  async function flushSaves() {
+    for (const key of pendingSaves.current.keys()) enqueueSave(key);
+    await saveQueue.current;
+    if (pendingSaves.current.size)
+      throw new Error(
+        "Some changes could not be saved. Retry before switching projects.",
+      );
+  }
+  function enqueueSave(key: string) {
+    clearTimeout(saveTimers.current.get(key));
+    const edit = pendingSaves.current.get(key);
+    if (!edit) return;
+    pendingSaves.current.delete(key);
+    queuedSaves.current++;
+    saveQueue.current = saveQueue.current.then(async () => {
+      try {
+        const current = sourceRef.current;
+        if (!current || current.sessionId !== edit.sessionId) return;
+        const workspace = await provider.rpc<Workspace>({
+          op: edit.op,
+          ...edit.extra,
+          sessionId: edit.sessionId,
+          revision: current.workspace.revision,
+        });
+        if (sourceRef.current?.sessionId !== edit.sessionId) return;
+        sourceRef.current = { ...sourceRef.current, workspace };
+        setSource(sourceRef.current);
+        const pending = pendingSaves.current.size;
+        const saving = pending || queuedSaves.current > 1;
+        setSaveStatus((previous) =>
+          pending && previous.startsWith("Unsaved")
+            ? previous
+            : saving
+              ? "Saving…"
+              : "Saved",
+        );
+      } catch (error) {
+        if (!pendingSaves.current.has(key)) pendingSaves.current.set(key, edit);
+        setSaveStatus("Unsaved · retry");
+        setError(String(error));
+      } finally {
+        queuedSaves.current--;
+      }
+    });
+  }
+  function scheduleSave(
+    key: string,
+    op: string,
+    extra: Record<string, unknown>,
+  ) {
+    const sessionId = sourceRef.current?.sessionId;
+    if (!sessionId) return;
+    setSaveStatus((previous) =>
+      previous.startsWith("Unsaved") ? previous : "Saving…",
+    );
+    clearTimeout(saveTimers.current.get(key));
+    pendingSaves.current.set(key, { op, extra, sessionId });
+    saveTimers.current.set(
+      key,
+      setTimeout(() => enqueueSave(key), 450),
+    );
+  }
+  function acceptSource(value: Source) {
+    sourceRef.current = value;
+    setSource(value);
+    setSettings(value.workspace.settings ?? defaultSettings.current);
+    const savedLayouts = { ...value.workspace.layouts };
+    if (!value.project) {
+      for (const view of ["schema", "explore"] as const) {
+        try {
+          const saved = localStorage.getItem(
+            `graph-layout-mode:${graphScope(value, view === "schema")}`,
+          ) as Layout;
+          if (layouts.includes(saved)) savedLayouts[view] = saved;
+        } catch {
+          /* Legacy preferences are optional when browser storage is unavailable. */
+        }
+      }
+    }
+    setProjectLayouts(savedLayouts);
+    setGraph(emptyGraph);
+    setHiddenTypes([]);
+    setResult(null);
+    setDrafts({});
+    setSelection(null);
+    setView("schema");
+    setOpenDialog(false);
+    setSaveStatus("");
+    setRunning(null);
+    setQuery(value.workspace.query ?? starterQuery(value.mapping));
+  }
   async function openSource(path: string) {
-    const ticket = ++generation.current;
     setBusy("Opening source");
     setError("");
-    for (const timer of saveTimers.current.values()) clearTimeout(timer);
-    saveTimers.current.clear();
+    let ticket = generation.current;
     try {
+      await flushSaves();
+      ticket = ++generation.current;
       const value = await provider.rpc<Source>({ op: "open", path });
       if (ticket !== generation.current) return;
-      setSource(value);
-      sourceRef.current = value;
-      setGraph(emptyGraph);
-      setHiddenTypes([]);
-      setResult(null);
-      setDrafts({});
-      setSelection(null);
-      setView("schema");
-      setOpenDialog(false);
-      setSaveStatus("");
-      setRunning(null);
-      setQuery(starterQuery(value.mapping));
+      acceptSource(value);
     } catch (e) {
       if (ticket === generation.current) setError(String(e));
     } finally {
       if (ticket === generation.current) setBusy("");
     }
+  }
+  async function projectAction(op: string, extra: Record<string, unknown>) {
+    setBusy("Updating project");
+    try {
+      await flushSaves();
+      const value = await request<Source | ProjectInfo | null>(op, {
+        ...extra,
+        ...(op === "project-create"
+          ? { settings, query, layouts: projectLayouts }
+          : {}),
+      });
+      if (op === "project-open" || op === "project-create") {
+        generation.current++;
+        acceptSource(value as Source);
+        setProjectsOpen(false);
+      } else if (
+        op === "project-rename" &&
+        sourceRef.current?.project?.id === extra.id
+      ) {
+        sourceRef.current = {
+          ...sourceRef.current!,
+          project: value as ProjectInfo,
+        };
+        setSource(sourceRef.current);
+      } else if (
+        op === "project-delete" &&
+        sourceRef.current?.project?.id === extra.id
+      ) {
+        generation.current++;
+        sourceRef.current = null;
+        setSource(null);
+        setGraph(emptyGraph);
+        setResult(null);
+        setSelection(null);
+        setRunning(null);
+        setSettings(defaultSettings.current);
+      }
+    } finally {
+      setBusy("");
+    }
+  }
+  async function reloadProject() {
+    const project = sourceRef.current?.project;
+    if (!project) return;
+    setBusy("Reloading project");
+    try {
+      await saveQueue.current;
+      const value = await provider.rpc<Source>({
+        op: "project-open",
+        id: project.id,
+      });
+      for (const timer of saveTimers.current.values()) clearTimeout(timer);
+      pendingSaves.current.clear();
+      generation.current++;
+      acceptSource(value);
+      setError("");
+    } catch (error) {
+      setError(String(error));
+    } finally {
+      setBusy("");
+    }
+  }
+  function changeQuery(value: string) {
+    setQuery(value);
+    if (sourceRef.current?.project)
+      scheduleSave("query", "preferences", { query: value });
+  }
+  function changeLayout(view: "schema" | "explore", layout: Layout) {
+    const layouts = { ...projectLayouts, [view]: layout };
+    setProjectLayouts(layouts);
+    if (sourceRef.current?.project)
+      scheduleSave("layouts", "preferences", { layouts });
   }
   async function sample() {
     const ticket = generation.current;
@@ -244,47 +417,23 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
   }
   function changeStyle(label: string, style: Appearance) {
     setDrafts((current) => ({ ...current, [label]: style }));
-    setSaveStatus("Saving…");
-    clearTimeout(saveTimers.current.get(label));
-    const sessionId = sourceRef.current?.sessionId;
-    saveTimers.current.set(
+    scheduleSave(`appearance:${label}`, "appearance", {
       label,
-      setTimeout(() => {
-        saveQueue.current = saveQueue.current.then(async () => {
-          const current = sourceRef.current;
-          if (!current || current.sessionId !== sessionId) return;
-          try {
-            const workspace = await provider.rpc<Workspace>({
-              op: "appearance",
-              sessionId,
-              label,
-              appearance: style,
-              revision: current.workspace.revision,
-            });
-            if (sourceRef.current?.sessionId !== sessionId) return;
-            setSource((old) => (old ? { ...old, workspace } : old));
-            sourceRef.current = { ...current, workspace };
-            setSaveStatus("Saved");
-          } catch (e) {
-            setSaveStatus("Unsaved · retry");
-            setError(String(e));
-          }
-        });
-      }, 450),
-    );
+      appearance: style,
+    });
   }
   async function resetStyle(label: string) {
     const current = sourceRef.current;
     if (!current) return;
-    clearTimeout(saveTimers.current.get(label));
-    await saveQueue.current;
     try {
+      await flushSaves();
       const workspace = await request<Workspace>("appearance", {
         label,
         appearance: null,
         revision: sourceRef.current!.workspace.revision,
       });
-      setSource((old) => (old ? { ...old, workspace } : old));
+      sourceRef.current = { ...sourceRef.current!, workspace };
+      setSource(sourceRef.current);
       setDrafts((old) => {
         const next = { ...old };
         delete next[label];
@@ -328,14 +477,55 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
         <div className="source-crumb">
           <span className="divider">/</span>
           <FontAwesomeIcon icon={faDatabaseIcon} />
-          <span>{source?.name ?? "No source open"}</span>
+          <span>
+            {source?.project?.name ?? source?.name ?? "No source open"}
+          </span>
           {source && <span className="read-only">Read only</span>}
         </div>
-        <button className="open-button" onClick={() => setOpenDialog(true)}>
+        <button
+          className="open-button"
+          disabled={!!busy || !!running}
+          onClick={() => setOpenDialog(true)}
+        >
           <FontAwesomeIcon icon={faFolderOpen} /> Open source
         </button>
       </header>
       <aside className="sidebar">
+        <button
+          className="nav-item project-button"
+          title={
+            source?.project ? `Projects · ${source.project.name}` : "Projects"
+          }
+          aria-label="Projects"
+          disabled={!!busy || !!running || !settingsReady}
+          onClick={() => setProjectsOpen(true)}
+        >
+          <FontAwesomeIcon icon={faFolderOpen} />
+          <strong>{source?.project?.name ?? "Projects"}</strong>
+          <FontAwesomeIcon icon={faChevronDown} />
+        </button>
+        {source?.project && (
+          <div className="project-status" role="status">
+            {saveStatus || "Saved automatically"}
+            {saveStatus.startsWith("Unsaved") && (
+              <>
+                <button
+                  disabled={!!busy}
+                  onClick={() => flushSaves().catch((e) => setError(String(e)))}
+                >
+                  Retry
+                </button>
+                <button
+                  disabled={!!busy}
+                  onClick={reloadProject}
+                  title="Discard unsaved edits and reopen the saved project"
+                >
+                  Discard and reload
+                </button>
+              </>
+            )}
+          </div>
+        )}
         <div className="sidebar-label">WORKSPACE</div>
         <nav aria-label="Workspace views">
           <button
@@ -570,6 +760,12 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
               <Schema
                 source={effective!}
                 theme={settings.theme}
+                layout={
+                  source.project
+                    ? (projectLayouts.schema ?? "force")
+                    : undefined
+                }
+                onLayoutChange={(layout) => changeLayout("schema", layout)}
                 selected={selection}
                 onSelect={(entity) => {
                   setSelection(
@@ -600,11 +796,18 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
             ) : graph.nodes.length ? (
               <>
                 <GraphCanvas
+                  key={`${source.project?.id ?? ""}:${source.sourceId}`}
                   graph={visibleGraph}
                   source={effective!}
                   selected={selectedId}
                   onSelect={selectEntity}
                   theme={settings.theme}
+                  savedLayout={
+                    source?.project
+                      ? (projectLayouts.explore ?? "force")
+                      : undefined
+                  }
+                  onLayoutChange={(layout) => changeLayout("explore", layout)}
                 />
                 <div className="graph-context">
                   <span className="live-dot" />
@@ -816,7 +1019,7 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
               )}
             </div>
             {queryOpen && (
-              <QueryEditor value={query} onChange={setQuery} onRun={run} />
+              <QueryEditor value={query} onChange={changeQuery} onRun={run} />
             )}
           </section>
         )}
@@ -844,13 +1047,29 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
           settings={settings}
           onClose={() => setSettingsOpen(false)}
           onSave={async (next) => {
+            await flushSaves();
+            if (sourceRef.current?.project) {
+              scheduleSave("settings", "preferences", { settings: next });
+              await flushSaves();
+              setSettings(next);
+              return next;
+            }
             const saved = await provider.rpc<Settings>({
               op: "settings",
               settings: next,
             });
             setSettings(saved);
+            defaultSettings.current = saved;
             return saved;
           }}
+        />
+      )}
+      {projectsOpen && (
+        <ProjectsDialog
+          provider={provider}
+          source={source}
+          onClose={() => setProjectsOpen(false)}
+          onAction={projectAction}
         />
       )}
       {openDialog && (
@@ -903,6 +1122,7 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
           onApply={async (mapping) => {
             setBusy("Validating mapping");
             try {
+              await flushSaves();
               const value = await request<Source>("mapping", { mapping });
               setSource(value);
               sourceRef.current = value;
@@ -910,7 +1130,7 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
               setRunning(null);
               setDrafts({});
               setHiddenTypes([]);
-              setQuery(starterQuery(value.mapping));
+              changeQuery(starterQuery(value.mapping));
               setMappingDialog(false);
               setGraph(emptyGraph);
               setResult(null);
@@ -929,6 +1149,205 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
 }
 
 import { faDatabase as faDatabaseIcon } from "@fortawesome/free-solid-svg-icons";
+
+/** Reveal project management only when requested, keeping the main workspace quiet. */
+function ProjectsDialog({
+  provider,
+  source,
+  onClose,
+  onAction,
+}: {
+  provider: Provider;
+  source: Source | null;
+  onClose: () => void;
+  onAction: (op: string, extra: Record<string, unknown>) => Promise<void>;
+}) {
+  const [projects, setProjects] = useState<ProjectInfo[]>([]),
+    [name, setName] = useState(""),
+    [edit, setEdit] = useState<{
+      project: ProjectInfo;
+      action: "rename" | "delete";
+    } | null>(null),
+    [busy, setBusy] = useState(false),
+    [loaded, setLoaded] = useState(false),
+    [error, setError] = useState("");
+  async function refresh() {
+    setProjects(await provider.rpc<ProjectInfo[]>({ op: "projects" }));
+    setLoaded(true);
+  }
+  useEffect(() => {
+    refresh().catch((error) => setError(String(error)));
+  }, [provider]);
+  async function act(op: string, extra: Record<string, unknown>) {
+    setBusy(true);
+    setError("");
+    try {
+      await onAction(op, extra);
+      if (op === "project-rename" || op === "project-delete") {
+        setEdit(null);
+        setName("");
+        await refresh();
+      }
+    } catch (error) {
+      setError(String(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Modal
+      title="Projects"
+      onClose={() => {
+        if (!busy) onClose();
+      }}
+    >
+      <p className="muted">
+        Save a source, its appearance, query, layouts, and display settings
+        together. Changes save automatically.
+      </p>
+      <div className="project-list" aria-label="Saved projects">
+        {!loaded && !error && <p className="muted">Loading projects…</p>}
+        {loaded && !projects.length && (
+          <p className="muted">No projects yet.</p>
+        )}
+        {projects.map((project) => (
+          <div className="project-row" key={project.id}>
+            <button
+              className="project-open"
+              disabled={busy}
+              aria-label={`Open project ${project.name}`}
+              onClick={() => act("project-open", { id: project.id })}
+            >
+              <FontAwesomeIcon icon={faFolderOpen} />
+              <span>
+                <strong>{project.name}</strong>
+                <small>{project.path}</small>
+              </span>
+              {source?.project?.id === project.id && (
+                <span className="muted">Open</span>
+              )}
+            </button>
+            <details className="project-menu">
+              <summary
+                aria-label={`Actions for ${project.name}`}
+                title={`Actions for ${project.name}`}
+              >
+                <FontAwesomeIcon icon={faEllipsis} />
+              </summary>
+              <div>
+                {(["rename", "delete"] as const).map((action) => (
+                  <button
+                    key={action}
+                    disabled={busy}
+                    onClick={(event) => {
+                      setEdit({ project, action });
+                      setName(project.name);
+                      event.currentTarget
+                        .closest("details")
+                        ?.removeAttribute("open");
+                    }}
+                  >
+                    <FontAwesomeIcon
+                      icon={action === "rename" ? faPen : faTrash}
+                    />
+                    {action === "rename" ? "Rename" : "Delete"}
+                  </button>
+                ))}
+              </div>
+            </details>
+          </div>
+        ))}
+      </div>
+      {edit?.action === "delete" ? (
+        <div className="project-edit">
+          <p>
+            Delete <strong>{edit.project.name}</strong>?
+          </p>
+          <p className="muted">
+            This removes the saved project configuration. Your database files
+            are kept.
+          </p>
+          <div className="dialog-actions">
+            <button
+              disabled={busy}
+              onClick={() => {
+                setEdit(null);
+                setName("");
+              }}
+            >
+              Cancel
+            </button>
+            <button
+              className="danger"
+              disabled={busy}
+              onClick={() => act("project-delete", { id: edit.project.id })}
+            >
+              Delete project
+            </button>
+          </div>
+        </div>
+      ) : (
+        <form
+          className="project-edit"
+          onSubmit={(event) => {
+            event.preventDefault();
+            act(edit ? "project-rename" : "project-create", {
+              name,
+              ...(edit ? { id: edit.project.id } : {}),
+            });
+          }}
+        >
+          <label className="field-label" htmlFor="project-name">
+            {edit ? "Rename project" : "Create from current source"}
+          </label>
+          <input
+            id="project-name"
+            autoComplete="off"
+            required
+            maxLength={80}
+            value={name}
+            placeholder="Project name"
+            disabled={busy || (!edit && !source)}
+            onChange={(event) => setName(event.target.value)}
+          />
+          <p className="small muted">
+            {edit
+              ? edit.project.path
+              : source
+                ? `Source: ${source.path}`
+                : "Open a source first, then create a project here."}
+          </p>
+          <div className="dialog-actions">
+            {edit && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setEdit(null);
+                  setName("");
+                }}
+              >
+                Cancel
+              </button>
+            )}
+            <button
+              className="primary"
+              disabled={busy || !name.trim() || (!edit && !source)}
+            >
+              <FontAwesomeIcon icon={edit ? faCheck : faPlus} />
+              {busy ? "Saving…" : edit ? "Save name" : "Create project"}
+            </button>
+          </div>
+        </form>
+      )}
+      {error && (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      )}
+    </Modal>
+  );
+}
 
 /** Save application preferences explicitly, with native form bounds and inline feedback. */
 function SettingsDialog({
@@ -1052,12 +1471,16 @@ function Schema({
   selected,
   onSelect,
   onMapping,
+  layout,
+  onLayoutChange,
 }: {
   source: Source;
   theme: Settings["theme"];
   selected: Selection;
   onSelect: (entity: Entity) => void;
   onMapping: () => void;
+  layout?: Layout;
+  onLayoutChange: (layout: Layout) => void;
 }) {
   const graph = useMemo(
     () => schemaGraph(source),
@@ -1091,12 +1514,15 @@ function Schema({
   return (
     <>
       <GraphCanvas
+        key={`${source.project?.id ?? ""}:${source.sourceId}`}
         graph={graph}
         source={source}
         selected={selectedId}
         onSelect={onSelect}
         schema
         theme={theme}
+        savedLayout={layout}
+        onLayoutChange={onLayoutChange}
       />
       <div className="graph-context">
         <span className="live-dot" />
@@ -1314,7 +1740,7 @@ function TypeInspector({
             ))}
         </select>
         <div className="save-row">
-          <span role="status">{saveStatus || "Saved per workspace"}</span>
+          <span role="status">{saveStatus || "Saved automatically"}</span>
           <button onClick={onReset}>Reset type</button>
           {saveStatus.startsWith("Unsaved") && (
             <button onClick={() => onChange(style)}>Retry</button>
@@ -1698,7 +2124,14 @@ function Modal({
     return () => ref.current?.close();
   }, []);
   return (
-    <dialog ref={ref} className="modal" onCancel={onClose}>
+    <dialog
+      ref={ref}
+      className="modal"
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+    >
       <div className="modal-heading">
         <h2>{title}</h2>
         <button aria-label="Close dialog" onClick={onClose}>

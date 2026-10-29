@@ -44,6 +44,14 @@ export interface Workspace {
   revision: number;
   mapping: Mapping | null;
   appearance: Record<string, Appearance>;
+  settings?: Settings | null;
+  query?: string | null;
+  layouts?: Partial<Record<"schema" | "explore", import("./layouts").Layout>>;
+}
+export interface ProjectInfo {
+  id: string;
+  name: string;
+  path: string;
 }
 export interface Settings {
   theme: "light" | "dark";
@@ -58,6 +66,7 @@ export interface Source {
   mapping: Mapping | null;
   workspace: Workspace;
   diagnostic: string | null;
+  project?: ProjectInfo | null;
 }
 export interface Entity {
   id: string;

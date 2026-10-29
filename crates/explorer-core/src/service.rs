@@ -37,10 +37,83 @@ impl Service {
     /// Dispatch typed operations; every source-specific request carries its session ID.
     pub async fn dispatch(&self, request: Value) -> Result<Value> {
         let op = request["op"].as_str().context("Missing operation")?;
-        if op == "mapping" {
+        if matches!(op, "mapping" | "project-create") {
             self.cancel_all().await;
         }
         match op {
+            "projects" => {
+                let directory = self.config.join("projects");
+                let mut projects = vec![];
+                if directory.exists() {
+                    for entry in std::fs::read_dir(directory)? {
+                        let path = entry?.path();
+                        if path.extension().is_some_and(|ext| ext == "json") {
+                            let project: Project = source::read_json(&path)?;
+                            projects.push(project.info);
+                        }
+                    }
+                }
+                projects.sort_by_key(|project| project.name.to_lowercase());
+                Ok(json!(projects))
+            }
+            "project-open" => {
+                let path = self.project_path(&request)?;
+                let project: Project = source::read_json(&path)
+                    .context("Project is unavailable; refresh the project list")?;
+                validate_preferences(&project.workspace)?;
+                let mut opened = source::open_with_workspace(
+                    &self.root,
+                    &PathBuf::from(&project.info.path),
+                    &self.config,
+                    Some(project.workspace),
+                )
+                .await?;
+                opened.project = Some(project.info);
+                self.cancel_all().await;
+                *self.session.lock().await = Some(Session {
+                    source: opened.clone(),
+                    snapshot: None,
+                    result: None,
+                });
+                Ok(json!(opened))
+            }
+            "project-rename" | "project-delete" => {
+                let path = self.project_path(&request)?;
+                let _lock = lock_file(&path)?;
+                let mut project: Project = source::read_json(&path)
+                    .context("Project is unavailable; refresh the project list")?;
+                if op == "project-rename" {
+                    project.info.name = project_name(&request)?;
+                    write_json(&path, &project)?;
+                    drop(_lock);
+                    let mut guard = self.session.lock().await;
+                    if let Some(session) = guard.as_mut() {
+                        if session
+                            .source
+                            .project
+                            .as_ref()
+                            .is_some_and(|p| p.id == project.info.id)
+                        {
+                            session.source.project = Some(project.info.clone());
+                        }
+                    }
+                    Ok(json!(project.info))
+                } else {
+                    std::fs::remove_file(&path)?;
+                    drop(_lock);
+                    let mut guard = self.session.lock().await;
+                    if guard.as_ref().is_some_and(|s| {
+                        s.source
+                            .project
+                            .as_ref()
+                            .is_some_and(|p| p.id == project.info.id)
+                    }) {
+                        self.cancel_all().await;
+                        *guard = None;
+                    }
+                    Ok(Value::Null)
+                }
+            }
             "settings" => {
                 if let Some(value) = request.get("settings") {
                     let settings: Settings = serde_json::from_value(value.clone())?;
@@ -100,6 +173,61 @@ impl Service {
                     "Source session changed; reopen this view"
                 );
                 match op {
+                    "project-create" => {
+                        let mut workspace = session.source.workspace.clone();
+                        workspace.revision = 0;
+                        workspace.mapping = session.source.mapping.clone();
+                        workspace.settings =
+                            Some(serde_json::from_value(request["settings"].clone())?);
+                        workspace.query =
+                            Some(request["query"].as_str().context("Missing query")?.into());
+                        workspace.layouts = serde_json::from_value(request["layouts"].clone())?;
+                        validate_preferences(&workspace)?;
+                        let info = ProjectInfo {
+                            id: uuid::Uuid::new_v4().to_string(),
+                            name: project_name(&request)?,
+                            path: session.source.path.clone(),
+                        };
+                        std::fs::create_dir_all(self.config.join("projects"))?;
+                        write_json(
+                            &self
+                                .config
+                                .join("projects")
+                                .join(format!("{}.json", info.id)),
+                            &Project {
+                                info: info.clone(),
+                                workspace: workspace.clone(),
+                            },
+                        )?;
+                        session.source.workspace = workspace;
+                        session.source.project = Some(info);
+                        session.source.session_id = uuid::Uuid::new_v4().to_string();
+                        session.result = None;
+                        Ok(json!(session.source))
+                    }
+                    "preferences" => {
+                        ensure!(session.source.project.is_some(), "Open a project first");
+                        let mut workspace = session.source.workspace.clone();
+                        if let Some(settings) = request.get("settings") {
+                            workspace.settings = Some(serde_json::from_value(settings.clone())?);
+                        }
+                        if let Some(query) = request.get("query") {
+                            workspace.query =
+                                Some(query.as_str().context("Query must be text")?.into());
+                        }
+                        if let Some(layouts) = request.get("layouts") {
+                            workspace.layouts = serde_json::from_value(layouts.clone())?;
+                        }
+                        validate_preferences(&workspace)?;
+                        session.source.workspace = self.save_workspace(
+                            &session.source,
+                            &workspace,
+                            request["revision"]
+                                .as_u64()
+                                .context("Missing workspace revision")?,
+                        )?;
+                        Ok(json!(session.source.workspace))
+                    }
                     "mapping" => {
                         let mapping: Mapping = serde_json::from_value(request["mapping"].clone())?;
                         source::validate_mapping(&mapping, &session.source.tables)?;
@@ -128,7 +256,7 @@ impl Service {
                         Ok(json!(source::sample(
                             &session.snapshot.as_ref().unwrap().graph,
                             request["seed"].as_u64().unwrap_or(0) as usize,
-                            self.settings()?.node_limit,
+                            self.source_settings(&session.source)?.node_limit,
                         )))
                     }
                     "inspect" => {
@@ -231,7 +359,7 @@ impl Service {
             .context("Missing Cypher query")?
             .to_string();
         ensure!(query.len() <= 16_384, "Query exceeds 16 KiB");
-        let node_limit = self.settings()?.node_limit;
+        let node_limit = self.source_settings(&source)?.node_limit;
         let notify = Arc::new(Notify::new());
         {
             let mut active = self.active.lock().await;
@@ -310,21 +438,45 @@ impl Service {
         Ok(settings)
     }
 
+    fn source_settings(&self, source: &Source) -> Result<Settings> {
+        let settings = source
+            .workspace
+            .settings
+            .clone()
+            .map_or_else(|| self.settings(), Ok)?;
+        validate_settings(&settings)?;
+        Ok(settings)
+    }
+
+    fn project_path(&self, request: &Value) -> Result<PathBuf> {
+        let id = request["id"].as_str().context("Missing project ID")?;
+        let id = uuid::Uuid::parse_str(id).context("Invalid project ID")?;
+        Ok(self.config.join("projects").join(format!("{id}.json")))
+    }
+
     fn save_workspace(
         &self,
         source: &Source,
         workspace: &Workspace,
         expected: u64,
     ) -> Result<Workspace> {
-        let path = self.config.join(format!("{}.json", source.source_id));
-        let lock = std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(path.with_extension("lock"))?;
-        lock.lock_exclusive()?;
-        let current: Workspace = if path.exists() {
+        let path = if let Some(project) = &source.project {
+            self.project_path(&json!({"id":project.id}))?
+        } else {
+            self.config.join(format!("{}.json", source.source_id))
+        };
+        let _lock = lock_file(&path)?;
+        let mut project = if source.project.is_some() {
+            Some(
+                source::read_json::<Project>(&path)
+                    .context("Project was deleted; reopen a source")?,
+            )
+        } else {
+            None
+        };
+        let current: Workspace = if let Some(project) = &project {
+            project.workspace.clone()
+        } else if path.exists() {
             source::read_json(&path)?
         } else {
             Workspace::default()
@@ -335,9 +487,59 @@ impl Service {
         );
         let mut next = workspace.clone();
         next.revision = current.revision + 1;
-        write_json(&path, &next)?;
+        if let Some(project) = project.as_mut() {
+            project.workspace = next.clone();
+            write_json(&path, project)?;
+        } else {
+            write_json(&path, &next)?;
+        }
         Ok(next)
     }
+}
+
+/// Keep a stable lock inode across atomic replacement and project deletion.
+fn lock_file(path: &std::path::Path) -> Result<std::fs::File> {
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(path.with_extension("lock"))?;
+    file.lock_exclusive()?;
+    Ok(file)
+}
+
+fn project_name(request: &Value) -> Result<String> {
+    let name = request["name"]
+        .as_str()
+        .context("Missing project name")?
+        .trim();
+    ensure!(
+        !name.is_empty() && name.chars().count() <= 80 && !name.chars().any(char::is_control),
+        "Use a project name of 1–80 characters without control characters"
+    );
+    Ok(name.into())
+}
+
+fn validate_preferences(workspace: &Workspace) -> Result<()> {
+    if let Some(settings) = &workspace.settings {
+        validate_settings(settings)?;
+    }
+    ensure!(
+        workspace.query.as_ref().is_none_or(|q| q.len() <= 16_384),
+        "Query exceeds 16 KiB"
+    );
+    ensure!(
+        workspace.layouts.iter().all(|(view, layout)| matches!(
+            view.as_str(),
+            "schema" | "explore"
+        ) && matches!(
+            layout.as_str(),
+            "force" | "tree" | "sequence" | "chord"
+        )),
+        "Unknown graph layout"
+    );
+    Ok(())
 }
 
 /// Replace complete configuration files atomically so readers never see partial JSON.

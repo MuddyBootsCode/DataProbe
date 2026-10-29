@@ -428,3 +428,153 @@ async fn anonymous_relationships_return_heterogeneous_nodes_and_named_paths() ->
     assert!(count.graph.nodes.is_empty());
     Ok(())
 }
+
+/// Real Lance sources survive independent projects, process restarts and deleted/stale handles.
+#[tokio::test]
+async fn projects_preserve_independent_workspaces_and_never_delete_sources() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().canonicalize()?;
+    let demo = root.join("demo");
+    let config = root.join("config");
+    fixture::generate(&demo).await?;
+    let service = Service::new(root.clone(), config.clone())?;
+    let source = service.dispatch(json!({"op":"open","path":demo})).await?;
+    let mut sid = source["sessionId"].clone();
+    let appearance = json!({"icon":"solid:dragon","color":"#80b5ff","size":20,"display":"name"});
+    service.dispatch(json!({"op":"appearance","sessionId":sid,"revision":0,"label":"Person","appearance":appearance})).await?;
+    for name in ["", "   ", "bad\nname", &"x".repeat(81)] {
+        assert!(service.dispatch(json!({"op":"project-create","sessionId":sid,"name":name,"settings":{"theme":"light","nodeLimit":2},"query":"RETURN 1","layouts":{}})).await.is_err());
+    }
+    let first = service.dispatch(json!({"op":"project-create","sessionId":sid,"name":" First project ","settings":{"theme":"light","nodeLimit":2},"query":"MATCH path = (a)-[]-(b) RETURN path","layouts":{"schema":"tree","explore":"chord"}})).await?;
+    let id = first["project"]["id"].clone();
+    sid = first["sessionId"].clone();
+    assert_eq!(first["project"]["name"], "First project");
+    assert_eq!(first["workspace"]["appearance"]["Person"], appearance);
+    assert!(first["workspace"]["mapping"].is_object());
+    let sample = service
+        .dispatch(json!({"op":"sample","sessionId":sid}))
+        .await?;
+    assert_eq!(sample["nodes"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        service.dispatch(json!({"op":"settings"})).await?["theme"],
+        "dark"
+    );
+    for extra in [
+        json!({"settings":{"theme":"invalid","nodeLimit":500}}),
+        json!({"settings":{"theme":"light","nodeLimit":5001}}),
+        json!({"layouts":{"schema":"invalid"}}),
+        json!({"query":"x".repeat(16_385)}),
+    ] {
+        let mut request = json!({"op":"preferences","sessionId":sid,"revision":0});
+        request
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        assert!(service.dispatch(request).await.is_err());
+    }
+    let second = service.dispatch(json!({"op":"project-create","sessionId":sid,"name":"Second project","settings":{"theme":"dark","nodeLimit":7},"query":"RETURN 2","layouts":{"explore":"sequence"}})).await?;
+    let second_id = second["project"]["id"].clone();
+    service.dispatch(json!({"op":"appearance","sessionId":second["sessionId"],"revision":0,"label":"Person","appearance":null})).await?;
+    // A new Service models an app restart, with no in-memory project/source state.
+    let restarted = Service::new(root.clone(), config.clone())?;
+    assert_eq!(
+        restarted
+            .dispatch(json!({"op":"projects"}))
+            .await?
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let reopened = restarted
+        .dispatch(json!({"op":"project-open","id":id}))
+        .await?;
+    sid = reopened["sessionId"].clone();
+    assert_eq!(reopened["workspace"]["appearance"]["Person"], appearance);
+    assert_eq!(
+        reopened["workspace"]["settings"],
+        json!({"theme":"light","nodeLimit":2})
+    );
+    assert_eq!(reopened["workspace"]["layouts"]["schema"], "tree");
+    assert_eq!(
+        reopened["workspace"]["query"],
+        "MATCH path = (a)-[]-(b) RETURN path"
+    );
+    let stale = Service::new(root.clone(), config.clone())?;
+    let stale_source = stale.dispatch(json!({"op":"project-open","id":id})).await?;
+    restarted.dispatch(json!({"op":"preferences","sessionId":sid,"revision":0,"settings":{"theme":"dark","nodeLimit":5},"query":"RETURN 3","layouts":{"schema":"sequence"}})).await?;
+    assert!(stale.dispatch(json!({"op":"preferences","sessionId":stale_source["sessionId"],"revision":0,"query":"stale"})).await.unwrap_err().to_string().contains("another window"));
+    restarted
+        .dispatch(json!({"op":"project-rename","id":id,"name":"Renamed"}))
+        .await?;
+    let reopened = restarted
+        .dispatch(json!({"op":"project-open","id":id}))
+        .await?;
+    assert_eq!(reopened["project"]["name"], "Renamed");
+    assert_eq!(reopened["workspace"]["query"], "RETURN 3");
+    assert_eq!(reopened["workspace"]["settings"]["nodeLimit"], 5);
+    assert!(restarted
+        .dispatch(json!({"op":"project-open","id":"../../settings"}))
+        .await
+        .is_err());
+    let outside = Service::new(demo.clone(), config.clone())?;
+    // A saved path never grants access outside a host's configured data root.
+    let project_path = config
+        .join("projects")
+        .join(format!("{}.json", id.as_str().unwrap()));
+    let mut project: serde_json::Value = serde_json::from_slice(&std::fs::read(&project_path)?)?;
+    project["info"]["path"] = json!(root);
+    std::fs::write(&project_path, serde_json::to_vec(&project)?)?;
+    assert!(outside
+        .dispatch(json!({"op":"project-open","id":id}))
+        .await
+        .is_err());
+    project["info"]["path"] = json!(demo.join("missing"));
+    std::fs::write(&project_path, serde_json::to_vec(&project)?)?;
+    assert!(restarted
+        .dispatch(json!({"op":"project-open","id":id}))
+        .await
+        .is_err());
+    // Failed opens leave the previous session usable.
+    assert!(restarted
+        .dispatch(json!({"op":"sample","sessionId":reopened["sessionId"]}))
+        .await
+        .is_ok());
+    restarted
+        .dispatch(json!({"op":"project-delete","id":id}))
+        .await?;
+    assert!(!project_path.exists());
+    assert!(stale.dispatch(json!({"op":"preferences","sessionId":stale_source["sessionId"],"revision":0,"query":"deleted"})).await.is_err());
+    assert!(
+        !project_path.exists(),
+        "Stale edits must not recreate deleted projects"
+    );
+    assert!(restarted
+        .dispatch(json!({"op":"sample","sessionId":reopened["sessionId"]}))
+        .await
+        .is_err());
+    let second = restarted
+        .dispatch(json!({"op":"project-open","id":second_id}))
+        .await?;
+    assert_eq!(second["workspace"]["settings"]["nodeLimit"], 7);
+    assert!(second["workspace"]["appearance"]["Person"].is_null());
+    restarted
+        .dispatch(json!({"op":"project-delete","id":second_id}))
+        .await?;
+    assert!(restarted
+        .dispatch(json!({"op":"projects"}))
+        .await?
+        .as_array()
+        .unwrap()
+        .is_empty());
+    let legacy = restarted.dispatch(json!({"op":"open","path":demo})).await?;
+    assert_eq!(legacy["workspace"]["appearance"]["Person"], appearance);
+    assert!(legacy["project"].is_null());
+    assert_eq!(legacy["tables"].as_array().unwrap().len(), 6);
+    assert!(legacy["tables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|table| table["version"] == 1));
+    Ok(())
+}
