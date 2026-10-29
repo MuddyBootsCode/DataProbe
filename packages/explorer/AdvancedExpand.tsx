@@ -121,6 +121,13 @@ function PatternCanvas({
   onAddHop: (id: string) => void;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
+  const drag = useRef<{
+    x: number;
+    y: number;
+    left: number;
+    top: number;
+  } | null>(null);
+  const [zoom, setZoom] = useState(1);
   const positions = patternPositions(pattern);
   const width = Math.max(
     400,
@@ -136,131 +143,227 @@ function PatternCanvas({
       ".advanced-expand-pattern-node.selected, .advanced-expand-pattern-edge.selected",
     );
     if (!viewport || !item) return;
-    const right = item.offsetLeft + item.offsetWidth;
+    const left = item.offsetLeft * zoom;
+    const right = (item.offsetLeft + item.offsetWidth) * zoom;
     if (right > viewport.scrollLeft + viewport.clientWidth - 24)
       viewport.scrollLeft = right - viewport.clientWidth + 24;
-    else if (item.offsetLeft < viewport.scrollLeft + 24)
-      viewport.scrollLeft = Math.max(0, item.offsetLeft - 24);
+    else if (left < viewport.scrollLeft + 24)
+      viewport.scrollLeft = Math.max(0, left - 24);
   }, [pattern, selected]);
+  function changeZoom(next: number) {
+    const viewport = scroller.current;
+    if (!viewport) return;
+    const clamped = Math.max(0.1, Math.min(2, next));
+    const centerX = (viewport.scrollLeft + viewport.clientWidth / 2) / zoom;
+    const centerY = (viewport.scrollTop + viewport.clientHeight / 2) / zoom;
+    setZoom(clamped);
+    requestAnimationFrame(() => {
+      viewport.scrollLeft = centerX * clamped - viewport.clientWidth / 2;
+      viewport.scrollTop = centerY * clamped - viewport.clientHeight / 2;
+    });
+  }
   return (
-    <div className="advanced-expand-pattern-scroll" ref={scroller}>
-      <div className="advanced-expand-pattern-tree" style={{ width, height }}>
-        <svg width={width} height={height} aria-hidden="true">
-          <defs>
-            <marker
-              id="pattern-arrow"
-              markerWidth="8"
-              markerHeight="8"
-              refX="7"
-              refY="4"
-              orient="auto"
-              markerUnits="userSpaceOnUse"
-            >
-              <path d="M0 0 L8 4 L0 8 Z" fill="currentColor" />
-            </marker>
-            <marker
-              id="pattern-arrow-back"
-              markerWidth="8"
-              markerHeight="8"
-              refX="1"
-              refY="4"
-              orient="auto"
-              markerUnits="userSpaceOnUse"
-            >
-              <path d="M8 0 L0 4 L8 8 Z" fill="currentColor" />
-            </marker>
-          </defs>
-          {pattern.edges.map((edge) => {
-            const from = positions[edge.from],
-              to = positions[edge.to];
-            if (!from || !to) return null;
-            const x1 = from.x + 172,
-              x2 = to.x,
-              mid = (x1 + x2) / 2;
-            return (
-              <path
-                key={edge.id}
-                d={`M${x1} ${from.y} C${mid} ${from.y} ${mid} ${to.y} ${x2 - 8} ${to.y}`}
-                className={selected === edge.id ? "selected" : ""}
-                markerEnd={
-                  edge.direction === "out" ? "url(#pattern-arrow)" : undefined
-                }
-                markerStart={
-                  edge.direction === "in"
-                    ? "url(#pattern-arrow-back)"
-                    : undefined
-                }
-              />
-            );
-          })}
-        </svg>
-        {pattern.edges.map((edge) => {
-          const from = positions[edge.from],
-            to = positions[edge.to];
-          if (!from || !to) return null;
-          return (
-            <button
-              type="button"
-              key={edge.id}
-              className={`advanced-expand-pattern-edge ${selected === edge.id ? "selected" : ""}`}
-              style={{
-                left: (from.x + 172 + to.x) / 2,
-                top: (from.y + to.y) / 2,
-              }}
-              onClick={() => onSelect(edge.id)}
-              aria-pressed={selected === edge.id}
-              aria-label={`${edge.label}, ${edge.direction === "in" ? "incoming" : edge.direction === "out" ? "outgoing" : "either direction"}${edge.entityId ? ", selected relationship" : ""}`}
-              title="Select relationship to filter or remove branch"
-            >
-              {edge.label}
-              {edge.entityId ? " · pinned" : ""}
-            </button>
-          );
-        })}
-        {pattern.nodes.map((node, index) => {
-          const position = positions[node.id];
-          if (!position) return null;
-          const style = typeStyle(source, node.label);
-          return (
-            <div
-              key={node.id}
-              className={`advanced-expand-pattern-node ${selected === node.id ? "selected" : ""}`}
-              style={{
-                left: position.x,
-                top: position.y - 34,
-                borderColor: style.color,
-              }}
-            >
-              <button
-                type="button"
-                className="advanced-expand-pattern-node-main"
-                onClick={() => onSelect(node.id)}
-                aria-pressed={selected === node.id}
-                aria-label={`${index === 0 ? "Start node" : "Node"} ${node.label}${node.entityId ? ", selected record" : ""}`}
-              >
-                <FontAwesomeIcon
-                  icon={iconFor(style.icon)}
-                  style={{ color: style.color }}
-                />
-                <span>
-                  <strong>{node.label}</strong>
-                  <small>
-                    {index === 0 ? "START" : node.entityId ? "PINNED" : "NODE"}
-                  </small>
-                </span>
-              </button>
-              <button
-                type="button"
-                className="advanced-expand-pattern-node-add"
-                onClick={() => onAddHop(node.id)}
-                aria-label={`Add a hop from ${node.label}`}
-                title="Add a hop or branch"
-              >
-                +
-              </button>
-            </div>
-          );
-        })}
+    <div className="advanced-expand-pattern-viewport">
+      <div
+        className="advanced-expand-pattern-controls"
+        aria-label="Pattern zoom"
+      >
+        <button
+          type="button"
+          onClick={() => changeZoom(zoom - 0.2)}
+          disabled={zoom <= 0.1}
+          aria-label="Zoom out pattern"
+        >
+          −
+        </button>
+        <span>{Math.round(zoom * 100)}%</span>
+        <button
+          type="button"
+          onClick={() => changeZoom(zoom + 0.2)}
+          disabled={zoom >= 2}
+          aria-label="Zoom in pattern"
+        >
+          +
+        </button>
+        <button
+          type="button"
+          onClick={() =>
+            changeZoom(
+              Math.min(
+                1,
+                scroller.current!.clientWidth / width,
+                scroller.current!.clientHeight / height,
+              ),
+            )
+          }
+          aria-label="Fit pattern"
+        >
+          Fit
+        </button>
+      </div>
+      <div
+        className="advanced-expand-pattern-scroll"
+        ref={scroller}
+        onPointerDown={(event) => {
+          if (event.button !== 0 || (event.target as Element).closest("button"))
+            return;
+          drag.current = {
+            x: event.clientX,
+            y: event.clientY,
+            left: event.currentTarget.scrollLeft,
+            top: event.currentTarget.scrollTop,
+          };
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }}
+        onPointerMove={(event) => {
+          if (!drag.current) return;
+          event.currentTarget.scrollLeft =
+            drag.current.left - (event.clientX - drag.current.x);
+          event.currentTarget.scrollTop =
+            drag.current.top - (event.clientY - drag.current.y);
+        }}
+        onPointerUp={(event) => {
+          drag.current = null;
+          if (event.currentTarget.hasPointerCapture(event.pointerId))
+            event.currentTarget.releasePointerCapture(event.pointerId);
+        }}
+        onPointerCancel={() => {
+          drag.current = null;
+        }}
+        aria-label="Pattern canvas. Drag empty space to pan."
+      >
+        <div
+          className="advanced-expand-pattern-extent"
+          style={{ width: width * zoom, height: height * zoom }}
+        >
+          <div
+            className="advanced-expand-pattern-tree"
+            style={{ width, height, transform: `scale(${zoom})` }}
+          >
+            <svg width={width} height={height} aria-hidden="true">
+              <defs>
+                <marker
+                  id="pattern-arrow"
+                  markerWidth="8"
+                  markerHeight="8"
+                  refX="7"
+                  refY="4"
+                  orient="auto"
+                  markerUnits="userSpaceOnUse"
+                >
+                  <path d="M0 0 L8 4 L0 8 Z" fill="currentColor" />
+                </marker>
+                <marker
+                  id="pattern-arrow-back"
+                  markerWidth="8"
+                  markerHeight="8"
+                  refX="1"
+                  refY="4"
+                  orient="auto"
+                  markerUnits="userSpaceOnUse"
+                >
+                  <path d="M8 0 L0 4 L8 8 Z" fill="currentColor" />
+                </marker>
+              </defs>
+              {pattern.edges.map((edge) => {
+                const from = positions[edge.from],
+                  to = positions[edge.to];
+                if (!from || !to) return null;
+                const x1 = from.x + 172,
+                  x2 = to.x,
+                  mid = (x1 + x2) / 2;
+                return (
+                  <path
+                    key={edge.id}
+                    d={`M${x1} ${from.y} C${mid} ${from.y} ${mid} ${to.y} ${x2 - 8} ${to.y}`}
+                    className={selected === edge.id ? "selected" : ""}
+                    markerEnd={
+                      edge.direction === "out"
+                        ? "url(#pattern-arrow)"
+                        : undefined
+                    }
+                    markerStart={
+                      edge.direction === "in"
+                        ? "url(#pattern-arrow-back)"
+                        : undefined
+                    }
+                  />
+                );
+              })}
+            </svg>
+            {pattern.edges.map((edge) => {
+              const from = positions[edge.from],
+                to = positions[edge.to];
+              if (!from || !to) return null;
+              return (
+                <button
+                  type="button"
+                  key={edge.id}
+                  className={`advanced-expand-pattern-edge ${selected === edge.id ? "selected" : ""}`}
+                  style={{
+                    left: (from.x + 172 + to.x) / 2,
+                    top: (from.y + to.y) / 2,
+                  }}
+                  onClick={() => onSelect(edge.id)}
+                  aria-pressed={selected === edge.id}
+                  aria-label={`${edge.label}, ${edge.direction === "in" ? "incoming" : edge.direction === "out" ? "outgoing" : "either direction"}${edge.entityId ? ", selected relationship" : ""}`}
+                  title="Select relationship to filter or remove branch"
+                >
+                  {edge.label}
+                  {edge.entityId ? " · pinned" : ""}
+                </button>
+              );
+            })}
+            {pattern.nodes.map((node, index) => {
+              const position = positions[node.id];
+              if (!position) return null;
+              const style = typeStyle(source, node.label);
+              return (
+                <div
+                  key={node.id}
+                  className={`advanced-expand-pattern-node ${selected === node.id ? "selected" : ""}`}
+                  style={{
+                    left: position.x,
+                    top: position.y - 34,
+                    borderColor: style.color,
+                  }}
+                >
+                  <button
+                    type="button"
+                    className="advanced-expand-pattern-node-main"
+                    onClick={() => onSelect(node.id)}
+                    aria-pressed={selected === node.id}
+                    aria-label={`${index === 0 ? "Start node" : "Node"} ${node.label}${node.entityId ? ", selected record" : ""}`}
+                  >
+                    <FontAwesomeIcon
+                      icon={iconFor(style.icon)}
+                      style={{ color: style.color }}
+                    />
+                    <span>
+                      <strong>{node.label}</strong>
+                      <small>
+                        {index === 0
+                          ? "START"
+                          : node.entityId
+                            ? "PINNED"
+                            : "NODE"}
+                      </small>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="advanced-expand-pattern-node-add"
+                    onClick={() => onAddHop(node.id)}
+                    aria-label={`Add a hop from ${node.label}`}
+                    title="Add a hop or branch"
+                  >
+                    +
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
       </div>
     </div>
   );
@@ -274,6 +377,9 @@ function operatorLabel(operator: ExpansionFilter["operator"]): string {
     gte: "≥",
     lt: "<",
     lte: "≤",
+    startsWith: "starts with",
+    endsWith: "ends with",
+    contains: "contains",
     isNull: "is null",
     isNotNull: "is not null",
   }[operator];
@@ -304,6 +410,7 @@ export function AdvancedExpand({
   const [type, setType] = useState(mapping?.nodes[0]?.label ?? "");
   const [search, setSearch] = useState("");
   const [compiled, setCompiled] = useState<CompiledExpansion | null>(null);
+  const [cypherOpen, setCypherOpen] = useState(false);
   const [preview, setPreview] = useState<QueryResult | null>(null);
   const [previewSelection, setPreviewSelection] = useState<Entity | null>(null);
   const [canvasTab, setCanvasTab] = useState<"pattern" | "preview">("pattern");
@@ -364,6 +471,7 @@ export function AdvancedExpand({
     editGeneration.current++;
     setPattern(next);
     setCompiled(null);
+    setCypherOpen(false);
     setPreview(null);
     setPreviewSelection(null);
     setCanvasTab("pattern");
@@ -433,6 +541,7 @@ export function AdvancedExpand({
       const next = await onCompile(pattern);
       if (!active.current || editGeneration.current !== generation) return;
       setCompiled(next);
+      if (!withPreview) setCypherOpen(true);
       if (withPreview) {
         const result = await onPreview(next);
         if (!active.current || editGeneration.current !== generation) return;
@@ -760,7 +869,17 @@ export function AdvancedExpand({
                           "isNull",
                           "isNotNull",
                         ]
-                      : ["eq", "ne", "isNull", "isNotNull"];
+                      : type === "string"
+                        ? [
+                            "eq",
+                            "ne",
+                            "startsWith",
+                            "endsWith",
+                            "contains",
+                            "isNull",
+                            "isNotNull",
+                          ]
+                        : ["eq", "ne", "isNull", "isNotNull"];
                   return (
                     <div
                       className="advanced-expand-filter"
@@ -937,7 +1056,11 @@ export function AdvancedExpand({
             {working ? "Working…" : "Generate preview"}
           </button>
           {compiled && (
-            <details className="advanced-expand-cypher">
+            <details
+              className="advanced-expand-cypher"
+              open={cypherOpen}
+              onToggle={(event) => setCypherOpen(event.currentTarget.open)}
+            >
               <summary>Generated Cypher</summary>
               <pre>{compiled.query}</pre>
               <pre>{JSON.stringify(compiled.parameters, null, 2)}</pre>

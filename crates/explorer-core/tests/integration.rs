@@ -557,12 +557,43 @@ async fn schema_expansion_binds_exact_values_and_returns_branches() -> anyhow::R
         "filters":[], "limit":50
     });
     let compiled = explorer_core::expand::compile(&opened, serde_json::from_value(multihop)?)?;
+    assert!(compiled.query.contains("MATCH p = "));
+    assert!(compiled.query.contains("RETURN p\n"));
     let result = query::execute(QueryInput {
-        source: opened.clone(), query: compiled.query, request_id: "multihop".into(),
-        node_limit: 500, parameters: compiled.parameters,
-    }).await?;
+        source: opened.clone(),
+        query: compiled.query,
+        request_id: "multihop".into(),
+        node_limit: 500,
+        parameters: compiled.parameters,
+    })
+    .await?;
     assert!(result.graph.edges.iter().any(|e| e.label == "KNOWS"));
     assert!(result.graph.edges.iter().any(|e| e.label == "WORKS_ON"));
+    let one_path = query::execute(QueryInput {
+        source: opened.clone(),
+        query: "MATCH p = (n0:Person)-[r0:KNOWS]->(n1:Person)-[r1:WORKS_ON]->(n2:Project) RETURN p LIMIT 50".into(),
+        request_id: "one-path".into(),
+        node_limit: 500,
+        parameters: Default::default(),
+    }).await?;
+    assert!(one_path.graph.edges.iter().any(|e| e.label == "KNOWS"));
+    assert!(one_path.graph.edges.iter().any(|e| e.label == "WORKS_ON"));
+    let visual_path = json!({
+        "nodes":[{"id":"n0","label":"Person"},{"id":"n1","label":"Project"},{"id":"n2","label":"Person"},{"id":"n3","label":"Paper"}],
+        "edges":[{"id":"e0","from":"n0","to":"n1","label":"WORKS_ON","direction":"out"},{"id":"e1","from":"n1","to":"n2","label":"WORKS_ON","direction":"in"},{"id":"e2","from":"n2","to":"n3","label":"AUTHORED","direction":"out"}],
+        "filters":[],"limit":50
+    });
+    let compiled = explorer_core::expand::compile(&opened, serde_json::from_value(visual_path)?)?;
+    assert_eq!(compiled.query, "MATCH p = (n0:Person)-[r0:WORKS_ON]->(n1:Project)<-[r1:WORKS_ON]-(n2:Person)-[r2:AUTHORED]->(n3:Paper)\nRETURN p\nLIMIT 50");
+    let result = query::execute(QueryInput {
+        source: opened.clone(),
+        query: compiled.query,
+        request_id: "visual-path".into(),
+        node_limit: 500,
+        parameters: compiled.parameters,
+    })
+    .await?;
+    assert!(result.graph.edges.iter().any(|e| e.label == "AUTHORED"));
     let mut quoted = pattern;
     quoted["filters"][1]["value"]["value"] = json!("O'Brien");
     let compiled = explorer_core::expand::compile(&opened, serde_json::from_value(quoted)?)?;
@@ -614,6 +645,34 @@ async fn schema_expansion_binds_exact_values_and_returns_branches() -> anyhow::R
     })
     .await?;
     assert_eq!(result.graph.nodes.len(), 6);
+    for (operator, value, expected) in [
+        ("startsWith", "Ada", 1),
+        ("endsWith", "lace", 1),
+        ("contains", "Love", 1),
+        ("contains", "O'Brien", 0),
+        ("contains", "%", 0),
+        ("contains", "", 24),
+    ] {
+        let filter = json!({"nodes":[{"id":"person","label":"Person"}],"edges":[],"filters":[{"targetId":"person","property":"name","operator":operator,"value":{"type":"string","value":value}}],"limit":50});
+        let compiled = explorer_core::expand::compile(&opened, serde_json::from_value(filter)?)?;
+        if !value.is_empty() {
+            assert!(!compiled.query.contains(value));
+        }
+        assert_eq!(compiled.parameters["filter_0"].value, value);
+        let result = query::execute(QueryInput {
+            source: opened.clone(),
+            query: compiled.query,
+            request_id: operator.into(),
+            node_limit: 500,
+            parameters: compiled.parameters,
+        })
+        .await?;
+        assert_eq!(result.graph.nodes.len(), expected, "{operator}: {value}");
+    }
+    let invalid_text = json!({"nodes":[{"id":"person","label":"Person"}],"edges":[],"filters":[{"targetId":"person","property":"external_id","operator":"contains","value":{"type":"integer","value":"1"}}],"limit":50});
+    assert!(
+        explorer_core::expand::compile(&opened, serde_json::from_value(invalid_text)?).is_err()
+    );
     let numeric = json!({"nodes":[{"id":"paper","label":"Paper"}],"edges":[],"filters":[{"targetId":"paper","property":"year","operator":"gte","value":{"type":"integer","value":"2025"}}],"limit":50});
     let compiled = explorer_core::expand::compile(&opened, serde_json::from_value(numeric)?)?;
     let result = query::execute(QueryInput {

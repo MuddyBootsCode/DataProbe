@@ -84,7 +84,18 @@ export interface ExpansionEdge {
 export interface ExpansionFilter {
   targetId: string;
   property: string;
-  operator: "eq" | "ne" | "gt" | "gte" | "lt" | "lte" | "isNull" | "isNotNull";
+  operator:
+    | "eq"
+    | "ne"
+    | "gt"
+    | "gte"
+    | "lt"
+    | "lte"
+    | "startsWith"
+    | "endsWith"
+    | "contains"
+    | "isNull"
+    | "isNotNull";
   value?: QueryParameter;
 }
 export interface ExpansionPattern {

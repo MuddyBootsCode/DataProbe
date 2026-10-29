@@ -106,6 +106,7 @@ pub fn compile(source: &Source, pattern: ExpansionPattern) -> Result<CompiledExp
     }
     let mut edges = HashMap::new();
     let mut clauses = Vec::new();
+    let mut segments = Vec::new();
     for (index, edge) in pattern.edges.iter().enumerate() {
         ensure!(
             identifier(&edge.id) && edges.insert(edge.id.as_str(), index).is_none(),
@@ -135,10 +136,12 @@ pub fn compile(source: &Source, pattern: ExpansionPattern) -> Result<CompiledExp
             _ => bail!("Relationship direction is incompatible with the schema"),
         };
         let left = if edge.direction == "in" { "<-" } else { "-" };
-        clauses.push(format!(
-            "p{index} = (n{from}:{source_type}){left}[r{index}:{}]{connector}(n{to}:{target_type})",
+        let segment = format!(
+            "{left}[r{index}:{}]{connector}(n{to}:{target_type})",
             edge.label
-        ));
+        );
+        clauses.push(format!("p{index} = (n{from}:{source_type}){segment}"));
+        segments.push(segment);
     }
     if !pattern.edges.is_empty() {
         let mut connected = HashSet::from([0_usize]);
@@ -166,6 +169,28 @@ pub fn compile(source: &Source, pattern: ExpansionPattern) -> Result<CompiledExp
             "Expansion pattern must be connected"
         );
         clauses.push(format!("(n0:{})", pattern.nodes[0].label));
+    }
+    let mut path = format!("p = (n0:{})", pattern.nodes[0].label);
+    let mut current = pattern.nodes[0].id.as_str();
+    let mut hops = 0;
+    while let Some((index, edge)) = pattern
+        .edges
+        .iter()
+        .enumerate()
+        .find(|(_, edge)| edge.from == current)
+    {
+        path.push_str(&segments[index]);
+        current = &edge.to;
+        hops += 1;
+        if hops >= pattern.edges.len() {
+            break;
+        }
+    }
+    let linear = !pattern.edges.is_empty()
+        && pattern.nodes.len() == pattern.edges.len() + 1
+        && hops == pattern.edges.len();
+    if linear {
+        clauses = vec![path];
     }
 
     let mut parameters = BTreeMap::new();
@@ -245,6 +270,12 @@ pub fn compile(source: &Source, pattern: ExpansionPattern) -> Result<CompiledExp
                         "Comparison requires a numeric property"
                     );
                 }
+                if matches!(operator, "startsWith" | "endsWith" | "contains") {
+                    ensure!(
+                        value.kind == "string",
+                        "Text matching requires a string property"
+                    );
+                }
                 let symbol = match operator {
                     "eq" => "=",
                     "ne" => "<>",
@@ -252,17 +283,28 @@ pub fn compile(source: &Source, pattern: ExpansionPattern) -> Result<CompiledExp
                     "gte" => ">=",
                     "lt" => "<",
                     "lte" => "<=",
+                    "startsWith" => "startsWith",
+                    "endsWith" => "endsWith",
+                    "contains" => "contains",
                     _ => bail!("Unsupported filter operator"),
                 };
                 let name = format!("filter_{index}");
                 parameters.insert(name.clone(), value.clone());
-                conditions.push(format!("{reference} {symbol} ${name}"));
+                conditions.push(match symbol {
+                    "startsWith" => format!("left({reference}, size(${name})) = ${name}"),
+                    "endsWith" => format!("right({reference}, size(${name})) = ${name}"),
+                    "contains" if value.value.is_empty() => format!("{reference} IS NOT NULL"),
+                    "contains" => format!("size(split({reference}, ${name})) > 1"),
+                    _ => format!("{reference} {symbol} ${name}"),
+                });
             }
         }
     }
     query::typed_parameters(&parameters)?;
     let projection = if pattern.edges.is_empty() {
         "n0".into()
+    } else if linear {
+        "p".into()
     } else {
         (0..pattern.edges.len())
             .map(|index| format!("p{index}"))
