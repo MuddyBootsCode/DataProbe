@@ -8,7 +8,7 @@ anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
-lance-csr = { git = "https://github.com/hyperdimensionalcomputingai/lance-csr", rev = "dbb8e9fa1dcf0b87daa0700fa0795127e604b2d8" }
+lance-csr = { git = "https://github.com/hyperdimensionalcomputingai/lance-csr", rev = "49db9f7fcfffb959bd54825123672ab1e791382f" }
 lance = "=13.0.0"
 arrow = { version = "58", features = ["json"] }
 futures = "0.3"

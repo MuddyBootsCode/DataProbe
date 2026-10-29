@@ -366,3 +366,65 @@ async fn settings_persist_and_graph_limits_apply_to_real_lance_data() -> anyhow:
     .is_err());
     Ok(())
 }
+
+#[tokio::test]
+async fn anonymous_relationships_return_heterogeneous_nodes_and_named_paths() -> anyhow::Result<()>
+{
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().canonicalize()?;
+    let demo = root.join("demo");
+    fixture::generate(&demo).await?;
+    let opened = source::open(&root, &demo, &root.join("config")).await?;
+    for text in [
+        "MATCH (a)-[]-(b) RETURN a,b",
+        "MATCH path = (a)-[]-(b) RETURN path",
+        "MATCH (a)-[r]-(b) RETURN a,r,b",
+    ] {
+        let result = query::execute(QueryInput {
+            source: opened.clone(),
+            query: text.into(),
+            request_id: "anonymous".into(),
+            node_limit: 500,
+        })
+        .await?;
+        assert_eq!(result.total_rows, 131, "{text}");
+        assert_eq!(result.graph.nodes.len(), 36, "{text}");
+        if text.contains("path") || text.contains("[r]") {
+            assert_eq!(result.graph.edges.len(), 66, "{text}");
+        }
+        for label in ["Person", "Project", "Paper"] {
+            assert!(
+                result.graph.nodes.iter().any(|node| node.label == label),
+                "{text}: {label}"
+            );
+        }
+    }
+    let homogeneous = query::execute(QueryInput {
+        source: opened.clone(),
+        query: "MATCH (a:Person)-[]-(b:Person) RETURN a,b".into(),
+        request_id: "anonymous-person".into(),
+        node_limit: 500,
+    })
+    .await?;
+    assert_eq!(homogeneous.total_rows, 51);
+    assert_eq!(homogeneous.graph.nodes.len(), 24);
+    let directed = query::execute(QueryInput {
+        source: opened.clone(),
+        query: "MATCH (a)-[]->(b) RETURN a,b".into(),
+        request_id: "anonymous-directed".into(),
+        node_limit: 500,
+    })
+    .await?;
+    assert_eq!(directed.total_rows, 66);
+    assert_eq!(directed.graph.nodes.len(), 36);
+    let count = query::execute(QueryInput {
+        source: opened,
+        query: "MATCH (a)-[]-(b) RETURN count(*) AS total".into(),
+        request_id: "anonymous-count".into(),
+        node_limit: 500,
+    })
+    .await?;
+    assert_eq!(count.rows[0]["total"], "131");
+    assert!(count.graph.nodes.is_empty());
+    Ok(())
+}

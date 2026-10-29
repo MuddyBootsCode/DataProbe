@@ -70,6 +70,8 @@ RETURN p, r, f
 LIMIT 50
 ```
 
+Untyped one-hop patterns are supported across the mapped relationship types, including `MATCH (a)-[]-(b) RETURN a,b` and `MATCH path = (a)-[]-(b) RETURN path`. Node identities remain scoped to their types even when numeric keys overlap. Undirected matches include both orientations while retaining self-loops and parallel edges. Existing query/result limits apply.
+
 ```cypher
 MATCH path = (a:Person)-[:KNOWS]->(b:Person)
 RETURN path
@@ -99,6 +101,6 @@ The browser service binds only to loopback, validates host/origin and uses an in
 
 `packages/explorer` contains the shared React application and provider contract with no Tauri imports. `apps/web` supplies HTTP access; `apps/desktop` supplies native IPC and dialog access. `explorer-core` owns schema, mapping, identity, queries and atomic workspace persistence. `explorer-server` is a thin loopback/static-assets host. Query workers use the same core in both executables.
 
-The engine is pinned to `lance-csr` revision `dbb8e9fa1dcf0b87daa0700fa0795127e604b2d8`. Commit both lockfiles when changing dependencies; the Xet transport family is pinned in Cargo.lock to a release compatible with Rust 1.94.
+The engine is pinned to `lance-csr` revision `49db9f7fcfffb959bd54825123672ab1e791382f`. Commit both lockfiles when changing dependencies; the Xet transport family is pinned in Cargo.lock to a release compatible with Rust 1.94.
 
 See the [current development plan](docs/development-plan.md) and the internal tracking issue for scope and remaining qualification work.

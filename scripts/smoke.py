@@ -86,6 +86,13 @@ def main():
 
             status, result = query('MATCH (p:Person)-[r:KNOWS]->(f) RETURN p,r,f LIMIT 5')
             assert status == 200 and len(result['graph']['edges']) == 5, result
+            for text in ['MATCH (a)-[]-(b) RETURN a,b', 'MATCH path = (a)-[]-(b) RETURN path']:
+                status, result = query(text, 'anonymous-pattern')
+                assert status == 200 and result['totalRows'] == 131 and len(result['graph']['nodes']) == 36, result
+                if 'path' in text:
+                    assert len(result['graph']['edges']) == 66, result
+                assert all(node['label'] in {'Person', 'Project', 'Paper'} for node in result['graph']['nodes'])
+            assert query('MATCH (a)-[]-(b) RETURN count(*) AS total')[1]['rows'][0]['total'] == '131'
             status, result = query('MATCH (p:Person) RETURN count(*) AS total')
             assert status == 200 and result['rows'][0]['total'] == '24' and not result['graph']['nodes'], result
             status, result = query('UNWIND range(1, 6000) AS value RETURN value')
@@ -109,7 +116,7 @@ def main():
             assert status == 400 and 'Multiple UNWIND' in unsupported['error'], unsupported
             assert query('MATCH (p:Person) RETURN count(*) AS total')[0] == 200
             assert inventory(root / 'data') == before, 'Browsing changed source files'
-            print('PASS: HTTP credentials/origin/path scope, persisted settings and graph limits, real graph inspection, entity/scalar queries, bounded paging, read-only enforcement, real worker cancellation, unsupported-query recovery, and unchanged source checksums.')
+            print('PASS: HTTP credentials/origin/path scope, persisted settings and graph limits, real graph inspection, anonymous/entity/scalar queries, bounded paging, read-only enforcement, real worker cancellation, unsupported-query recovery, and unchanged source checksums.')
         finally:
             process.terminate()
             process.wait(timeout=10)
