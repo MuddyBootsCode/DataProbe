@@ -41,6 +41,7 @@ import { GraphCanvas } from "./GraphCanvas";
 import { QueryEditor } from "./QueryEditor";
 import { filterGraph } from "./graph-data";
 import { schemaGraph, schemaNodeId } from "./schema-graph";
+import { valueEntries, valuePath, pathSummary } from "./value-presentation";
 
 const emptyGraph: Graph = { nodes: [], edges: [], truncated: false };
 function starterQuery(mapping: Mapping | null): string {
@@ -58,6 +59,7 @@ type Selection =
   | { kind: "type"; label: string }
   | { kind: "relationship"; label: string }
   | { kind: "table"; table: Table }
+  | { kind: "row"; number: number; row: Record<string, Value>; fields: Field[] }
   | null;
 
 /** One application owns navigation and selection for both desktop and browser hosts. */
@@ -234,6 +236,7 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
       )
         return;
       setResult({ ...result, rows: value.rows });
+      setSelection((current) => (current?.kind === "row" ? null : current));
       setPage(next);
     } catch (e) {
       setError(String(e));
@@ -586,6 +589,13 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
                 page={page}
                 onPage={changePage}
                 onSelect={selectEntity}
+                selectedRow={
+                  selection?.kind === "row" ? selection.number : null
+                }
+                onInspectRow={(row, number, fields) => {
+                  setSelection({ kind: "row", row, number, fields });
+                  setInspector(true);
+                }}
               />
             ) : graph.nodes.length ? (
               <>
@@ -664,13 +674,15 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
             <aside className="inspector" aria-label="Inspector">
               <div className="inspector-top">
                 <span>
-                  {selection.kind === "entity"
-                    ? "PROPERTIES"
-                    : selection.kind === "relationship"
-                      ? "RELATIONSHIP TYPE"
-                      : selection.kind === "type"
-                        ? "TYPE DETAILS"
-                        : "TABLE SCHEMA"}
+                  {selection.kind === "row"
+                    ? "ROW DETAILS"
+                    : selection.kind === "entity"
+                      ? "PROPERTIES"
+                      : selection.kind === "relationship"
+                        ? "RELATIONSHIP TYPE"
+                        : selection.kind === "type"
+                          ? "TYPE DETAILS"
+                          : "TABLE SCHEMA"}
                 </span>
                 <button
                   aria-label="Close inspector"
@@ -679,7 +691,26 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
                   <FontAwesomeIcon icon={faXmark} />
                 </button>
               </div>
-              {selection.kind === "entity" ? (
+              {selection.kind === "row" ? (
+                <>
+                  <h2>Row {selection.number}</h2>
+                  <p className="small muted">
+                    All returned fields · nested values shown inline
+                  </p>
+                  <div className="property-list">
+                    {selection.fields.map((field) => (
+                      <div className="property" key={field.name}>
+                        <div className="property-key">
+                          <strong>{field.name}</strong>
+                          <code>{field.dataType}</code>
+                          <Copy value={selection.row[field.name] ?? null} />
+                        </div>
+                        <ValueView value={selection.row[field.name] ?? null} />
+                      </div>
+                    ))}
+                  </div>
+                </>
+              ) : selection.kind === "entity" ? (
                 <EntityInspector source={effective} entity={selection.entity} />
               ) : selection.kind === "table" ? (
                 <>
@@ -1365,26 +1396,91 @@ function Copy({ value }: { value: Value }) {
     </button>
   );
 }
-function ValueView({ value }: { value: Value }) {
-  if (value === null) return <span className="null-value">null</span>;
-  if (typeof value !== "object")
-    return <span className="property-value">{String(value)}</span>;
-  const entries = Object.entries(value);
+/** Read nested values as labeled paths instead of drilling through one disclosure per level. */
+function ValueView({
+  value,
+  compact = false,
+}: {
+  value: Value;
+  compact?: boolean;
+}) {
+  const [limit, setLimit] = useState(100);
+  useEffect(() => setLimit(100), [value]);
+  const { entries, more } = useMemo(
+    () => valueEntries(value, compact ? 4 : limit),
+    [value, compact, limit],
+  );
+  if (entries.length === 1 && !entries[0].path.length)
+    return <AtomicValue value={entries[0].value} compact={compact} />;
   return (
-    <details className="nested-value">
-      <summary>
-        {Array.isArray(value)
-          ? `${value.length} items`
-          : `${entries.length} fields`}
-      </summary>
-      {entries.slice(0, 100).map(([key, v]) => (
-        <div key={key}>
-          <small>{key}</small>
-          <ValueView value={v} />
-        </div>
-      ))}
-      {entries.length > 100 && <span>First 100 entries shown</span>}
-    </details>
+    <div className={compact ? "value-preview" : "value-details"}>
+      <dl className="flat-values">
+        {entries.map((entry) => (
+          <div key={JSON.stringify(entry.path)}>
+            <dt>{valuePath(entry.path)}</dt>
+            <dd>
+              <AtomicValue value={entry.value} compact={compact} />
+            </dd>
+          </div>
+        ))}
+      </dl>
+      {more &&
+        (compact ? (
+          <span className="small muted">More in details</span>
+        ) : (
+          <button
+            className="value-more"
+            onClick={() => setLimit((count) => count + 100)}
+          >
+            Show next 100 values
+          </button>
+        ))}
+    </div>
+  );
+}
+
+/** Small lists are visible inline; only unusually long lists need a single load-more action. */
+function AtomicValue({ value, compact }: { value: Value; compact: boolean }) {
+  const [limit, setLimit] = useState(100);
+  useEffect(() => setLimit(100), [value]);
+  if (value === null) return <span className="null-value">null</span>;
+  if (Array.isArray(value)) {
+    const shown = compact ? 4 : limit;
+    return value.length ? (
+      <span className="value-list">
+        {value.slice(0, shown).map((item, index) => (
+          <span className="value-item" key={index}>
+            {item === null ? (
+              <span className="null-value">null</span>
+            ) : item === "" ? (
+              '""'
+            ) : (
+              String(item)
+            )}
+          </span>
+        ))}
+        {value.length > shown &&
+          (compact ? (
+            <span className="muted">+{value.length - shown} items</span>
+          ) : (
+            <button
+              className="value-more"
+              onClick={() => setLimit((count) => count + 100)}
+            >
+              Show next 100 items
+            </button>
+          ))}
+      </span>
+    ) : (
+      <span className="muted">Empty list</span>
+    );
+  }
+  if (typeof value === "object")
+    return <span className="muted">Empty object</span>;
+  return (
+    <span className={`property-value ${compact ? "value-preview" : ""}`}>
+      {value === "" ? '""' : String(value)}
+    </span>
   );
 }
 function Fields({ fields }: { fields: Field[] }) {
@@ -1418,6 +1514,8 @@ function Results({
   page,
   onPage,
   onSelect,
+  selectedRow,
+  onInspectRow,
 }: {
   source: Source;
   result: QueryResult | null;
@@ -1425,6 +1523,12 @@ function Results({
   page: number;
   onPage: (page: number) => void;
   onSelect: (e: Entity) => void;
+  selectedRow: number | null;
+  onInspectRow: (
+    row: Record<string, Value>,
+    number: number,
+    fields: Field[],
+  ) => void;
 }) {
   const [kind, setKind] = useState<"records" | "nodes" | "edges">(
     result ? "records" : "nodes",
@@ -1470,6 +1574,7 @@ function Results({
                 <th>Type</th>
                 <th>Source table</th>
                 <th>ID</th>
+                <th>Properties</th>
               </tr>
             </thead>
             <tbody>
@@ -1483,6 +1588,9 @@ function Results({
                   <td>{n.label}</td>
                   <td>{n.table}</td>
                   <td>{String(n.key)}</td>
+                  <td>
+                    <ValueView value={n.properties} compact />
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -1499,12 +1607,16 @@ function Results({
       <div className="result-summary">
         {result.totalRows.toLocaleString()} rows retained
         {result.truncated ? " · result limit reached" : ""}
+        <small>Select a row number for full details</small>
         <span>{result.elapsedMs} ms</span>
       </div>
       <div className="table-scroll">
         <table>
           <thead>
             <tr>
+              <th className="row-index" scope="col">
+                Row
+              </th>
               {result.fields.map((f) => (
                 <th key={f.name}>
                   {f.name}
@@ -1515,12 +1627,38 @@ function Results({
           </thead>
           <tbody>
             {result.rows.map((row, i) => (
-              <tr key={i}>
-                {result.fields.map((f) => (
-                  <td key={f.name}>
-                    <ValueView value={row[f.name] ?? null} />
-                  </td>
-                ))}
+              <tr
+                key={i}
+                className={
+                  selectedRow === page * 100 + i + 1
+                    ? "selected-row"
+                    : undefined
+                }
+              >
+                <td className="row-index">
+                  <button
+                    aria-label={`Inspect row ${page * 100 + i + 1}`}
+                    onClick={() =>
+                      onInspectRow(row, page * 100 + i + 1, result.fields)
+                    }
+                  >
+                    {page * 100 + i + 1}
+                  </button>
+                </td>
+                {result.fields.map((f) => {
+                  const value = row[f.name] ?? null,
+                    summary =
+                      f.dataType === "Path" ? pathSummary(value, source) : null;
+                  return (
+                    <td key={f.name}>
+                      {summary !== null ? (
+                        <span className="path-summary">{summary}</span>
+                      ) : (
+                        <ValueView value={value} compact />
+                      )}
+                    </td>
+                  );
+                })}
               </tr>
             ))}
           </tbody>

@@ -66,7 +66,10 @@ export function typeStyle(source: Source, label: string): Appearance {
     }
   );
 }
-export function entityName(entity: Entity, source: Source): string {
+export function entityName(
+  entity: Pick<Entity, "label" | "key" | "properties">,
+  source: Source,
+): string {
   const display = typeStyle(source, entity.label).display;
   const value = display ? entity.properties[display] : null;
   return value === null || value === undefined || typeof value === "object"

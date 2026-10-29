@@ -645,19 +645,61 @@ small {
   color: var(--muted);
   font-size: 11px;
 }
-.nested-value {
+.flat-values {
+  margin: 0;
   font-size: 11px;
-  color: var(--muted);
+  line-height: 1.6;
 }
-.nested-value > div {
-  padding: 8px 0 5px 12px;
-  border-left: 1px solid var(--line-strong);
+.flat-values > div {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 10px;
+  padding: 5px 0;
+  align-items: baseline;
+}
+.flat-values dt {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.flat-values dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.value-details .flat-values > div {
+  display: block;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+.value-details dt {
+  font-size: 10px;
+  margin-bottom: 3px;
+}
+.value-preview {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+  overflow: hidden;
+  min-width: 180px;
+  max-width: 360px;
+}
+.value-list {
   display: flex;
-  flex-direction: column;
-  gap: 3px;
+  gap: 4px 6px;
+  flex-wrap: wrap;
 }
-.nested-value small {
-  color: var(--muted);
+.value-item {
+  padding: 1px 5px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  overflow-wrap: anywhere;
+}
+button.value-more {
+  background: none;
+  border: 0;
+  padding: 5px 0;
+  color: var(--accent);
+  font-size: 10px;
 }
 .field-list {
   padding-top: 3px;
@@ -1117,8 +1159,38 @@ td button {
   border: 0;
   color: var(--accent);
 }
-td .nested-value {
-  max-width: 340px;
+.row-index {
+  position: sticky;
+  left: 0;
+  width: 56px;
+  min-width: 56px;
+  padding: 12px;
+  white-space: nowrap;
+  background: var(--canvas);
+}
+th.row-index {
+  z-index: 2;
+  background: var(--raised);
+}
+.row-index button {
+  width: 100%;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.selected-row td {
+  background: var(--selected-bg);
+}
+.path-summary {
+  display: block;
+  min-width: 220px;
+  max-width: 620px;
+  line-height: 1.8;
+  font-weight: 500;
+}
+.result-summary small {
+  font-size: 10px;
+  color: var(--muted);
 }
 .pagination {
   display: flex;
