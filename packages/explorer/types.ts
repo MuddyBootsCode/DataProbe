@@ -46,7 +46,56 @@ export interface Workspace {
   appearance: Record<string, Appearance>;
   settings?: Settings | null;
   query?: string | null;
+  queryParameters?: QueryParameters;
+  savedQueries?: SavedQuery[];
   layouts?: Partial<Record<"schema" | "explore", import("./layouts").Layout>>;
+}
+export interface QueryParameter {
+  type: "integer" | "number" | "string" | "boolean" | "null";
+  value: string;
+}
+export type QueryParameters = Record<string, QueryParameter>;
+export interface SavedQuery {
+  id: string;
+  name: string;
+  query: string;
+  parameters: QueryParameters;
+}
+export interface ProjectExport {
+  format: "hdc-graph-project";
+  version: 1;
+  name: string;
+  sourcePath: string;
+  workspace: Omit<Workspace, "revision">;
+}
+export interface ExpansionNode {
+  id: string;
+  label: string;
+  entityId?: string;
+}
+export interface ExpansionEdge {
+  id: string;
+  from: string;
+  to: string;
+  label: string;
+  direction: "out" | "in" | "any";
+  entityId?: string;
+}
+export interface ExpansionFilter {
+  targetId: string;
+  property: string;
+  operator: "eq" | "ne" | "gt" | "gte" | "lt" | "lte" | "isNull" | "isNotNull";
+  value?: QueryParameter;
+}
+export interface ExpansionPattern {
+  nodes: ExpansionNode[];
+  edges: ExpansionEdge[];
+  filters: ExpansionFilter[];
+  limit: number;
+}
+export interface CompiledExpansion {
+  query: string;
+  parameters: QueryParameters;
 }
 export interface ProjectInfo {
   id: string;
@@ -56,6 +105,7 @@ export interface ProjectInfo {
 export interface Settings {
   theme: "light" | "dark";
   nodeLimit: number;
+  nodeDistance: number;
 }
 export interface Source {
   sessionId: string;
@@ -96,4 +146,6 @@ export interface Provider {
   mode: "Chrome" | "Desktop";
   rpc<T>(request: Record<string, unknown>): Promise<T>;
   chooseSource?(): Promise<string | null>;
+  readJsonFile?(): Promise<string | null>;
+  saveJsonFile?(name: string, contents: string): Promise<boolean>;
 }

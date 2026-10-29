@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { graphData, filterGraph, linkMidpoint } from "./graph-data";
+import { graphData, filterGraph, linkMidpoint, mergeGraph } from "./graph-data";
 import { entityName, typeStyle } from "./appearance";
 import type { Entity, Graph, Source } from "./types";
 
@@ -47,6 +47,43 @@ describe("graph presentation contract", () => {
     expect(person.properties.name).toBe("Ada");
     expect(graph.edges[0].source).toBe("person:1");
     expect(data.nodes[0].fx).toBe(12);
+  });
+  it("keeps positions when expansion adds nodes without pinning unmoved nodes", () => {
+    const next = graphData(
+      { ...graph, nodes: [...graph.nodes, { ...person, id: "person:2" }] },
+      {},
+      { "person:1": { x: 12, y: 24 } },
+    );
+    expect(next.nodes[0]).toMatchObject({ x: 12, y: 24 });
+    expect(next.nodes[0]).not.toHaveProperty("fx");
+    expect(next.nodes[1]).not.toHaveProperty("x");
+  });
+  it("merges expanded paths by identity within the cap and keeps only complete edges", () => {
+    const second = { ...person, id: "person:2" };
+    const third = { ...person, id: "person:3" };
+    const firstEdge = { ...graph.edges[0], id: "knows:2", target: second.id };
+    const missingEdge = { ...graph.edges[0], id: "knows:3", target: third.id };
+    const merged = mergeGraph(
+      graph,
+      {
+        nodes: [person, second, third],
+        edges: [graph.edges[0], firstEdge, missingEdge],
+        truncated: false,
+      },
+      2,
+    );
+    expect(merged.nodes.map((node) => node.id)).toEqual([person.id, second.id]);
+    expect(merged.edges.map((edge) => edge.id)).toEqual(["knows:1", "knows:2"]);
+    expect(merged.truncated).toBe(true);
+    expect(graph.nodes).toHaveLength(1);
+    const lowered = mergeGraph(
+      { ...graph, nodes: [person, second, third], edges: [missingEdge] },
+      { nodes: [], edges: [], truncated: false },
+      2,
+    );
+    expect(lowered.nodes).toHaveLength(2);
+    expect(lowered.edges).toHaveLength(0);
+    expect(lowered.truncated).toBe(true);
   });
   it("keeps filtered graphs free of dangling endpoints", () => {
     expect(filterGraph(graph, ["Person"]).edges).toHaveLength(0);

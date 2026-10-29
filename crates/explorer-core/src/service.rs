@@ -1,7 +1,8 @@
 //! Session lifecycle and durable appearance settings are identical in both hosts.
-use crate::{model::*, query, source};
+use crate::{expand, model::*, query, source};
 use anyhow::{bail, ensure, Context, Result};
 use fs2::FileExt;
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 use tokio::{
@@ -13,6 +14,16 @@ struct Session {
     source: Source,
     snapshot: Option<source::Snapshot>,
     result: Option<QueryResult>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PortableProject {
+    format: String,
+    version: u32,
+    name: String,
+    source_path: String,
+    workspace: Value,
 }
 pub struct Service {
     pub root: PathBuf,
@@ -55,6 +66,115 @@ impl Service {
                 }
                 projects.sort_by_key(|project| project.name.to_lowercase());
                 Ok(json!(projects))
+            }
+            "project-export" => {
+                let project: Project = source::read_json(&self.project_path(&request)?)?;
+                validate_preferences(&project.workspace)?;
+                let mut workspace = serde_json::to_value(&project.workspace)?;
+                workspace.as_object_mut().unwrap().remove("revision");
+                Ok(
+                    json!({"format":"hdc-graph-project","version":1,"name":project.info.name,"sourcePath":project.info.path,"workspace":workspace}),
+                )
+            }
+            "project-import" => {
+                let document = request
+                    .get("document")
+                    .context("Missing project document")?;
+                ensure!(
+                    serde_json::to_vec(document)?.len() <= 1_048_576,
+                    "Project document exceeds 1 MiB"
+                );
+                let export: PortableProject = serde_json::from_value(document.clone())?;
+                ensure!(
+                    export.format == "hdc-graph-project" && export.version == 1,
+                    "Unsupported project export format or version"
+                );
+                let name_value = request
+                    .get("name")
+                    .cloned()
+                    .unwrap_or_else(|| json!(export.name));
+                let name = project_name(&json!({"name":name_value}))?;
+                let source_path = request
+                    .get("sourcePath")
+                    .and_then(Value::as_str)
+                    .unwrap_or(&export.source_path);
+                ensure!(
+                    export.workspace.as_object().is_some(),
+                    "Project workspace must be an object"
+                );
+                ensure!(
+                    export
+                        .workspace
+                        .as_object()
+                        .unwrap()
+                        .keys()
+                        .all(|key| matches!(
+                            key.as_str(),
+                            "mapping"
+                                | "appearance"
+                                | "settings"
+                                | "query"
+                                | "queryParameters"
+                                | "savedQueries"
+                                | "layouts"
+                        )),
+                    "Unknown project setting"
+                );
+                let mut workspace_value = export.workspace;
+                workspace_value
+                    .as_object_mut()
+                    .unwrap()
+                    .insert("revision".into(), json!(0));
+                let mut workspace: Workspace = serde_json::from_value(workspace_value)?;
+                if workspace.settings.is_none() {
+                    workspace.settings = Some(self.settings()?);
+                }
+                validate_preferences(&workspace)?;
+                let mut opened = source::open_with_workspace(
+                    &self.root,
+                    &PathBuf::from(source_path),
+                    &self.config,
+                    Some(workspace.clone()),
+                )
+                .await?;
+                if workspace.mapping.is_some() {
+                    ensure!(
+                        opened.mapping.is_some(),
+                        "Imported mapping is incompatible with the selected source: {}",
+                        opened.diagnostic.unwrap_or_default()
+                    );
+                }
+                validate_appearance_for_source(&workspace, &opened)?;
+                let snapshot = if opened.mapping.is_some() {
+                    Some(source::snapshot(&opened).await?)
+                } else {
+                    None
+                };
+                let info = ProjectInfo {
+                    id: uuid::Uuid::new_v4().to_string(),
+                    name,
+                    path: opened.path.clone(),
+                };
+                let path = self
+                    .config
+                    .join("projects")
+                    .join(format!("{}.json", info.id));
+                std::fs::create_dir_all(self.config.join("projects"))?;
+                write_json(
+                    &path,
+                    &Project {
+                        info: info.clone(),
+                        workspace,
+                    },
+                )?;
+                opened.project = Some(info);
+                self.cancel_all().await;
+                *self.session.lock().await = Some(Session {
+                    source: opened.clone(),
+                    snapshot,
+                    result: None,
+                });
+                Ok(json!(opened))
             }
             "project-open" => {
                 let path = self.project_path(&request)?;
@@ -181,6 +301,12 @@ impl Service {
                             Some(serde_json::from_value(request["settings"].clone())?);
                         workspace.query =
                             Some(request["query"].as_str().context("Missing query")?.into());
+                        if let Some(value) = request.get("queryParameters") {
+                            workspace.query_parameters = serde_json::from_value(value.clone())?;
+                        }
+                        if let Some(value) = request.get("savedQueries") {
+                            workspace.saved_queries = serde_json::from_value(value.clone())?;
+                        }
                         workspace.layouts = serde_json::from_value(request["layouts"].clone())?;
                         validate_preferences(&workspace)?;
                         let info = ProjectInfo {
@@ -217,6 +343,14 @@ impl Service {
                         }
                         if let Some(layouts) = request.get("layouts") {
                             workspace.layouts = serde_json::from_value(layouts.clone())?;
+                        }
+                        if let Some(parameters) = request.get("queryParameters") {
+                            workspace.query_parameters =
+                                serde_json::from_value(parameters.clone())?;
+                        }
+                        if let Some(saved_queries) = request.get("savedQueries") {
+                            workspace.saved_queries =
+                                serde_json::from_value(saved_queries.clone())?;
                         }
                         validate_preferences(&workspace)?;
                         session.source.workspace = self.save_workspace(
@@ -258,6 +392,11 @@ impl Service {
                             request["seed"].as_u64().unwrap_or(0) as usize,
                             self.source_settings(&session.source)?.node_limit,
                         )))
+                    }
+                    "expansion-compile" => {
+                        let pattern: ExpansionPattern =
+                            serde_json::from_value(request["pattern"].clone())?;
+                        Ok(json!(expand::compile(&session.source, pattern)?))
                     }
                     "inspect" => {
                         let id = request["id"].as_str().context("Missing entity ID")?;
@@ -359,6 +498,17 @@ impl Service {
             .context("Missing Cypher query")?
             .to_string();
         ensure!(query.len() <= 16_384, "Query exceeds 16 KiB");
+        let preview = match request.get("purpose").and_then(Value::as_str) {
+            None | Some("query") => false,
+            Some("preview") => true,
+            _ => bail!("Unknown query purpose"),
+        };
+        let parameters: std::collections::BTreeMap<String, QueryParameter> = request
+            .get("parameters")
+            .map(|value| serde_json::from_value(value.clone()))
+            .transpose()?
+            .unwrap_or_default();
+        query::typed_parameters(&parameters)?;
         let node_limit = self.source_settings(&source)?.node_limit;
         let notify = Arc::new(Notify::new());
         {
@@ -382,6 +532,7 @@ impl Service {
                 query,
                 request_id: id.clone(),
                 node_limit,
+                parameters,
             };
             let mut stdin = child.stdin.take().unwrap();
             stdin.write_all(&serde_json::to_vec(&input)?).await?;
@@ -423,7 +574,9 @@ impl Service {
         }
         let mut first = result.clone();
         first.rows.truncate(100);
-        s.result = Some(result);
+        if !preview {
+            s.result = Some(result);
+        }
         Ok(json!(first))
     }
 
@@ -529,6 +682,35 @@ fn validate_preferences(workspace: &Workspace) -> Result<()> {
         workspace.query.as_ref().is_none_or(|q| q.len() <= 16_384),
         "Query exceeds 16 KiB"
     );
+    query::typed_parameters(&workspace.query_parameters)?;
+    ensure!(
+        workspace.saved_queries.len() <= 100,
+        "At most 100 saved queries are supported"
+    );
+    let mut ids = std::collections::HashSet::new();
+    let mut names = std::collections::HashSet::new();
+    for saved in &workspace.saved_queries {
+        ensure!(
+            !saved.id.trim().is_empty()
+                && saved.id.len() <= 80
+                && !saved.id.chars().any(char::is_control)
+                && ids.insert(saved.id.as_str()),
+            "Saved query IDs must be unique and nonempty"
+        );
+        let name = saved.name.trim();
+        ensure!(
+            !name.is_empty()
+                && name.chars().count() <= 80
+                && !name.chars().any(char::is_control)
+                && names.insert(name.to_lowercase()),
+            "Saved query names must be unique and contain 1–80 characters"
+        );
+        ensure!(
+            !saved.query.trim().is_empty() && saved.query.len() <= 16_384,
+            "Saved query text must contain 1–16384 bytes"
+        );
+        query::typed_parameters(&saved.parameters)?;
+    }
     ensure!(
         workspace.layouts.iter().all(|(view, layout)| matches!(
             view.as_str(),
@@ -564,6 +746,30 @@ fn validate_settings(settings: &Settings) -> Result<()> {
         (1..=5000).contains(&settings.node_limit),
         "Graph node limit must be between 1 and 5000"
     );
+    ensure!(
+        (30..=300).contains(&settings.node_distance),
+        "Node distance must be between 30 and 300"
+    );
+    Ok(())
+}
+
+fn validate_appearance_for_source(workspace: &Workspace, source: &Source) -> Result<()> {
+    let mapping = source.mapping.as_ref();
+    for (label, style) in &workspace.appearance {
+        let node = mapping
+            .and_then(|m| m.nodes.iter().find(|n| n.label == *label))
+            .context("Appearance refers to an unknown node type")?;
+        validate_appearance(style)?;
+        if let Some(display) = &style.display {
+            ensure!(
+                source
+                    .tables
+                    .iter()
+                    .any(|t| t.name == node.table && t.fields.iter().any(|f| f.name == *display)),
+                "Appearance refers to an unknown display property"
+            );
+        }
+    }
     Ok(())
 }
 

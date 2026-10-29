@@ -25,6 +25,10 @@ import {
   faPlus,
   faPen,
   faTrash,
+  faFloppyDisk,
+  faWandMagicSparkles,
+  faFileExport,
+  faFileImport,
 } from "@fortawesome/free-solid-svg-icons";
 import type {
   Appearance,
@@ -40,13 +44,20 @@ import type {
   Workspace,
   Settings,
   ProjectInfo,
+  ProjectExport,
+  QueryParameters,
+  SavedQuery,
+  CompiledExpansion,
+  ExpansionPattern,
 } from "./types";
 import type { Layout } from "./layouts";
 import { graphScope, layouts } from "./layouts";
 import { entityName, iconFor, icons, palette, typeStyle } from "./appearance";
 import { GraphCanvas } from "./GraphCanvas";
 import { QueryEditor } from "./QueryEditor";
-import { filterGraph } from "./graph-data";
+import { SavedQueries } from "./SavedQueries";
+import { AdvancedExpand } from "./AdvancedExpand";
+import { filterGraph, mergeGraph } from "./graph-data";
 import { schemaGraph, schemaNodeId } from "./schema-graph";
 import { valueEntries, valuePath, pathSummary } from "./value-presentation";
 
@@ -55,7 +66,7 @@ function starterQuery(mapping: Mapping | null): string {
   const edge = mapping?.edges[0],
     node = mapping?.nodes[0];
   return edge
-    ? `MATCH path = (a:${edge.sourceType})-[:${edge.label}]->(b:${edge.targetType})\nRETURN path\nLIMIT 50`
+    ? "MATCH path = (a)-[]-(b)\nRETURN path\nLIMIT 50"
     : node
       ? `MATCH (n:${node.label})\nRETURN n\nLIMIT 50`
       : "";
@@ -74,6 +85,7 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
   const [settings, setSettings] = useState<Settings>({
       theme: "dark",
       nodeLimit: 500,
+      nodeDistance: 30,
     }),
     [settingsOpen, setSettingsOpen] = useState(false),
     [settingsReady, setSettingsReady] = useState(false);
@@ -84,6 +96,10 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
     [openDialog, setOpenDialog] = useState(false),
     [mappingDialog, setMappingDialog] = useState(false);
   const [projectsOpen, setProjectsOpen] = useState(false),
+    [savedQueriesOpen, setSavedQueriesOpen] = useState(false),
+    [savedQueriesDraft, setSavedQueriesDraft] = useState<SavedQuery[]>([]),
+    [advancedExpandOpen, setAdvancedExpandOpen] = useState(false),
+    [importDocument, setImportDocument] = useState<ProjectExport | null>(null),
     [projectLayouts, setProjectLayouts] = useState<
       Partial<Record<"schema" | "explore", Layout>>
     >({});
@@ -91,9 +107,11 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
   const [selection, setSelection] = useState<Selection>(null),
     [inspector, setInspector] = useState(true),
     [query, setQuery] = useState(""),
+    [queryParameters, setQueryParameters] = useState<QueryParameters>({}),
     [queryOpen, setQueryOpen] = useState(true),
     [queryHeight, setQueryHeight] = useState(180);
   const [result, setResult] = useState<QueryResult | null>(null),
+    [expandedGraph, setExpandedGraph] = useState(false),
     [page, setPage] = useState(0),
     [busy, setBusy] = useState(""),
     [running, setRunning] = useState<string | null>(null),
@@ -122,6 +140,9 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
     ),
     queryRef = useRef(query);
   queryRef.current = query;
+  const queryParametersRef = useRef(queryParameters),
+    autoExplore = useRef(false);
+  queryParametersRef.current = queryParameters;
   const effective = useMemo(
     () =>
       source
@@ -140,6 +161,18 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
   useEffect(() => {
     document.documentElement.dataset.theme = settings.theme;
   }, [settings.theme]);
+  useEffect(() => {
+    if (
+      view === "graph" &&
+      autoExplore.current &&
+      !busy &&
+      !running &&
+      source?.mapping
+    ) {
+      autoExplore.current = false;
+      void run();
+    }
+  }, [view, busy, running, source?.sessionId]);
   useEffect(() => {
     provider
       .rpc<Settings>({ op: "settings" })
@@ -238,9 +271,11 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
       }
     }
     setProjectLayouts(savedLayouts);
+    setSavedQueriesDraft(value.workspace.savedQueries ?? []);
     setGraph(emptyGraph);
     setHiddenTypes([]);
     setResult(null);
+    setExpandedGraph(false);
     setDrafts({});
     setSelection(null);
     setView("schema");
@@ -248,6 +283,10 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
     setSaveStatus("");
     setRunning(null);
     setQuery(value.workspace.query ?? starterQuery(value.mapping));
+    const restoredParameters = value.workspace.queryParameters ?? {};
+    queryParametersRef.current = restoredParameters;
+    setQueryParameters(restoredParameters);
+    autoExplore.current = !value.workspace.query && !!value.mapping;
   }
   async function openSource(path: string) {
     setBusy("Opening source");
@@ -272,13 +311,19 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
       const value = await request<Source | ProjectInfo | null>(op, {
         ...extra,
         ...(op === "project-create"
-          ? { settings, query, layouts: projectLayouts }
+          ? { settings, query, queryParameters, layouts: projectLayouts }
           : {}),
       });
       if (op === "project-open" || op === "project-create") {
         generation.current++;
         acceptSource(value as Source);
         setProjectsOpen(false);
+      } else if (op === "project-import") {
+        generation.current++;
+        acceptSource(value as Source);
+        setImportDocument(null);
+        setProjectsOpen(false);
+        setSettingsOpen(false);
       } else if (
         op === "project-rename" &&
         sourceRef.current?.project?.id === extra.id
@@ -326,10 +371,85 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
       setBusy("");
     }
   }
-  function changeQuery(value: string) {
+  async function exportProject() {
+    const project = sourceRef.current?.project;
+    if (!project || !provider.saveJsonFile) return;
+    await flushSaves();
+    const document = await provider.rpc<ProjectExport>({
+      op: "project-export",
+      id: project.id,
+    });
+    await provider.saveJsonFile(
+      project.name,
+      JSON.stringify(document, null, 2),
+    );
+  }
+  async function beginImport() {
+    if (!provider.readJsonFile) return;
+    const text = await provider.readJsonFile();
+    if (text === null) return;
+    const document = JSON.parse(text) as ProjectExport;
+    if (
+      document.format !== "hdc-graph-project" ||
+      document.version !== 1 ||
+      typeof document.name !== "string" ||
+      typeof document.sourcePath !== "string" ||
+      !document.workspace
+    )
+      throw new Error("Choose a version 1 HDC Graph project JSON file");
+    setImportDocument(document);
+    setProjectsOpen(false);
+    setSettingsOpen(false);
+  }
+  function setQueryDefinition(value: string, parameters: QueryParameters) {
     setQuery(value);
+    queryRef.current = value;
+    setQueryParameters(parameters);
+    queryParametersRef.current = parameters;
+    autoExplore.current = false;
     if (sourceRef.current?.project)
-      scheduleSave("query", "preferences", { query: value });
+      scheduleSave("query", "preferences", {
+        query: value,
+        queryParameters: parameters,
+      });
+  }
+  function changeQuery(value: string) {
+    setQueryDefinition(value, queryParametersRef.current);
+  }
+  function openExplore() {
+    setView("graph");
+  }
+  function loadSavedQuery(saved: SavedQuery) {
+    setQueryDefinition(saved.query, saved.parameters);
+    setSavedQueriesOpen(false);
+  }
+  function runSavedQuery(saved: SavedQuery) {
+    loadSavedQuery(saved);
+    void run({ query: saved.query, parameters: saved.parameters });
+  }
+  function updateSavedQueries(queries: SavedQuery[]) {
+    setSavedQueriesDraft(queries);
+    if (sourceRef.current?.project)
+      scheduleSave("savedQueries", "preferences", { savedQueries: queries });
+  }
+  async function previewExpansion(compiled: CompiledExpansion) {
+    const ticket = generation.current;
+    const value = await request<QueryResult>("query", {
+      query: compiled.query,
+      parameters: compiled.parameters,
+      purpose: "preview",
+      requestId: crypto.randomUUID(),
+    });
+    if (ticket !== generation.current)
+      throw new Error(
+        "Source changed during preview; open Advanced Expand again",
+      );
+    return value;
+  }
+  function addExpandedGraph(incoming: Graph) {
+    setGraph((current) => mergeGraph(current, incoming, settings.nodeLimit));
+    setExpandedGraph(true);
+    setView("graph");
   }
   function changeLayout(view: "schema" | "explore", layout: Layout) {
     const layouts = { ...projectLayouts, [view]: layout };
@@ -347,7 +467,9 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
       });
       if (ticket !== generation.current) return;
       setGraph(value);
+      autoExplore.current = false;
       setResult(null);
+      setExpandedGraph(false);
       setView("graph");
       setSelection(null);
     } catch (e) {
@@ -356,20 +478,23 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
       if (ticket === generation.current) setBusy("");
     }
   }
-  async function run() {
+  async function run(definition?: CompiledExpansion) {
     if (running || busy || !sourceRef.current?.mapping) return;
+    autoExplore.current = false;
     const ticket = generation.current,
       id = crypto.randomUUID();
     setRunning(id);
     setError("");
     try {
       const value = await request<QueryResult>("query", {
-        query: queryRef.current,
+        query: definition?.query ?? queryRef.current,
+        parameters: definition?.parameters ?? queryParametersRef.current,
         requestId: id,
       });
       if (ticket !== generation.current) return;
       setResult(value);
       setGraph(value.graph);
+      setExpandedGraph(false);
       setPage(0);
       setView(value.graph.nodes.length ? "graph" : "table");
       setSelection(null);
@@ -464,6 +589,24 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
     source?.mapping?.nodes.filter((n) =>
       n.label.toLowerCase().includes(typeFilter.toLowerCase()),
     ) ?? [];
+  const expansionStart =
+    selection?.kind === "entity"
+      ? {
+          kind: selection.entity.source
+            ? ("relationship" as const)
+            : ("node" as const),
+          label: selection.entity.label,
+          entityId: selection.entity.id,
+        }
+      : selection?.kind === "type" || selection?.kind === "relationship"
+        ? {
+            kind:
+              selection.kind === "type"
+                ? ("node" as const)
+                : ("relationship" as const),
+            label: selection.label,
+          }
+        : undefined;
   return (
     <div className="app-shell">
       <header className="topbar">
@@ -531,7 +674,7 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
           <button
             title="Explore graph"
             className={view === "graph" ? "nav-item active" : "nav-item"}
-            onClick={() => setView("graph")}
+            onClick={openExplore}
           >
             <FontAwesomeIcon icon={faCircleNodes} /> Explore graph
           </button>
@@ -661,6 +804,14 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
             </h1>
           </div>
           <div className="heading-actions">
+            {source?.mapping && (view === "graph" || view === "schema") && (
+              <button
+                disabled={!!busy || !!running}
+                onClick={() => setAdvancedExpandOpen(true)}
+              >
+                <FontAwesomeIcon icon={faWandMagicSparkles} /> Advanced Expand
+              </button>
+            )}
             {view === "table" && graph.nodes.length > 0 && (
               <button
                 className="back-to-graph"
@@ -760,6 +911,7 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
               <Schema
                 source={effective!}
                 theme={settings.theme}
+                nodeDistance={settings.nodeDistance}
                 layout={
                   source.project
                     ? (projectLayouts.schema ?? "force")
@@ -802,6 +954,7 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
                   selected={selectedId}
                   onSelect={selectEntity}
                   theme={settings.theme}
+                  nodeDistance={settings.nodeDistance}
                   savedLayout={
                     source?.project
                       ? (projectLayouts.explore ?? "force")
@@ -811,7 +964,11 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
                 />
                 <div className="graph-context">
                   <span className="live-dot" />
-                  {result ? "Cypher result" : "Graph sample"}
+                  {expandedGraph
+                    ? "Expanded graph"
+                    : result
+                      ? "Cypher result"
+                      : "Graph sample"}
                   <span>·</span>
                   {visibleGraph.nodes.length} nodes<span>·</span>
                   {visibleGraph.edges.length} relationships
@@ -938,6 +1095,14 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
                   saveStatus={saveStatus}
                 />
               )}
+              {expansionStart && source?.mapping && (
+                <button
+                  className="inspector-expand"
+                  onClick={() => setAdvancedExpandOpen(true)}
+                >
+                  <FontAwesomeIcon icon={faWandMagicSparkles} /> Advanced Expand
+                </button>
+              )}
             </aside>
           )}
         </div>
@@ -996,6 +1161,61 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
                   ? `${result.totalRows.toLocaleString()} rows · ${result.elapsedMs} ms${result.truncated ? " · truncated" : ""}`
                   : "Read-only · 10 s execution limit"}
               </span>
+              <button
+                className="query-secondary"
+                onClick={() => setSavedQueriesOpen(true)}
+              >
+                <FontAwesomeIcon icon={faFloppyDisk} /> Saved queries
+              </button>
+              {Object.keys(queryParameters).length > 0 && (
+                <details className="query-bindings">
+                  <summary>
+                    Bindings · {Object.keys(queryParameters).length}
+                  </summary>
+                  <div>
+                    {Object.entries(queryParameters).map(
+                      ([name, parameter]) => (
+                        <label key={name}>
+                          <span>
+                            ${name} · {parameter.type}
+                          </span>
+                          {parameter.type === "boolean" ? (
+                            <select
+                              value={parameter.value}
+                              onChange={(event) =>
+                                setQueryDefinition(queryRef.current, {
+                                  ...queryParametersRef.current,
+                                  [name]: {
+                                    ...parameter,
+                                    value: event.target.value,
+                                  },
+                                })
+                              }
+                            >
+                              <option value="true">true</option>
+                              <option value="false">false</option>
+                            </select>
+                          ) : (
+                            <input
+                              value={parameter.value}
+                              disabled={parameter.type === "null"}
+                              onChange={(event) =>
+                                setQueryDefinition(queryRef.current, {
+                                  ...queryParametersRef.current,
+                                  [name]: {
+                                    ...parameter,
+                                    value: event.target.value,
+                                  },
+                                })
+                              }
+                            />
+                          )}
+                        </label>
+                      ),
+                    )}
+                  </div>
+                </details>
+              )}
               <kbd>⌘ / Ctrl ↵</kbd>
               {running ? (
                 <button
@@ -1012,14 +1232,20 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
                 <button
                   className="run-button"
                   disabled={!!busy || !query.trim()}
-                  onClick={run}
+                  onClick={() => void run()}
                 >
                   <FontAwesomeIcon icon={faPlay} /> Run query
                 </button>
               )}
             </div>
             {queryOpen && (
-              <QueryEditor value={query} onChange={changeQuery} onRun={run} />
+              <QueryEditor
+                value={query}
+                onChange={changeQuery}
+                onRun={() => void run()}
+                mapping={source?.mapping ?? null}
+                tables={source?.tables ?? []}
+              />
             )}
           </section>
         )}
@@ -1045,6 +1271,9 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
       {settingsOpen && (
         <SettingsDialog
           settings={settings}
+          projectName={source?.project?.name}
+          onExport={exportProject}
+          onImport={beginImport}
           onClose={() => setSettingsOpen(false)}
           onSave={async (next) => {
             await flushSaves();
@@ -1070,6 +1299,68 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
           source={source}
           onClose={() => setProjectsOpen(false)}
           onAction={projectAction}
+          onImport={beginImport}
+        />
+      )}
+      {importDocument && (
+        <ImportProjectDialog
+          document={importDocument}
+          sources={sources}
+          chooseSource={provider.chooseSource}
+          onClose={() => setImportDocument(null)}
+          onImport={async (name, sourcePath) => {
+            await projectAction("project-import", {
+              document: importDocument,
+              name,
+              sourcePath,
+            });
+          }}
+        />
+      )}
+      {savedQueriesOpen && source?.mapping && (
+        <Modal
+          title="Saved queries"
+          className="query-panel"
+          onClose={() => setSavedQueriesOpen(false)}
+        >
+          <SavedQueries
+            queries={savedQueriesDraft}
+            currentQuery={query}
+            currentParameters={queryParameters}
+            hasProject={!!source.project}
+            onChange={updateSavedQueries}
+            onLoad={loadSavedQuery}
+            onRun={runSavedQuery}
+            onCreateProject={() => {
+              setSavedQueriesOpen(false);
+              setProjectsOpen(true);
+            }}
+            onClose={() => setSavedQueriesOpen(false)}
+          />
+        </Modal>
+      )}
+      {advancedExpandOpen && source?.mapping && (
+        <AdvancedExpand
+          source={source}
+          theme={settings.theme}
+          nodeLimit={settings.nodeLimit}
+          nodeDistance={settings.nodeDistance}
+          start={expansionStart}
+          onClose={() => setAdvancedExpandOpen(false)}
+          onCompile={(pattern: ExpansionPattern) =>
+            request<CompiledExpansion>("expansion-compile", { pattern })
+          }
+          onPreview={previewExpansion}
+          onAdd={addExpandedGraph}
+          onLoadQuery={(compiled: CompiledExpansion) => {
+            setQueryDefinition(compiled.query, compiled.parameters);
+            setAdvancedExpandOpen(false);
+          }}
+          onSaveQuery={(compiled: CompiledExpansion) => {
+            setQueryDefinition(compiled.query, compiled.parameters);
+            setAdvancedExpandOpen(false);
+            setSavedQueriesOpen(true);
+          }}
         />
       )}
       {openDialog && (
@@ -1131,8 +1422,10 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
               setDrafts({});
               setHiddenTypes([]);
               changeQuery(starterQuery(value.mapping));
+              autoExplore.current = true;
               setMappingDialog(false);
               setGraph(emptyGraph);
+              setExpandedGraph(false);
               setResult(null);
               setSelection(null);
             } catch (e) {
@@ -1156,11 +1449,13 @@ function ProjectsDialog({
   source,
   onClose,
   onAction,
+  onImport,
 }: {
   provider: Provider;
   source: Source | null;
   onClose: () => void;
   onAction: (op: string, extra: Record<string, unknown>) => Promise<void>;
+  onImport: () => Promise<void>;
 }) {
   const [projects, setProjects] = useState<ProjectInfo[]>([]),
     [name, setName] = useState(""),
@@ -1205,6 +1500,12 @@ function ProjectsDialog({
         Save a source, its appearance, query, layouts, and display settings
         together. Changes save automatically.
       </p>
+      <button
+        disabled={busy}
+        onClick={() => onImport().catch((failure) => setError(String(failure)))}
+      >
+        <FontAwesomeIcon icon={faFileImport} /> Import project JSON…
+      </button>
       <div className="project-list" aria-label="Saved projects">
         {!loaded && !error && <p className="muted">Loading projects…</p>}
         {loaded && !projects.length && (
@@ -1349,18 +1650,142 @@ function ProjectsDialog({
   );
 }
 
+/** Review a portable project before creating an independent local project. */
+function ImportProjectDialog({
+  document,
+  sources,
+  chooseSource,
+  onClose,
+  onImport,
+}: {
+  document: ProjectExport;
+  sources: Sources | null;
+  chooseSource?: () => Promise<string | null>;
+  onClose: () => void;
+  onImport: (name: string, sourcePath: string) => Promise<void>;
+}) {
+  const [name, setName] = useState(document.name),
+    [sourcePath, setSourcePath] = useState(document.sourcePath),
+    [busy, setBusy] = useState(false),
+    [error, setError] = useState("");
+  return (
+    <Modal title="Import project" onClose={() => !busy && onClose()}>
+      <p className="muted">
+        This creates a new project. Existing projects and database files stay in
+        place.
+      </p>
+      <div className="import-summary">
+        <strong>Configuration preview</strong>
+        <span>
+          {document.workspace.mapping?.nodes?.length ?? 0} node types ·{" "}
+          {document.workspace.mapping?.edges?.length ?? 0} relationship types
+        </span>
+        <span>
+          {Object.keys(document.workspace.appearance ?? {}).length} appearance
+          settings · {document.workspace.savedQueries?.length ?? 0} saved
+          queries
+        </span>
+      </div>
+      <form
+        onSubmit={async (event) => {
+          event.preventDefault();
+          setBusy(true);
+          setError("");
+          try {
+            await onImport(name, sourcePath);
+          } catch (failure) {
+            setError(String(failure));
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        <label className="field-label" htmlFor="import-project-name">
+          New project name
+        </label>
+        <input
+          id="import-project-name"
+          value={name}
+          maxLength={80}
+          required
+          disabled={busy}
+          onChange={(event) => setName(event.target.value)}
+        />
+        <label className="field-label" htmlFor="import-source-path">
+          Database source
+        </label>
+        <input
+          id="import-source-path"
+          list="import-sources"
+          value={sourcePath}
+          required
+          disabled={busy}
+          onChange={(event) => setSourcePath(event.target.value)}
+        />
+        <datalist id="import-sources">
+          {sources?.sources.map((candidate) => (
+            <option key={candidate.path} value={candidate.path}>
+              {candidate.name}
+            </option>
+          ))}
+        </datalist>
+        {chooseSource && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              chooseSource()
+                .then((path) => path && setSourcePath(path))
+                .catch((failure) => setError(String(failure)))
+            }
+          >
+            Choose source folder…
+          </button>
+        )}
+        <p className="small muted">
+          The source must be inside the configured data root. Its mapping is
+          checked before import.
+        </p>
+        {error && (
+          <p className="form-error" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="dialog-actions">
+          <button type="button" disabled={busy} onClick={onClose}>
+            Cancel
+          </button>
+          <button
+            className="primary"
+            disabled={busy || !name.trim() || !sourcePath.trim()}
+          >
+            {busy ? "Importing…" : "Create project"}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
 /** Save application preferences explicitly, with native form bounds and inline feedback. */
 function SettingsDialog({
   settings,
+  projectName,
   onClose,
   onSave,
+  onExport,
+  onImport,
 }: {
   settings: Settings;
+  projectName?: string;
   onClose: () => void;
   onSave: (settings: Settings) => Promise<Settings>;
+  onExport: () => Promise<void>;
+  onImport: () => Promise<void>;
 }) {
   const [theme, setTheme] = useState(settings.theme),
     [limit, setLimit] = useState(String(settings.nodeLimit)),
+    [distance, setDistance] = useState(String(settings.nodeDistance)),
     [status, setStatus] = useState(""),
     [saving, setSaving] = useState(false);
   return (
@@ -1371,7 +1796,11 @@ function SettingsDialog({
           setSaving(true);
           setStatus("");
           try {
-            await onSave({ theme, nodeLimit: Number(limit) });
+            await onSave({
+              theme,
+              nodeLimit: Number(limit),
+              nodeDistance: Number(distance),
+            });
             setStatus("Saved");
           } catch (error) {
             setStatus(String(error));
@@ -1422,6 +1851,26 @@ function SettingsDialog({
           shows every type. Re-sample or rerun your query to load more nodes
           after increasing the limit.
         </p>
+        <label className="field-label" htmlFor="graph-node-distance">
+          Node distance · {distance} graph units
+        </label>
+        <input
+          id="graph-node-distance"
+          type="range"
+          min="30"
+          max="300"
+          step="5"
+          value={distance}
+          disabled={saving}
+          onChange={(event) => {
+            setDistance(event.target.value);
+            setStatus("");
+          }}
+        />
+        <p className="small muted settings-help">
+          Sets relationship length in Force layout for Explore and Schema. Fixed
+          layouts use their own spacing.
+        </p>
         <div className="dialog-actions">
           <span role="status">{status}</span>
           <button type="submit" className="primary" disabled={saving}>
@@ -1429,6 +1878,27 @@ function SettingsDialog({
           </button>
         </div>
       </form>
+      <div className="settings-transfer">
+        <button
+          disabled={!projectName || saving}
+          onClick={() =>
+            onExport().catch((failure) => setStatus(String(failure)))
+          }
+        >
+          <FontAwesomeIcon icon={faFileExport} /> Export project JSON
+        </button>
+        <button
+          disabled={saving}
+          onClick={() =>
+            onImport().catch((failure) => setStatus(String(failure)))
+          }
+        >
+          <FontAwesomeIcon icon={faFileImport} /> Import project JSON…
+        </button>
+        {!projectName && (
+          <p className="small muted">Open a project to export its settings.</p>
+        )}
+      </div>
     </Modal>
   );
 }
@@ -1468,6 +1938,7 @@ function SourcePath({
 function Schema({
   source,
   theme,
+  nodeDistance,
   selected,
   onSelect,
   onMapping,
@@ -1476,6 +1947,7 @@ function Schema({
 }: {
   source: Source;
   theme: Settings["theme"];
+  nodeDistance: number;
   selected: Selection;
   onSelect: (entity: Entity) => void;
   onMapping: () => void;
@@ -1521,6 +1993,7 @@ function Schema({
         onSelect={onSelect}
         schema
         theme={theme}
+        nodeDistance={nodeDistance}
         savedLayout={layout}
         onLayoutChange={onLayoutChange}
       />
@@ -2111,10 +2584,12 @@ function Results({
 
 function Modal({
   title,
+  className,
   onClose,
   children,
 }: {
   title: string;
+  className?: string;
   onClose: () => void;
   children: React.ReactNode;
 }) {
@@ -2126,7 +2601,7 @@ function Modal({
   return (
     <dialog
       ref={ref}
-      className="modal"
+      className={`modal ${className ?? ""}`}
       onCancel={(event) => {
         event.preventDefault();
         onClose();

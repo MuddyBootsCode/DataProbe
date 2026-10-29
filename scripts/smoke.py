@@ -60,7 +60,7 @@ def main():
 
             assert rpc({'op': 'sources'}, credential='invalid')[0] == 403
             assert rpc({'op': 'sources'}, origin='https://other.example')[0] == 403
-            assert rpc({'op': 'settings'})[1] == {'theme': 'dark', 'nodeLimit': 500}
+            assert rpc({'op': 'settings'})[1] == {'theme': 'dark', 'nodeLimit': 500, 'nodeDistance': 30}
             assert rpc({'op': 'settings', 'settings': {'theme': 'light', 'nodeLimit': 5001}})[0] == 400
             assert rpc({'op': 'open', 'path': str(root)})[0] == 400
             status, source = rpc({'op': 'open', 'path': str(root / 'data/demo')})
@@ -72,8 +72,8 @@ def main():
             status, inspected = rpc({'op': 'inspect', 'sessionId': sid, 'id': node['id']})
             assert status == 200 and inspected['properties']['external_id'] == '9007199254740993'
 
-            def query(text, request_id='smoke'):
-                return rpc({'op': 'query', 'sessionId': sid, 'query': text, 'requestId': request_id})
+            def query(text, request_id='smoke', **extra):
+                return rpc({'op': 'query', 'sessionId': sid, 'query': text, 'requestId': request_id, **extra})
 
             assert rpc({'op': 'settings', 'settings': {'theme': 'light', 'nodeLimit': 2}})[0] == 200
             status, limited = rpc({'op': 'sample', 'sessionId': sid, 'seed': 0})
@@ -92,6 +92,11 @@ def main():
                 if 'path' in text:
                     assert len(result['graph']['edges']) == 66, result
                 assert all(node['label'] in {'Person', 'Project', 'Paper'} for node in result['graph']['nodes'])
+            status, default_result = query('MATCH path = (a)-[]-(b)\nRETURN path\nLIMIT 50', 'default-explore')
+            assert status == 200 and default_result['totalRows'] == 50 and default_result['graph']['edges'], default_result
+            status, bound = query('MATCH (p:Person) WHERE p.external_id = $id RETURN p', 'exact-bound',
+                                  parameters={'id': {'type': 'integer', 'value': '9007199254740993'}})
+            assert status == 200 and len(bound['graph']['nodes']) == 1 and bound['graph']['nodes'][0]['key'] == '1', bound
             assert query('MATCH (a)-[]-(b) RETURN count(*) AS total')[1]['rows'][0]['total'] == '131'
             status, result = query('MATCH (p:Person) RETURN count(*) AS total')
             assert status == 200 and result['rows'][0]['total'] == '24' and not result['graph']['nodes'], result
@@ -99,6 +104,23 @@ def main():
             assert status == 200 and len(result['rows']) == 100 and result['totalRows'] == 5000 and result['truncated'], result
             status, page = rpc({'op': 'page', 'sessionId': sid, 'requestId': 'smoke', 'offset': 100})
             assert status == 200 and len(page['rows']) == 100 and page['rows'][0]['value'] == '101', page
+            first_person = next(item for item in graph['nodes'] if item['label'] == 'Person' and item['key'] == '1')
+            first_edge = next(item for item in graph['edges'] if item['label'] == 'KNOWS' and item['key'] == '1')
+            pattern = {'nodes': [{'id': 'start', 'label': 'Person', 'entityId': first_person['id']},
+                                 {'id': 'friend', 'label': 'Person'}, {'id': 'project', 'label': 'Project'}],
+                       'edges': [{'id': 'knows', 'from': 'start', 'to': 'friend', 'label': 'KNOWS',
+                                  'direction': 'out', 'entityId': first_edge['id']},
+                                 {'id': 'work', 'from': 'start', 'to': 'project', 'label': 'WORKS_ON', 'direction': 'out'}],
+                       'filters': [{'targetId': 'start', 'property': 'external_id', 'operator': 'eq',
+                                    'value': {'type': 'integer', 'value': '9007199254740993'}}], 'limit': 50}
+            status, compiled = rpc({'op': 'expansion-compile', 'sessionId': sid, 'pattern': pattern})
+            assert status == 200 and 'RETURN p0, p1' in compiled['query'] and '9007199254740993' not in compiled['query'], compiled
+            status, preview = query(compiled['query'], 'expansion-preview', purpose='preview', parameters=compiled['parameters'])
+            assert status == 200 and {e['label'] for e in preview['graph']['edges']} == {'KNOWS', 'WORKS_ON'}, preview
+            status, retained = rpc({'op': 'page', 'sessionId': sid, 'requestId': 'smoke', 'offset': 100})
+            assert status == 200 and retained == page, retained
+            pattern['edges'][1]['direction'] = 'in'
+            assert rpc({'op': 'expansion-compile', 'sessionId': sid, 'pattern': pattern})[0] == 400
             assert query('MATCH (p:Person) DELETE p')[0] == 400
 
             expensive = 'UNWIND range(1, 10000000) AS x RETURN sum(sin(x)) AS total'
@@ -118,7 +140,10 @@ def main():
             status, project = rpc({'op': 'project-create', 'sessionId': sid, 'name': 'Smoke project',
                                    'settings': {'theme': 'light', 'nodeLimit': 2},
                                    'query': 'MATCH path = (a)-[]-(b) RETURN path',
-                                   'layouts': {'schema': 'tree', 'explore': 'chord'}})
+                                   'layouts': {'schema': 'tree', 'explore': 'chord'},
+                                   'savedQueries': [{'id': 'query-1', 'name': 'Exact person',
+                                                     'query': 'MATCH (p:Person) WHERE p.external_id = $id RETURN p',
+                                                     'parameters': {'id': {'type': 'integer', 'value': '9007199254740993'}}}]})
             assert status == 200, project
             project_id = project['project']['id']
             sid = project['sessionId']
@@ -131,18 +156,35 @@ def main():
             assert rpc({'op': 'close'})[0] == 200
             status, project = rpc({'op': 'project-open', 'id': project_id})
             assert status == 200 and project['project']['name'] == 'Renamed project', project
-            assert project['workspace']['settings'] == {'theme': 'dark', 'nodeLimit': 4}
+            assert project['workspace']['settings'] == {'theme': 'dark', 'nodeLimit': 4, 'nodeDistance': 30}
             assert project['workspace']['query'] == 'RETURN 42' and project['workspace']['layouts']['schema'] == 'tree'
+            assert project['workspace']['savedQueries'][0]['name'] == 'Exact person'
             sid = project['sessionId']
             status, limited = query('MATCH path = (a)-[]-(b) RETURN path', 'reopened-project')
             assert status == 200 and len(limited['graph']['nodes']) == 4, limited
+            status, exported = rpc({'op': 'project-export', 'id': project_id})
+            assert status == 200 and exported['format'] == 'hdc-graph-project' and 'revision' not in exported['workspace'], exported
+            assert exported['workspace']['savedQueries'][0]['parameters']['id']['value'] == '9007199254740993'
             assert len(rpc({'op': 'projects'})[1]) == 1
+            bad = dict(exported)
+            bad['version'] = 99
+            assert rpc({'op': 'project-import', 'document': bad})[0] == 400
+            bad = json.loads(json.dumps(exported))
+            bad['workspace']['mapping']['nodes'][0]['table'] = 'missing'
+            assert rpc({'op': 'project-import', 'document': bad})[0] == 400
+            assert len(rpc({'op': 'projects'})[1]) == 1
+            assert rpc({'op': 'sample', 'sessionId': sid})[0] == 200
+            status, imported = rpc({'op': 'project-import', 'document': exported, 'name': 'Imported project'})
+            assert status == 200 and imported['project']['id'] != project_id, imported
+            assert imported['workspace']['savedQueries'] == exported['workspace']['savedQueries']
+            assert len(rpc({'op': 'projects'})[1]) == 2
+            assert rpc({'op': 'project-delete', 'id': imported['project']['id']})[0] == 200
             assert rpc({'op': 'project-delete', 'id': project_id})[0] == 200
             assert rpc({'op': 'projects'})[1] == []
             assert rpc({'op': 'project-open', 'id': project_id})[0] == 400
             assert rpc({'op': 'open', 'path': str(root / 'data/demo')})[0] == 200
             assert inventory(root / 'data') == before, 'Browsing changed source files'
-            print('PASS: HTTP credentials/origin/path scope, project CRUD/preferences/reopening/query limits, persisted settings and graph limits, real graph inspection, anonymous/entity/scalar queries, bounded paging, read-only enforcement, real worker cancellation, unsupported-query recovery, and unchanged source checksums.')
+            print('PASS: HTTP credentials/origin/path scope, project CRUD/import/export/saved queries, anonymous default LIMIT 50, typed exact parameters, schema expansion branches, isolated previews and retained paging, graph limits, read-only enforcement, worker cancellation, and unchanged source checksums.')
         finally:
             process.terminate()
             process.wait(timeout=10)

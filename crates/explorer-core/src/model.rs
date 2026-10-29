@@ -71,7 +71,78 @@ pub struct Workspace {
     #[serde(default)]
     pub query: Option<String>,
     #[serde(default)]
+    pub query_parameters: BTreeMap<String, QueryParameter>,
+    #[serde(default)]
+    pub saved_queries: Vec<SavedQuery>,
+    #[serde(default)]
     pub layouts: BTreeMap<String, String>,
+}
+
+/// String-encoded scalar preserves integer precision across both JavaScript hosts.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct QueryParameter {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub value: String,
+}
+
+/// A named query belongs to one durable project workspace.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SavedQuery {
+    pub id: String,
+    pub name: String,
+    pub query: String,
+    pub parameters: BTreeMap<String, QueryParameter>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExpansionNode {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub entity_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExpansionEdge {
+    pub id: String,
+    pub from: String,
+    pub to: String,
+    pub label: String,
+    pub direction: String,
+    #[serde(default)]
+    pub entity_id: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExpansionFilter {
+    pub target_id: String,
+    pub property: String,
+    pub operator: String,
+    #[serde(default)]
+    pub value: Option<QueryParameter>,
+}
+
+/// Pattern IDs refer to nodes and edges within one expansion request.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExpansionPattern {
+    pub nodes: Vec<ExpansionNode>,
+    pub edges: Vec<ExpansionEdge>,
+    pub filters: Vec<ExpansionFilter>,
+    pub limit: usize,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompiledExpansion {
+    pub query: String,
+    pub parameters: BTreeMap<String, QueryParameter>,
 }
 
 /// Named local configuration; deleting it never deletes the referenced database.
@@ -96,6 +167,7 @@ pub struct Project {
 pub struct Settings {
     pub theme: String,
     pub node_limit: usize,
+    pub node_distance: usize,
 }
 
 impl Default for Settings {
@@ -103,6 +175,7 @@ impl Default for Settings {
         Self {
             theme: "dark".into(),
             node_limit: 500,
+            node_distance: 30,
         }
     }
 }
@@ -161,6 +234,8 @@ pub struct QueryInput {
     pub query: String,
     pub request_id: String,
     pub node_limit: usize,
+    #[serde(default)]
+    pub parameters: BTreeMap<String, QueryParameter>,
 }
 
 /// Namespaced exact keys keep types and overlapping table IDs distinct.

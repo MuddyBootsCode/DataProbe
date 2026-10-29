@@ -31,5 +31,38 @@ export function browserProvider(): Provider {
       if (!response.ok) throw new Error(value.error ?? "Request failed");
       return value as T;
     },
+    readJsonFile: () =>
+      new Promise<string | null>((resolve, reject) => {
+        const input = document.createElement("input");
+        input.type = "file";
+        input.accept = ".json,application/json";
+        input.onchange = async () => {
+          try {
+            const file = input.files?.[0];
+            if (!file) return resolve(null);
+            if (file.size > 1_048_576)
+              throw new Error("Project JSON exceeds 1 MiB");
+            resolve(await file.text());
+          } catch (error) {
+            reject(error);
+          }
+        };
+        input.oncancel = () => resolve(null);
+        input.click();
+      }),
+    saveJsonFile: async (name, contents) => {
+      const url = URL.createObjectURL(
+        new Blob([contents], { type: "application/json" }),
+      );
+      try {
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `${name.replace(/[^a-zA-Z0-9._-]+/g, "-") || "project"}.json`;
+        link.click();
+        return true;
+      } finally {
+        setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      }
+    },
   };
 }

@@ -46,10 +46,12 @@ export function linkMidpoint(
 export function graphData(
   graph: Graph,
   positions: Record<string, { x: number; y: number }>,
+  previous: Record<string, { x: number; y: number }> = {},
 ) {
   return {
     nodes: graph.nodes.map((node) => ({
       ...node,
+      ...(previous[node.id] ?? {}),
       ...(positions[node.id]
         ? {
             ...positions[node.id],
@@ -65,5 +67,47 @@ export function graphData(
       target: edge.target!,
       entity: edge,
     })),
+  };
+}
+
+/** Merge expansion results by identity, keeping complete relationships within the visible cap. */
+export function mergeGraph(
+  current: Graph,
+  incoming: Graph,
+  limit: number,
+): Graph {
+  const nodes = new Map(
+    current.nodes.slice(0, limit).map((node) => [node.id, node]),
+  );
+  for (const node of incoming.nodes) {
+    if (!nodes.has(node.id) && nodes.size < limit) nodes.set(node.id, node);
+  }
+  const edges = new Map(
+    current.edges
+      .filter(
+        (edge) => nodes.has(edge.source ?? "") && nodes.has(edge.target ?? ""),
+      )
+      .slice(0, limit * 2)
+      .map((edge) => [edge.id, edge]),
+  );
+  for (const edge of incoming.edges) {
+    if (
+      !edges.has(edge.id) &&
+      edges.size < limit * 2 &&
+      nodes.has(edge.source ?? "") &&
+      nodes.has(edge.target ?? "")
+    )
+      edges.set(edge.id, edge);
+  }
+  return {
+    nodes: [...nodes.values()],
+    edges: [...edges.values()],
+    truncated:
+      current.truncated ||
+      incoming.truncated ||
+      nodes.size <
+        new Set([...current.nodes, ...incoming.nodes].map((n) => n.id)).size ||
+      edges.size <
+        new Set([...current.edges, ...incoming.edges].map((e) => e.id)).size,
   };
 }

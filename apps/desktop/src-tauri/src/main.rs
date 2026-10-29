@@ -1,6 +1,47 @@
 //! Native host supplies only transport and source selection to the shared explorer.
 use explorer_core::Service;
-use std::path::PathBuf;
+use std::{io::Write, path::PathBuf};
+
+#[tauri::command]
+fn read_project_json_file(path: String) -> Result<String, String> {
+    let path = PathBuf::from(path);
+    if path.extension().is_none_or(|extension| extension != "json") {
+        return Err("Choose a .json project file".into());
+    }
+    if std::fs::metadata(&path)
+        .map_err(|error| error.to_string())?
+        .len()
+        > 1_048_576
+    {
+        return Err("Project JSON exceeds 1 MiB".into());
+    }
+    std::fs::read_to_string(path).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn write_project_json_file(path: String, contents: String) -> Result<(), String> {
+    let path = PathBuf::from(path);
+    if path.extension().is_none_or(|extension| extension != "json") {
+        return Err("Choose a .json project file".into());
+    }
+    if contents.len() > 1_048_576 {
+        return Err("Project JSON exceeds 1 MiB".into());
+    }
+    let temp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+    let result = (|| -> std::io::Result<()> {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)?;
+        file.write_all(contents.as_bytes())?;
+        file.sync_all()?;
+        std::fs::rename(&temp, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(temp);
+    }
+    result.map_err(|error| error.to_string())
+}
 
 #[tauri::command]
 async fn explorer_rpc(
@@ -35,7 +76,11 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Service::new(root, config).expect("initialize graph workspace"))
-        .invoke_handler(tauri::generate_handler![explorer_rpc])
+        .invoke_handler(tauri::generate_handler![
+            explorer_rpc,
+            read_project_json_file,
+            write_project_json_file
+        ])
         .on_page_load(|_, payload| {
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
                 println!("GRAPH_EXPLORER_DESKTOP_READY");

@@ -49,6 +49,7 @@ async fn real_lance_identity_schema_and_read_only_queries() -> anyhow::Result<()
         query: "MATCH (p:Person) RETURN count(*) AS total".into(),
         request_id: "count".into(),
         node_limit: 500,
+        parameters: Default::default(),
     })
     .await?;
     assert_eq!(scalar.rows[0]["total"], "24");
@@ -58,6 +59,7 @@ async fn real_lance_identity_schema_and_read_only_queries() -> anyhow::Result<()
         query: "MATCH path = (a:Person)-[:KNOWS]->(b:Person) RETURN path LIMIT 50".into(),
         request_id: "path".into(),
         node_limit: 500,
+        parameters: Default::default(),
     })
     .await?;
     assert_eq!(path.graph.edges.len(), 26);
@@ -67,6 +69,7 @@ async fn real_lance_identity_schema_and_read_only_queries() -> anyhow::Result<()
         query: "MATCH (p:Person) RETURN p LIMIT 3".into(),
         request_id: "nodes".into(),
         node_limit: 500,
+        parameters: Default::default(),
     })
     .await?;
     assert_eq!(
@@ -80,6 +83,7 @@ async fn real_lance_identity_schema_and_read_only_queries() -> anyhow::Result<()
         query: "MATCH (p:Person) DELETE p".into(),
         request_id: "write".into(),
         node_limit: 500,
+        parameters: Default::default(),
     })
     .await
     .is_err());
@@ -88,6 +92,7 @@ async fn real_lance_identity_schema_and_read_only_queries() -> anyhow::Result<()
         query: "MATCH (p:Person)-[r:KNOWS]->(f) RETURN p,r,f LIMIT 5".into(),
         request_id: "entities".into(),
         node_limit: 500,
+        parameters: Default::default(),
     })
     .await?;
     assert_eq!(entities.graph.edges.len(), 5);
@@ -97,6 +102,7 @@ async fn real_lance_identity_schema_and_read_only_queries() -> anyhow::Result<()
         query: "MATCH (p:Person) WITH p AS friend RETURN friend AS person LIMIT 3".into(),
         request_id: "alias".into(),
         node_limit: 500,
+        parameters: Default::default(),
     })
     .await?;
     assert_eq!(alias.graph.nodes.len(), 3);
@@ -105,6 +111,7 @@ async fn real_lance_identity_schema_and_read_only_queries() -> anyhow::Result<()
         query: "MATCH (p:Person) RETURN p.id AS p LIMIT 3".into(),
         request_id: "scalar-alias".into(),
         node_limit: 500,
+        parameters: Default::default(),
     })
     .await?;
     assert!(scalar_alias.graph.nodes.is_empty());
@@ -113,6 +120,7 @@ async fn real_lance_identity_schema_and_read_only_queries() -> anyhow::Result<()
         query: "UNWIND [1,2] AS x UNWIND [3,4] AS y RETURN x,y".into(),
         request_id: "nested-unwind".into(),
         node_limit: 500,
+        parameters: Default::default(),
     })
     .await
     .unwrap_err()
@@ -182,6 +190,7 @@ async fn unrelated_mapping_and_source_budget_are_enforced() -> anyhow::Result<()
         query: "MATCH (d:Device) RETURN d".into(),
         request_id: "different".into(),
         node_limit: 500,
+        parameters: Default::default(),
     })
     .await?;
     assert_eq!(result.graph.nodes.len(), 3);
@@ -270,7 +279,7 @@ async fn settings_persist_and_graph_limits_apply_to_real_lance_data() -> anyhow:
     let service = Service::new(root.clone(), config.clone())?;
     assert_eq!(
         service.dispatch(json!({"op":"settings"})).await?,
-        json!({"theme":"dark","nodeLimit":500})
+        json!({"theme":"dark","nodeLimit":500,"nodeDistance":30})
     );
     for settings in [
         json!({"theme":"light","nodeLimit":0}),
@@ -283,7 +292,7 @@ async fn settings_persist_and_graph_limits_apply_to_real_lance_data() -> anyhow:
             .await
             .is_err());
     }
-    let settings = json!({"theme":"light","nodeLimit":5000});
+    let settings = json!({"theme":"light","nodeLimit":5000,"nodeDistance":30});
     assert_eq!(
         service
             .dispatch(json!({"op":"settings","settings":settings}))
@@ -351,6 +360,7 @@ async fn settings_persist_and_graph_limits_apply_to_real_lance_data() -> anyhow:
             query: "MATCH (n:Item) RETURN n".into(),
             request_id: format!("limit-{limit}"),
             node_limit: limit,
+            parameters: Default::default(),
         })
         .await?;
         assert_eq!(result.graph.nodes.len(), limit);
@@ -360,7 +370,8 @@ async fn settings_persist_and_graph_limits_apply_to_real_lance_data() -> anyhow:
         source: opened,
         query: "MATCH (n:Item) RETURN n".into(),
         request_id: "bad-limit".into(),
-        node_limit: 5001
+        node_limit: 5001,
+        parameters: Default::default(),
     })
     .await
     .is_err());
@@ -385,6 +396,7 @@ async fn anonymous_relationships_return_heterogeneous_nodes_and_named_paths() ->
             query: text.into(),
             request_id: "anonymous".into(),
             node_limit: 500,
+            parameters: Default::default(),
         })
         .await?;
         assert_eq!(result.total_rows, 131, "{text}");
@@ -404,6 +416,7 @@ async fn anonymous_relationships_return_heterogeneous_nodes_and_named_paths() ->
         query: "MATCH (a:Person)-[]-(b:Person) RETURN a,b".into(),
         request_id: "anonymous-person".into(),
         node_limit: 500,
+        parameters: Default::default(),
     })
     .await?;
     assert_eq!(homogeneous.total_rows, 51);
@@ -413,6 +426,7 @@ async fn anonymous_relationships_return_heterogeneous_nodes_and_named_paths() ->
         query: "MATCH (a)-[]->(b) RETURN a,b".into(),
         request_id: "anonymous-directed".into(),
         node_limit: 500,
+        parameters: Default::default(),
     })
     .await?;
     assert_eq!(directed.total_rows, 66);
@@ -422,10 +436,183 @@ async fn anonymous_relationships_return_heterogeneous_nodes_and_named_paths() ->
         query: "MATCH (a)-[]-(b) RETURN count(*) AS total".into(),
         request_id: "anonymous-count".into(),
         node_limit: 500,
+        parameters: Default::default(),
     })
     .await?;
     assert_eq!(count.rows[0]["total"], "131");
     assert!(count.graph.nodes.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn portable_projects_import_without_replacing_existing_state() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().canonicalize()?;
+    let demo = root.join("demo");
+    fixture::generate(&demo).await?;
+    let service = Service::new(root.clone(), root.join("config"))?;
+    let opened = service.dispatch(json!({"op":"open","path":demo})).await?;
+    let saved = json!([{"id":"query-1","name":"Large identifiers","query":"MATCH (p:Person) WHERE p.external_id = $id RETURN p","parameters":{"id":{"type":"integer","value":"9007199254740993"}}}]);
+    let created = service.dispatch(json!({"op":"project-create","sessionId":opened["sessionId"],"name":"Original","settings":{"theme":"light","nodeLimit":500,"nodeDistance":120},"query":"MATCH (p:Person) RETURN p","layouts":{"explore":"tree"},"savedQueries":saved})).await?;
+    let original_id = created["project"]["id"].clone();
+    let export = service
+        .dispatch(json!({"op":"project-export","id":original_id}))
+        .await?;
+    assert_eq!(export["format"], "hdc-graph-project");
+    assert!(export["workspace"].get("revision").is_none());
+    assert_eq!(export["workspace"]["savedQueries"], saved);
+    assert_eq!(export["workspace"]["settings"]["nodeDistance"], 120);
+    let imported = service
+        .dispatch(json!({"op":"project-import","document":export,"name":"Imported"}))
+        .await?;
+    assert_ne!(imported["project"]["id"], original_id);
+    assert_eq!(imported["workspace"]["savedQueries"], saved);
+    assert_eq!(
+        service
+            .dispatch(json!({"op":"projects"}))
+            .await?
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let previous_session = imported["sessionId"].clone();
+    let mut invalid = export.clone();
+    invalid["version"] = json!(99);
+    assert!(service
+        .dispatch(json!({"op":"project-import","document":invalid}))
+        .await
+        .is_err());
+    invalid = export.clone();
+    invalid["workspace"]["mapping"]["nodes"][0]["table"] = json!("missing");
+    assert!(service
+        .dispatch(json!({"op":"project-import","document":invalid}))
+        .await
+        .is_err());
+    assert!(service
+        .dispatch(
+            json!({"op":"project-import","document":export,"sourcePath":root.join("outside")})
+        )
+        .await
+        .is_err());
+    assert_eq!(
+        service
+            .dispatch(json!({"op":"projects"}))
+            .await?
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(service
+        .dispatch(json!({"op":"sample","sessionId":previous_session}))
+        .await
+        .is_ok());
+    Ok(())
+}
+
+#[tokio::test]
+async fn schema_expansion_binds_exact_values_and_returns_branches() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().canonicalize()?;
+    let demo = root.join("demo");
+    fixture::generate(&demo).await?;
+    let opened = source::open(&root, &demo, &root.join("config")).await?;
+    let snapshot = source::snapshot(&opened).await?;
+    let person = snapshot
+        .graph
+        .nodes
+        .iter()
+        .find(|n| n.label == "Person" && n.key == "1")
+        .unwrap();
+    let edge = snapshot
+        .graph
+        .edges
+        .iter()
+        .find(|e| e.label == "KNOWS" && e.key == "1")
+        .unwrap();
+    let pattern = json!({
+        "nodes":[{"id":"start","label":"Person","entityId":person.id},{"id":"friend","label":"Person"},{"id":"project","label":"Project"}],
+        "edges":[{"id":"knows","from":"start","to":"friend","label":"KNOWS","direction":"out","entityId":edge.id},{"id":"work","from":"start","to":"project","label":"WORKS_ON","direction":"out"}],
+        "filters":[{"targetId":"start","property":"external_id","operator":"eq","value":{"type":"integer","value":"9007199254740993"}},{"targetId":"start","property":"name","operator":"eq","value":{"type":"string","value":"Ada Lovelace"}}],
+        "limit":50
+    });
+    let compiled =
+        explorer_core::expand::compile(&opened, serde_json::from_value(pattern.clone())?)?;
+    assert!(compiled.query.contains("RETURN p0, p1"));
+    assert!(!compiled.query.contains("9007199254740993"));
+    let result = query::execute(QueryInput {
+        source: opened.clone(),
+        query: compiled.query,
+        request_id: "branch".into(),
+        node_limit: 500,
+        parameters: compiled.parameters,
+    })
+    .await?;
+    assert!(result.graph.edges.iter().any(|e| e.label == "KNOWS"));
+    assert!(result.graph.edges.iter().any(|e| e.label == "WORKS_ON"));
+    let mut quoted = pattern;
+    quoted["filters"][1]["value"]["value"] = json!("O'Brien");
+    let compiled = explorer_core::expand::compile(&opened, serde_json::from_value(quoted)?)?;
+    assert!(!compiled.query.contains("O'Brien"));
+    assert_eq!(
+        query::execute(QueryInput {
+            source: opened.clone(),
+            query: compiled.query,
+            request_id: "quoted".into(),
+            node_limit: 500,
+            parameters: compiled.parameters
+        })
+        .await?
+        .total_rows,
+        0
+    );
+    let invalid = json!({"nodes":[{"id":"p","label":"Person"},{"id":"q","label":"Project"}],"edges":[{"id":"e","from":"p","to":"q","label":"WORKS_ON","direction":"in"}],"filters":[],"limit":50});
+    assert!(explorer_core::expand::compile(&opened, serde_json::from_value(invalid)?).is_err());
+    let incoming = json!({"nodes":[{"id":"project","label":"Project"},{"id":"person","label":"Person","entityId":person.id}],"edges":[{"id":"work","from":"project","to":"person","label":"WORKS_ON","direction":"in"}],"filters":[],"limit":50});
+    let compiled = explorer_core::expand::compile(&opened, serde_json::from_value(incoming)?)?;
+    let result = query::execute(QueryInput {
+        source: opened.clone(),
+        query: compiled.query,
+        request_id: "incoming".into(),
+        node_limit: 500,
+        parameters: compiled.parameters,
+    })
+    .await?;
+    assert!(!result.graph.edges.is_empty());
+    let single = json!({"nodes":[{"id":"person","label":"Person","entityId":person.id}],"edges":[],"filters":[],"limit":50});
+    let compiled = explorer_core::expand::compile(&opened, serde_json::from_value(single)?)?;
+    let result = query::execute(QueryInput {
+        source: opened.clone(),
+        query: compiled.query,
+        request_id: "single".into(),
+        node_limit: 500,
+        parameters: compiled.parameters,
+    })
+    .await?;
+    assert_eq!(result.graph.nodes.len(), 1);
+    let nulls = json!({"nodes":[{"id":"person","label":"Person"}],"edges":[],"filters":[{"targetId":"person","property":"bio","operator":"isNull"}],"limit":50});
+    let compiled = explorer_core::expand::compile(&opened, serde_json::from_value(nulls)?)?;
+    let result = query::execute(QueryInput {
+        source: opened.clone(),
+        query: compiled.query,
+        request_id: "nulls".into(),
+        node_limit: 500,
+        parameters: compiled.parameters,
+    })
+    .await?;
+    assert_eq!(result.graph.nodes.len(), 6);
+    let numeric = json!({"nodes":[{"id":"paper","label":"Paper"}],"edges":[],"filters":[{"targetId":"paper","property":"year","operator":"gte","value":{"type":"integer","value":"2025"}}],"limit":50});
+    let compiled = explorer_core::expand::compile(&opened, serde_json::from_value(numeric)?)?;
+    let result = query::execute(QueryInput {
+        source: opened,
+        query: compiled.query,
+        request_id: "numeric".into(),
+        node_limit: 500,
+        parameters: compiled.parameters,
+    })
+    .await?;
+    assert_eq!(result.graph.nodes.len(), 4);
     Ok(())
 }
 
@@ -493,7 +680,7 @@ async fn projects_preserve_independent_workspaces_and_never_delete_sources() -> 
     assert_eq!(reopened["workspace"]["appearance"]["Person"], appearance);
     assert_eq!(
         reopened["workspace"]["settings"],
-        json!({"theme":"light","nodeLimit":2})
+        json!({"theme":"light","nodeLimit":2,"nodeDistance":30})
     );
     assert_eq!(reopened["workspace"]["layouts"]["schema"], "tree");
     assert_eq!(

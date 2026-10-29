@@ -8,29 +8,50 @@ import {
 import { tags } from "@lezer/highlight";
 import { cypher } from "@codemirror/legacy-modes/mode/cypher";
 import { basicSetup } from "codemirror";
+import type { Mapping, Table } from "./types";
+import { schemaCompletions } from "./query-completion";
 
 /** CodeMirror owns text editing; the enclosing workspace owns execution and results. */
 export function QueryEditor({
   value,
   onChange,
   onRun,
+  mapping = null,
+  tables = [],
 }: {
   value: string;
   onChange: (value: string) => void;
   onRun: () => void;
+  mapping?: Mapping | null;
+  tables?: Table[];
 }) {
   const host = useRef<HTMLDivElement>(null),
     view = useRef<EditorView | null>(null),
-    callbacks = useRef({ onChange, onRun, value });
-  callbacks.current = { onChange, onRun, value };
+    callbacks = useRef({ onChange, onRun, value, mapping, tables });
+  callbacks.current = { onChange, onRun, value, mapping, tables };
   useEffect(() => {
     if (!host.current) return;
+    const language = StreamLanguage.define(cypher);
     view.current = new EditorView({
       doc: value,
       parent: host.current,
       extensions: [
         basicSetup,
-        StreamLanguage.define(cypher),
+        language,
+        language.data.of({
+          autocomplete: (context: {
+            state: { doc: { toString(): string } };
+            pos: number;
+            explicit: boolean;
+          }) =>
+            schemaCompletions(
+              context.state.doc.toString(),
+              context.pos,
+              callbacks.current.mapping,
+              callbacks.current.tables,
+              context.explicit,
+            ),
+        }),
         syntaxHighlighting(
           HighlightStyle.define([
             { tag: tags.keyword, color: "var(--syntax-keyword)" },

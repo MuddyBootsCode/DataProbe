@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { open } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import type { Provider } from "../../packages/explorer/types";
 export const nativeProvider: Provider = {
   mode: "Desktop",
@@ -12,5 +12,24 @@ export const nativeProvider: Provider = {
       title: "Open a Lance source inside the configured data root",
     });
     return typeof path === "string" ? path : null;
+  },
+  readJsonFile: async () => {
+    const path = await open({
+      title: "Import project JSON",
+      filters: [{ name: "JSON", extensions: ["json"] }],
+    });
+    return typeof path === "string"
+      ? invoke<string>("read_project_json_file", { path })
+      : null;
+  },
+  saveJsonFile: async (name, contents) => {
+    const path = await save({
+      title: "Export project JSON",
+      defaultPath: `${name.replace(/[^a-zA-Z0-9._-]+/g, "-") || "project"}.json`,
+      filters: [{ name: "JSON", extensions: ["json"] }],
+    });
+    if (!path) return false;
+    await invoke("write_project_json_file", { path, contents });
+    return true;
   },
 };

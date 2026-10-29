@@ -1,6 +1,6 @@
 //! Queries execute in a disposable process so cancel/timeout releases engine memory.
 use crate::{model::*, source, values};
-use anyhow::{ensure, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use arrow::datatypes::DataType;
 use futures::TryStreamExt;
 use lance_csr::{
@@ -10,11 +10,60 @@ use lance_csr::{
 };
 use serde_json::Value;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     time::Instant,
 };
 
 pub const RESULT_BYTES: usize = 10 * 1024 * 1024;
+
+/// Convert typed wire values inside Rust so exact 64-bit integers never pass through JavaScript numbers.
+pub fn typed_parameters(
+    values: &BTreeMap<String, QueryParameter>,
+) -> Result<HashMap<String, Value>> {
+    ensure!(
+        values.len() <= 64,
+        "At most 64 query parameters are supported"
+    );
+    values
+        .iter()
+        .map(|(name, parameter)| {
+            ensure!(
+                !name.is_empty()
+                    && name.len() <= 80
+                    && name.chars().enumerate().all(|(i, c)| c == '_'
+                        || c.is_ascii_alphabetic()
+                        || (i > 0 && c.is_ascii_digit())),
+                "Invalid query parameter name"
+            );
+            ensure!(
+                parameter.value.len() <= 16_384,
+                "Query parameter value exceeds 16 KiB"
+            );
+            let value = match parameter.kind.as_str() {
+                "integer" => Value::from(
+                    parameter
+                        .value
+                        .parse::<i64>()
+                        .context("Invalid signed 64-bit integer parameter")?,
+                ),
+                "number" => Value::from(
+                    parameter
+                        .value
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|n| n.is_finite())
+                        .context("Invalid numeric parameter")?,
+                ),
+                "string" => Value::from(parameter.value.clone()),
+                "boolean" if parameter.value == "true" => Value::Bool(true),
+                "boolean" if parameter.value == "false" => Value::Bool(false),
+                "null" if parameter.value.is_empty() => Value::Null,
+                _ => bail!("Invalid query parameter type or value"),
+            };
+            Ok((name.to_lowercase(), value))
+        })
+        .collect()
+}
 
 /// Parse the complete statement before executing the engine's read-only language.
 pub async fn execute(input: QueryInput) -> Result<QueryResult> {
@@ -66,7 +115,9 @@ pub async fn execute(input: QueryInput) -> Result<QueryResult> {
     }
     // Source snapshots are capped before engine construction; no persistent CSR is created.
     let engine = CypherEngine::new(config.build()?, sources, false).await?;
-    let mut stream = engine.execute_stream(&input.query, HashMap::new()).await?;
+    let mut stream = engine
+        .execute_stream(&input.query, typed_parameters(&input.parameters)?)
+        .await?;
     let schema = stream.schema();
     let mut rows = vec![];
     let mut truncated = false;

@@ -54,6 +54,7 @@ export function GraphCanvas({
   onSelect,
   schema = false,
   theme,
+  nodeDistance = 30,
   savedLayout,
   onLayoutChange,
 }: {
@@ -63,6 +64,7 @@ export function GraphCanvas({
   onSelect: (entity: Entity) => void;
   schema?: boolean;
   theme: "light" | "dark";
+  nodeDistance?: number;
   savedLayout?: Layout;
   onLayoutChange?: (layout: Layout) => void;
 }) {
@@ -97,19 +99,39 @@ export function GraphCanvas({
       positions.current[positionScope] = {};
     }
   }
-  const data = useMemo(
-    () =>
-      graphData(
-        graph,
-        layout === "force"
-          ? (positions.current[positionScope] ?? {})
-          : layoutPositions(graph, layout),
-      ),
-    [graph, positionScope, layout],
+  const priorData = useRef<{
+    scope: string;
+    nodes: Array<NodeObject & Entity>;
+  } | null>(null);
+  const data = useMemo(() => {
+    const previous: Record<string, { x: number; y: number }> = {};
+    if (priorData.current?.scope === positionScope) {
+      for (const node of priorData.current.nodes) {
+        if (node.x !== undefined && node.y !== undefined)
+          previous[node.id] = { x: node.x, y: node.y };
+      }
+    }
+    const next = graphData(
+      graph,
+      layout === "force"
+        ? (positions.current[positionScope] ?? {})
+        : layoutPositions(graph, layout),
+      previous,
+    );
+    priorData.current = { scope: positionScope, nodes: next.nodes };
+    return next;
+  }, [graph, positionScope, layout]);
+  const nodeLabels = useMemo(
+    () => [...new Set(graph.nodes.map((node) => node.label))].sort(),
+    [graph],
   );
+  const sizeSignature = nodeLabels
+    .map((label) => `${label}:${typeStyle(source, label).size}`)
+    .join("|");
   const styleRef = useRef(source);
   styleRef.current = source;
   const paths = useRef(new Map<string, Path2D>());
+  const labelCells = useRef(new Set<string>());
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const colors =
     theme === "light"
@@ -144,14 +166,20 @@ export function GraphCanvas({
     return () => cancelAnimationFrame(frame);
   }, [data, size.width, size.height, reduced]);
   useEffect(() => {
+    if (layout !== "force") return;
     api.current?.d3Force(
       "collide",
       forceCollide<Node>(
         (node) => typeStyle(styleRef.current, node.label).size + 8,
       ),
     );
+    const link = api.current?.d3Force("link");
+    if (link && "distance" in link)
+      (link as typeof link & { distance: (value: number) => void }).distance(
+        nodeDistance,
+      );
     api.current?.d3ReheatSimulation();
-  }, [data, source.workspace.appearance, size.width, size.height]);
+  }, [data, layout, nodeDistance, sizeSignature]);
   return (
     <div className="graph-canvas" ref={container}>
       {size.width > 0 && size.height > 0 && (
@@ -164,13 +192,17 @@ export function GraphCanvas({
           nodeId="id"
           nodeLabel={(n) =>
             schema
-              ? `${n.label}: ${n.schemaCount?.toLocaleString() ?? "unknown"} nodes`
+              ? n.schemaCount === undefined
+                ? n.label
+                : `${n.label}: ${n.schemaCount.toLocaleString()} nodes`
               : entityName(n, source)
           }
           nodeVal={(n) => typeStyle(source, n.label).size ** 2}
           linkLabel={(l) =>
             schema
-              ? `${l.entity.label}: ${l.entity.schemaCount?.toLocaleString() ?? "unknown"} relationships`
+              ? l.entity.schemaCount === undefined
+                ? l.entity.label
+                : `${l.entity.label}: ${l.entity.schemaCount.toLocaleString()} relationships`
               : l.entity.label
           }
           linkColor={(l) =>
@@ -190,6 +222,7 @@ export function GraphCanvas({
           }
           warmupTicks={layout !== "force" ? 0 : reduced ? 80 : 40}
           cooldownTicks={layout !== "force" ? 0 : reduced ? 0 : 100}
+          onRenderFramePre={() => labelCells.current.clear()}
           onEngineTick={() => {
             if (
               !dragged.current &&
@@ -264,11 +297,33 @@ export function GraphCanvas({
               ctx.textAlign = "center";
               ctx.fillStyle = selected === n.id ? colors.selected : colors.text;
               const label = schema ? n.label : entityName(n, source);
-              ctx.fillText(
-                label.length > 28 ? label.slice(0, 27) + "…" : label,
-                x,
-                y + r + 13 / scale,
-              );
+              const visible =
+                label.length > 28 ? label.slice(0, 27) + "…" : label;
+              const labelY = y + r + 13 / scale;
+              const cell = 24 / scale;
+              const halfWidth = ctx.measureText(visible).width / 2 + 3 / scale;
+              const cells: string[] = [];
+              if (!schema) {
+                for (
+                  let cx = Math.floor((x - halfWidth) / cell);
+                  cx <= Math.floor((x + halfWidth) / cell);
+                  cx++
+                )
+                  for (
+                    let cy = Math.floor((labelY - 11 / scale) / cell);
+                    cy <= Math.floor((labelY + 3 / scale) / cell);
+                    cy++
+                  )
+                    cells.push(`${cx}:${cy}`);
+              }
+              if (
+                schema ||
+                selected === n.id ||
+                cells.every((key) => !labelCells.current.has(key))
+              ) {
+                ctx.fillText(visible, x, labelY);
+                cells.forEach((key) => labelCells.current.add(key));
+              }
               ctx.restore();
             }
             if (schema)
