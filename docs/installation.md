@@ -1,0 +1,107 @@
+# Desktop installation and GitHub builds
+
+Installable desktop builds are produced by **Desktop Installers** in this repository's
+GitHub Actions. The [latest build record](../README.md#desktop-installers) links to
+its per-platform downloads. Releases are independent of HDC Ingest; the other
+repository is not needed to build or install Graph Explorer.
+
+## Download and install
+
+| System | Download | Installation |
+|---|---|---|
+| macOS 11+ Apple Silicon | `aarch64-apple-darwin.dmg` | Open the DMG and drag HDC Graph Explorer into Applications. |
+| macOS 11+ Intel | `x86_64-apple-darwin.dmg` | Open the DMG and drag HDC Graph Explorer into Applications. |
+| Windows 10/11 x64 | `x86_64-pc-windows-msvc.exe` | Run the NSIS installer for the current user. It installs WebView2 if needed. |
+| Linux x64 | `x86_64-unknown-linux-gnu.deb` | On Ubuntu 22.04+ / compatible Debian systems, use `sudo apt install ./<download>.deb`. |
+| Linux x64 | `x86_64-unknown-linux-gnu.AppImage` | Mark executable with `chmod +x <download>.AppImage`, then run it. FUSE 2 may be required; `--appimage-extract-and-run` is an alternative. |
+
+Download the ZIP for your target from a successful Actions run and extract it, or
+use the matching asset from a versioned GitHub Release. These repositories are
+private: HDC Labs repository access is required. Workflow artifacts expire after
+30 days; versioned release assets are retained.
+
+**These are internal builds without verified publisher signing.** macOS packages
+use ad-hoc signatures and are not notarized. Gatekeeper may block opening; follow
+Apple's per-app Privacy & Security approval only if you trust the download. Windows
+may show Unknown Publisher/SmartScreen warnings, and organizational policy can block
+installation. Follow your administrator's policy. Linux channel rules vary. Do not
+disable system-wide security protections to install a build.
+
+Compare the checksum before installation:
+
+```sh
+# macOS
+shasum -a 256 -c SHA256SUMS.txt
+# Linux
+sha256sum -c SHA256SUMS.txt
+```
+
+On Windows, compare `Get-FileHash .\<download>.exe -Algorithm SHA256` with the
+matching entry in `SHA256SUMS.txt`. **Checksums detect changed downloads; they do
+not establish a verified publisher.**
+
+Graph Explorer needs no Docker, Python, Rust, Node, ETL application or sibling
+checkout at runtime. Select an existing local Lance source or create the included
+synthetic demo. ETL discovery/linking remains optional. The Windows installer can
+download Microsoft's WebView2 runtime if missing; Linux needs the distribution's
+GTK/WebKit runtime libraries.
+
+Updates replace the installed application, preserving its vendor application-data
+directory, installation UUID, datasets and history. Keep only one running copy of
+an installation during an update. A Desktop alias must point at the installed app;
+a development shortcut into a checkout's `target/debug` is not a release install.
+
+## Build and publication policy
+
+The pipeline mirrors lance-csr's native matrices, locked dependencies, artifact
+inspection, checksums and validation-before-publication. It builds four native
+Rust targets: Apple Silicon, Intel Mac, Windows x64 and Linux x64. Linux produces
+both AppImage and DEB. Native binaries have a `--self-test` mode; CI checks the real
+bundle/installed package without writing to an existing user workspace.
+
+- Pull requests compile and self-test the desktop executable without distributing installers.
+- Main/installer-feature pushes and manual `mode=dry_run` produce verified internal
+  installer artifacts without publishing a release.
+- A `vX.Y.Z` tag matching the npm, npm lock, desktop Cargo and Tauri versions builds
+  all installers, verifies them, then publishes a clearly labeled internal release.
+- Manual `mode=release` must also run on that matching tag. Existing release assets
+  are never overwritten. A failed platform prevents publication and the latest-build
+  documentation update.
+
+Every successful non-PR build regenerates **README.md**, **docs/latest-build.md** and
+**docs/latest-build.json** on the dedicated **build-records** branch, including source
+commit, version, architecture, GitHub run, artifact links and signing status. The
+source README links there rather than keeping a stale hand-edited version table.
+This avoids code changes to protected main and does not merge development branches.
+The repositories maintain their build records independently; no synchronized release
+or shared build package is required.
+
+To release: update `package.json`, both root version entries in `package-lock.json`,
+`apps/desktop/src-tauri/Cargo.toml`, its Cargo lock entry and `tauri.conf.json` together;
+update affected usage documentation in the same change; run the release checks;
+commit, then push a matching tag from the reviewed revision. CI generates the
+per-build download documentation. Official publisher signing can be added later;
+these workflows never describe ad-hoc signing or checksums as publisher verification.
+
+Release tooling needs Python 3.12+, Node 22+, Rust 1.95 and the Tauri native
+build prerequisites; these are separate from installed-app requirements.
+
+Local validation:
+
+```sh
+npm ci
+npm test
+npm run build
+python3 scripts/desktop_release.py check
+python3 scripts/desktop_release_test.py
+# On a matching native host, with Rust 1.95 and Tauri prerequisites:
+python3 scripts/desktop_release.py build --target aarch64-apple-darwin --mode dry_run
+```
+
+The local release command does not launch Docker or modify the existing Desktop
+shortcut. Existing development `just start` and debug bundle commands remain available.
+
+References: [Tauri distribution](https://v2.tauri.app/distribute/),
+[macOS signing](https://v2.tauri.app/distribute/sign/macos/),
+[Windows signing](https://v2.tauri.app/distribute/sign/windows/),
+[Linux signing](https://v2.tauri.app/distribute/sign/linux/).

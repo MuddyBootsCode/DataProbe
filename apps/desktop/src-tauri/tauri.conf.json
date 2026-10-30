@@ -26,16 +26,24 @@
   "bundle": {
     "active": true,
     "icon": [
-      "icons/128x128.png"
+      "icons/128x128.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
     ],
-    "targets": [
-      "app"
-    ],
+    "targets": "all",
     "resources": {
       "../../../NOTICE.md": "NOTICE.md"
     },
     "macOS": {
       "minimumSystemVersion": "11.0"
+    },
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      },
+      "nsis": {
+        "installMode": "currentUser"
+      }
     }
   }
 }

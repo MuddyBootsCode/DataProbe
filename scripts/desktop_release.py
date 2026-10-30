@@ -1,0 +1,263 @@
+#!/usr/bin/env python3
+"""Build native installers, verify their contents, and generate per-build download docs."""
+import argparse
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+if sys.version_info < (3, 12):
+    sys.exit('Desktop release tooling requires Python 3.12+. Select that interpreter and retry.')
+import tomllib
+
+ROOT = Path(__file__).resolve().parent.parent
+CONFIG = ROOT / 'apps/desktop/src-tauri/tauri.conf.json'
+TARGETS = {
+    'aarch64-apple-darwin': ('macOS Apple Silicon', 'dmg'),
+    'x86_64-apple-darwin': ('macOS Intel', 'dmg'),
+    'x86_64-pc-windows-msvc': ('Windows x64', 'nsis'),
+    'x86_64-unknown-linux-gnu': ('Linux x64', 'appimage,deb'),
+}
+START = '<!-- desktop-build:start -->'
+END = '<!-- desktop-build:end -->'
+
+
+def run(args, **options):
+    """Resolve Windows command shims as well as native executables; never invoke a shell."""
+    executable = shutil.which(str(args[0])) or str(args[0])
+    return subprocess.run([executable, *map(str, args[1:])], cwd=ROOT, check=True, **options)
+
+
+def metadata():
+    """Keep npm, Cargo and Tauri versions in agreement before producing a build."""
+    package = json.loads((ROOT/'package.json').read_text())
+    config = json.loads(CONFIG.read_text())
+    cargo = tomllib.loads((CONFIG.parent/'Cargo.toml').read_text())['package']
+    lock = json.loads((ROOT/'package-lock.json').read_text())
+    version = package['version']
+    rust_lock = tomllib.loads((ROOT/'Cargo.lock').read_text())
+    assert next(p['version'] for p in rust_lock['package'] if p['name']==cargo['name']) == version, 'Desktop Cargo lock version differs'
+    assert re.fullmatch(r'\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?', version), 'Use a SemVer desktop version'
+    assert config['version'] == cargo['version'] == lock['version'] == lock['packages']['']['version'] == version, 'Desktop versions differ; update npm, npm lock, desktop Cargo and Tauri together'
+    assert START in (ROOT/'README.md').read_text() and END in (ROOT/'README.md').read_text(), 'README is missing generated build markers'
+    for icon in config['bundle']['icon']:
+        assert (CONFIG.parent/icon).is_file(), f'Missing installer icon: {icon}'
+    return config, cargo, version
+
+
+def prepare():
+    """Prepare distributable backend resources without creating an installation or secrets."""
+    metadata()
+    if (ROOT/'scripts/runtime.py').exists():
+        import runtime
+        runtime.RUNTIME.mkdir(exist_ok=True)
+        runtime.bundle()
+        assert not (runtime.RUNTIME/'backend-bundle/.runtime').exists()
+        assert not (runtime.RUNTIME/'backend-bundle/.env').exists()
+
+
+def output(target):
+    return ROOT/'target'/target/'release'
+
+
+def binary(target):
+    _, cargo, _ = metadata()
+    return output(target)/(cargo['name'] + ('.exe' if 'windows' in target else ''))
+
+
+def self_test(executable, target):
+    """Exercise the actual desktop executable without touching the user's workspace."""
+    result = run([executable, '--self-test'], capture_output=True, text=True)
+    assert 'DESKTOP_SELF_TEST_OK' in result.stdout, result.stdout + result.stderr
+    assert ('aarch64' if target.startswith('aarch64') else 'x86_64') in result.stdout, 'Native executable architecture differs from target'
+    print(result.stdout.strip())
+
+
+def verify_packages(target):
+    """Inspect and smoke-test the produced native package, rather than only a source build."""
+    config, cargo, _ = metadata()
+    release = output(target)
+    if 'apple' in target:
+        app = next((release/'bundle/macos').glob('*.app'))
+        run(['codesign', '--verify', '--deep', '--strict', app])
+        self_test(app/'Contents/MacOS'/cargo['name'], target)
+        dmg = next((release/'bundle/dmg').glob('*.dmg'))
+        run(['hdiutil', 'verify', dmg], stdout=subprocess.DEVNULL)
+        with tempfile.TemporaryDirectory(prefix='desktop-dmg-') as mount:
+            run(['hdiutil', 'attach', '-readonly', '-nobrowse', '-mountpoint', mount, dmg], stdout=subprocess.DEVNULL)
+            try:
+                installed = Path(mount)/f"{config['productName']}.app/Contents/MacOS/{cargo['name']}"
+                self_test(installed, target)
+            finally:
+                run(['hdiutil', 'detach', mount], stdout=subprocess.DEVNULL)
+    elif 'windows' in target:
+        setup = next((release/'bundle/nsis').glob('*-setup.exe'))
+        with tempfile.TemporaryDirectory(prefix='desktop-nsis-') as scratch:
+            destination = Path(scratch)/'installed'
+            # NSIS /D must be the last argument and must not be wrapped in quotes.
+            run([setup, '/S', f'/D={destination}'])
+            installed = destination/(cargo['name']+'.exe')
+            assert installed.is_file(), f'Installer did not create {installed}'
+            self_test(installed, target)
+            uninstaller = destination/'uninstall.exe'
+            if uninstaller.exists():
+                run([uninstaller, '/S', f'_?={destination}'])
+    else:
+        deb = next((release/'bundle/deb').glob('*.deb'))
+        run(['dpkg-deb', '--info', deb], stdout=subprocess.DEVNULL)
+        with tempfile.TemporaryDirectory(prefix='desktop-deb-') as scratch:
+            run(['dpkg-deb', '--extract', deb, scratch])
+            self_test(Path(scratch)/'usr/bin'/cargo['name'], target)
+        appimage = next((release/'bundle/appimage').glob('*.AppImage'))
+        appimage.chmod(appimage.stat().st_mode | 0o111)
+        result = run([appimage, '--appimage-extract-and-run', '--self-test'], capture_output=True, text=True)
+        assert 'DESKTOP_SELF_TEST_OK' in result.stdout, result.stdout + result.stderr
+
+
+def collect(target, mode):
+    """Only stage verified installer formats; checks never upload an unsigned raw executable."""
+    config, cargo, version = metadata()
+    directory = ROOT/'.runtime/desktop-artifacts'/target
+    if directory.exists(): shutil.rmtree(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    files = []
+    if mode != 'check':
+        verify_packages(target)
+        extensions = ['.dmg'] if 'apple' in target else ['.exe'] if 'windows' in target else ['.AppImage', '.deb']
+        for extension in extensions:
+            found = list((output(target)/'bundle').rglob('*'+extension))
+            assert len(found) == 1, f'Expected one {extension} installer, found {len(found)}'
+            original = found[0]
+            slug = config['productName'].lower().replace(' ', '-')
+            name = f'{slug}-{version}-{target}{extension}'
+            shutil.copy2(original, directory/name)
+            digest = hashlib.file_digest((directory/name).open('rb'), 'sha256').hexdigest()
+            files.append({'name': name, 'sha256': digest, 'bytes': (directory/name).stat().st_size})
+        (directory/'SHA256SUMS.txt').write_text(''.join(f"{f['sha256']}  {f['name']}\n" for f in files))
+    record = {'version': version, 'product': config['productName'], 'target': target,
+              'platform': TARGETS[target][0], 'mode': mode, 'publisherSigning': 'none',
+              'macosSignature': 'ad-hoc' if 'apple' in target else None,
+              'commit': os.environ.get('GITHUB_SHA') or run(['git','rev-parse','HEAD'], capture_output=True, text=True).stdout.strip(),
+              'runId': os.environ.get('GITHUB_RUN_ID'), 'runAttempt': os.environ.get('GITHUB_RUN_ATTEMPT'),
+              'builtAt': datetime.now(timezone.utc).isoformat(), 'files': files, 'selfTest': 'passed'}
+    (directory/'build.json').write_text(json.dumps(record, indent=2)+'\n')
+    print(json.dumps(record, indent=2))
+
+
+def build(target, mode):
+    """Use native GitHub runners; normal development bundles keep their existing commands."""
+    assert target in TARGETS
+    prepare()
+    bundles = ['--no-bundle'] if mode == 'check' else ['--bundles', TARGETS[target][1]]
+    env = os.environ.copy()
+    if 'apple' in target:
+        env['APPLE_SIGNING_IDENTITY'] = '-'
+        env['MACOSX_DEPLOYMENT_TARGET'] = '11.0'
+    run(['npm', 'run', 'desktop:release', '--', '--target', target, '--ci', *bundles, '--', '--locked'], env=env)
+    self_test(binary(target), target)
+    collect(target, mode)
+
+
+def render(records, artifact_urls, release_url=None):
+    """Render documentation only from a complete, matching set of successful native builds."""
+    assert len(records) == len(TARGETS) and {r['target'] for r in records} == set(TARGETS), 'Missing platform build'
+    assert len({(r['commit'],r['version'],r['mode']) for r in records}) == 1, 'Mixed build revisions'
+    first = records[0]
+    repo = os.environ['GITHUB_REPOSITORY']
+    run_url = f"https://github.com/{repo}/actions/runs/{first['runId']}"
+    lines = ['## Latest desktop build', '', '**Internal builds without verified publisher signing.**', '',
+             f"Version **{first['version']}** · source `{first['commit']}` · [GitHub build]({run_url})", '',
+             '| Platform | Result | Download |', '|---|---|---|']
+    for record in sorted(records, key=lambda r:r['platform']):
+        target = record['target']
+        link = release_url or artifact_urls.get(target, run_url)
+        text = 'Release installers' if release_url else 'Build artifacts (GitHub login required)'
+        if record['mode'] == 'check': text = 'Compile/self-test only; no installer'
+        lines.append(f"| {record['platform']} | passed | [{text}]({link}) |")
+    lines += ['', 'SHA-256 checksums accompany every installer. Checksums detect changed downloads; they do not verify the publisher.', '',
+              'macOS builds use ad-hoc signing and are not notarized. Windows installers are unsigned. Organization security policy may block installation.', '',
+              '[Installation instructions](installation.md)', '']
+    return '\n'.join(lines)
+
+
+def summarize(directory, publish=False):
+    """Aggregate real job artifacts, optionally publish a tag, and maintain build-records docs."""
+    records = [json.loads(p.read_text()) for p in Path(directory).rglob('build.json')]
+    repo = os.environ['GITHUB_REPOSITORY']
+    run_id = os.environ['GITHUB_RUN_ID']
+    artifacts = json.loads(run(['gh','api',f'repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100'],capture_output=True,text=True).stdout)['artifacts']
+    urls = {a['name'].removeprefix('desktop-'):f"https://github.com/{repo}/actions/runs/{run_id}/artifacts/{a['id']}" for a in artifacts}
+    text = render(records, urls)
+    release_url = None
+    if publish:
+        version = records[0]['version']
+        tag = f'v{version}'
+        assert os.environ.get('GITHUB_REF') == 'refs/tags/'+tag, 'Release tag must match the app version'
+        assert all(r['mode']=='release' for r in records)
+        notes = ROOT/'.runtime/desktop-release-notes.md'
+        notes.parent.mkdir(exist_ok=True)
+        notes.write_text(text)
+        # Published releases are immutable; a maintainer must resolve an existing tag/draft.
+        existing = subprocess.run(['gh','release','view',tag,'--repo',repo],capture_output=True)
+        assert existing.returncode != 0, 'Release already exists; do not overwrite installer assets'
+        run(['gh','release','create',tag,'--repo',repo,'--verify-tag','--draft','--title',f"{records[0]['product']} {version} — unsigned internal build",'--notes-file',notes])
+        paths = []
+        for record in records:
+            for file in record['files']:
+                found = list(Path(directory).rglob(file['name']))
+                assert len(found)==1 and hashlib.file_digest(found[0].open('rb'),'sha256').hexdigest()==file['sha256'], 'Installer checksum mismatch'
+                paths.append(found[0])
+        checksums = notes.with_name('SHA256SUMS.txt')
+        checksums.write_text(''.join(f"{f['sha256']}  {f['name']}\n" for r in records for f in r['files']))
+        manifest = notes.with_name('build-info.json')
+        manifest.write_text(json.dumps(records,indent=2)+'\n')
+        run(['gh','release','upload',tag,'--repo',repo,*paths,checksums,manifest])
+        run(['gh','release','edit',tag,'--repo',repo,'--draft=false'])
+        release_url = f'https://github.com/{repo}/releases/tag/{tag}'
+        text = render(records, urls, release_url)
+    # A generated branch keeps both READMEs/docs current without writing to protected main.
+    source_readme = (ROOT/'README.md').read_text()
+    installation = (ROOT/'docs/installation.md').read_text()
+    branch = 'build-records'
+    fetched = subprocess.run(['git','fetch','origin',branch,'--depth=1'],cwd=ROOT,capture_output=True)
+    if fetched.returncode == 0:
+        run(['git','switch','-C',branch,'FETCH_HEAD'])
+    else:
+        run(['git','switch','-c',branch])
+    readme = source_readme.split(START)[0]+START+'\n'+text.replace('(installation.md)','(docs/installation.md)')+'\n'+END+source_readme.split(END)[1]
+    (ROOT/'README.md').write_text(readme)
+    (ROOT/'docs').mkdir(exist_ok=True)
+    (ROOT/'docs/installation.md').write_text(installation)
+    (ROOT/'docs/latest-build.md').write_text(text)
+    (ROOT/'docs/latest-build.json').write_text(json.dumps(records,indent=2)+'\n')
+    run(['git','add','README.md','docs/installation.md','docs/latest-build.md','docs/latest-build.json'])
+    changed = subprocess.run(['git','diff','--cached','--quiet'],cwd=ROOT).returncode
+    if changed:
+        run(['git','-c','user.name=github-actions[bot]','-c','user.email=41898282+github-actions[bot]@users.noreply.github.com','commit','-m',f'docs: record desktop build {run_id}'])
+        run(['git','push','origin',f'HEAD:{branch}'])
+    summary = os.environ.get('GITHUB_STEP_SUMMARY')
+    if summary:
+        with Path(summary).open('a') as stream: stream.write(text)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('command', choices=['check','prepare','build','summarize'])
+    parser.add_argument('--target', choices=TARGETS)
+    parser.add_argument('--mode', choices=['check','dry_run','release'],default='dry_run')
+    parser.add_argument('--artifacts', default='.runtime/downloaded-desktop')
+    parser.add_argument('--publish', action='store_true')
+    args = parser.parse_args()
+    if args.command=='check': metadata()
+    elif args.command=='prepare': prepare()
+    elif args.command=='build': build(args.target,args.mode)
+    else: summarize(args.artifacts,args.publish)
+
+
+if __name__=='__main__':
+    main()

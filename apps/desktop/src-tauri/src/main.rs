@@ -1,3 +1,7 @@
+#![cfg_attr(
+    all(not(debug_assertions), target_os = "windows"),
+    windows_subsystem = "windows"
+)]
 //! Native host supplies only transport and source selection to the shared explorer.
 use explorer_core::Service;
 use std::{io::Write, path::PathBuf};
@@ -54,7 +58,56 @@ async fn explorer_rpc(
         .map_err(|e| format!("{e:#}"))
 }
 
+/// Smoke-test the built native executable against real temporary Lance data without a window.
+fn desktop_self_test() -> Result<(), Box<dyn std::error::Error>> {
+    let scratch =
+        std::env::temp_dir().join(format!("graph-explorer-self-test-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&scratch)?;
+    let result = tokio::runtime::Runtime::new()?.block_on(async {
+        explorer_core::fixture::generate(&scratch.join("demo")).await?;
+        let service = Service::new(scratch.clone(), scratch.join("config"))?;
+        let opened = service
+            .dispatch(serde_json::json!({"op":"open","path":scratch.join("demo")}))
+            .await?;
+        let graph = service
+            .dispatch(serde_json::json!({"op":"sample","sessionId":opened["sessionId"]}))
+            .await?;
+        if graph["nodes"].as_array().is_none_or(Vec::is_empty) {
+            return Err(anyhow::anyhow!("Packaged graph sample is empty"));
+        }
+        let queried = service
+            .dispatch(
+                serde_json::json!({"op":"query","sessionId":opened["sessionId"],
+                "requestId":"installer-self-test","query":"MATCH (n) RETURN n LIMIT 1"}),
+            )
+            .await?;
+        if queried["graph"]["nodes"]
+            .as_array()
+            .is_none_or(Vec::is_empty)
+        {
+            return Err(anyhow::anyhow!("Packaged query worker returned no nodes"));
+        }
+        Ok::<_, anyhow::Error>(())
+    });
+    // Windows can retain mmap handles until runtime shutdown; the runner owns this temporary tree.
+    let _ = std::fs::remove_dir_all(&scratch);
+    result?;
+    println!(
+        "DESKTOP_SELF_TEST_OK Graph Explorer {} {}",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::ARCH
+    );
+    Ok(())
+}
+
 fn main() {
+    if std::env::args().any(|a| a == "--self-test") {
+        if let Err(error) = desktop_self_test() {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if std::env::args().any(|a| a == "--query-worker") {
         let runtime = tokio::runtime::Runtime::new().expect("query runtime");
         if let Err(e) = runtime.block_on(explorer_core::query::worker_main()) {
@@ -63,16 +116,16 @@ fn main() {
         }
         return;
     }
-    let root = PathBuf::from(
-        std::env::var("GRAPH_EXPLORER_ROOT")
-            .unwrap_or_else(|_| std::env::var("HOME").unwrap_or(".".into())),
-    );
-    let config = PathBuf::from(std::env::var("GRAPH_EXPLORER_CONFIG").unwrap_or_else(|_| {
-        format!(
-            "{}/.config/hdc-graph-explorer",
-            std::env::var("HOME").unwrap_or(".".into())
-        )
-    }));
+    let root = std::env::var_os("GRAPH_EXPLORER_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            explorer_core::default_data_root().expect("resolve user home directory")
+        });
+    let config = std::env::var_os("GRAPH_EXPLORER_CONFIG")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            explorer_core::default_config_directory().expect("resolve user workspace directory")
+        });
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Service::new(root, config).expect("initialize graph workspace"))

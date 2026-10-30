@@ -10,7 +10,8 @@
     "desktop": "cd apps/desktop && tauri dev",
     "desktop:build": "cd apps/desktop && tauri build --debug --bundles app",
     "test:smoke": "python3 scripts/smoke.py",
-    "sync:icons": "node scripts/sync-icons.mjs"
+    "sync:icons": "node scripts/sync-icons.mjs",
+    "desktop:release": "cd apps/desktop && tauri build"
   },
   "dependencies": {
     "@codemirror/language": "^6.11.0",

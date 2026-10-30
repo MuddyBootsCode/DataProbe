@@ -4,6 +4,17 @@ Run `just start` to prepare dependencies and open the Tauri app. Run `just start
 
 The explorer browses local Lance schemas, visualizes bounded connected graphs, runs read-only Cypher through Rust `lance-csr`, and inspects node/relationship properties. The **Schema** view is also an interactive graph: types are nodes and declared relationships are directed edges. Customize node-type icons, colors, sizes and display names in **Schema → select a type → Appearance**. Changes preview immediately and save automatically. Named projects keep separate configurations, even when they use the same source.
 
+## Desktop installers
+
+[Desktop builds](https://github.com/hyperdimensionalcomputingai/tauri-graph-ui/actions/workflows/desktop-build.yml) · [Latest build and downloads](https://github.com/hyperdimensionalcomputingai/tauri-graph-ui/blob/build-records/docs/latest-build.md) · [Installation guide](docs/installation.md)
+
+<!-- desktop-build:start -->
+Native GitHub builds produce Apple Silicon/Intel DMGs, Windows x64 NSIS installers,
+and Linux x64 AppImage/DEB packages. These are internal builds without verified
+publisher signing. The generated `build-records` README and docs update after each
+successful build; download checksums accompany every installer.
+<!-- desktop-build:end -->
+
 ## Startup and validation
 
 ### Optional HDC Ingest integration
@@ -55,7 +66,7 @@ Project exports with ETL links reference a machine-local publication cache. For
 another workstation, import the ETL publication manifest with its local managed
 data root rather than copying a cache path from another machine.
 
-Host prerequisites: macOS Apple Silicon, Xcode Command Line Tools, Rust 1.94 or later, Node 22 or later with npm, Python 3, `protoc`, and `just`. Tauri's [platform prerequisites](https://v2.tauri.app/start/prerequisites/) apply. Install Rust with rustup and the other command-line tools with your package manager. Startup detects an installed stable Rust toolchain even when a shell login file has omitted it from PATH.
+Host prerequisites: macOS Apple Silicon, Xcode Command Line Tools, Rust 1.95 or later, Node 22 or later with npm, Python 3, `protoc`, and `just`. Tauri's [platform prerequisites](https://v2.tauri.app/start/prerequisites/) apply. Install Rust with rustup and the other command-line tools with your package manager. Startup detects an installed stable Rust toolchain even when a shell login file has omitted it from PATH.
 
 ```sh
 just start          # Tauri desktop, including its development frontend
@@ -74,7 +85,10 @@ Logs are `.runtime/web.log` and `.runtime/desktop.log`. Browsing is read-only; a
 
 The empty Explore page offers **Open source** and **Explore demo**. A standalone desktop app prepares the synthetic Lance demo under `~/.config/hdc-graph-explorer/demo`; custom data roots are never initialized.
 
-`just start desktop --desktop-icon` builds the macOS `.app` bundle and creates a Desktop shortcut to that local build. It leaves an existing unrelated Desktop item untouched. For a release, package the branded `.app` in a signed and notarized DMG. The user drags the app into Applications, then creates a Desktop alias in Finder with **File → Make Alias** and moves the alias to Desktop, or Option-Command-drags the installed app there. The Desktop shortcut is a user preference, not part of the app bundle. A shortcut pointing into `target/debug` is only for local development and will break if that checkout is removed.
+`just start desktop --desktop-icon` builds the macOS `.app` bundle and creates a Desktop shortcut to that local build. It leaves an existing unrelated Desktop item untouched. GitHub release installers follow the [internal unsigned build policy](docs/installation.md).
+For macOS, drag the downloaded app into Applications and create an alias to that
+installed app if desired. A development shortcut into `target/debug` remains tied
+to its checkout and does not follow installed release updates.
 
 Set `GRAPH_EXPLORER_ROOT` to an **existing** directory to use your own data. Custom roots are inspected without initialization or demo generation:
 

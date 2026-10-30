@@ -29,12 +29,11 @@ async fn main() -> anyhow::Result<()> {
         println!("Demo ready: {}", root.join("demo").display());
         return Ok(());
     }
-    let config = PathBuf::from(std::env::var("GRAPH_EXPLORER_CONFIG").unwrap_or_else(|_| {
-        format!(
-            "{}/.config/hdc-graph-explorer",
-            std::env::var("HOME").unwrap_or(".".into())
-        )
-    }));
+    let config = std::env::var_os("GRAPH_EXPLORER_CONFIG")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            explorer_core::default_config_directory().expect("resolve user workspace directory")
+        });
     let port = std::env::var("GRAPH_EXPLORER_PORT").unwrap_or("3917".into());
     let host = format!("127.0.0.1:{port}");
     let app = Arc::new(App {

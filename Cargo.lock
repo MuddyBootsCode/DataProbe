@@ -3604,6 +3604,7 @@ dependencies = [
 name = "graph-explorer-desktop"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "explorer-core",
  "serde_json",
  "tauri",

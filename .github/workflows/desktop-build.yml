@@ -1,0 +1,117 @@
+# Native build/test/publish flow follows lance-csr's checked artifact pipeline.
+name: Desktop Installers
+on:
+  push:
+    branches: [main, 'codex/desktop-installers']
+    tags: ['v*']
+    paths-ignore: ['docs/**', 'README.md']
+  pull_request:
+    paths: ['apps/**', 'packages/**', 'crates/**', 'scripts/**', 'Cargo.*', 'package*.json', '.github/workflows/desktop-build.yml']
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'check: executable self-test only; dry_run: internal unsigned installers; release: publish matching vX.Y.Z tag'
+        required: true
+        default: dry_run
+        type: choice
+        options: [check, dry_run, release]
+permissions:
+  contents: read
+concurrency:
+  group: desktop-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '2'
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            target: aarch64-apple-darwin
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+          - os: windows-2022
+            target: x86_64-pc-windows-msvc
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    env:
+      BUILD_MODE: ${{ github.event_name == 'pull_request' && 'check' || startsWith(github.ref, 'refs/tags/v') && 'release' || inputs.mode || 'dry_run' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@1.95.0
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: desktop-${{ matrix.target }}
+      - name: Linux prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y protobuf-compiler libprotobuf-dev clang libclang-dev pkg-config libssl-dev libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libayatana-appindicator3-dev librsvg2-dev patchelf libfuse2
+      - name: macOS prerequisites
+        if: runner.os == 'macOS'
+        run: brew install protobuf
+      - name: Windows prerequisites
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install protoc --version=29.3 -y --no-progress
+          'C:\Program Files\LLVM\bin' >> $env:GITHUB_PATH
+          'LIBCLANG_PATH=C:\Program Files\LLVM\bin' >> $env:GITHUB_ENV
+      - name: Install locked frontend and check metadata
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+          npm run build
+          python scripts/desktop_release.py check
+          python scripts/desktop_release_test.py
+      - name: Build and verify actual desktop packages
+        shell: bash
+        run: python scripts/desktop_release.py build --target '${{ matrix.target }}' --mode "$BUILD_MODE"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.target }}
+          path: .runtime/desktop-artifacts/${{ matrix.target }}/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+  document-and-publish:
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-*
+          path: .runtime/downloaded-desktop
+      - name: Update build README/docs and publish complete version tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          publish=()
+          if [[ "$GITHUB_REF" == refs/tags/v* || '${{ inputs.mode }}' == release ]]; then publish=(--publish); fi
+          python scripts/desktop_release.py summarize "${publish[@]}"
