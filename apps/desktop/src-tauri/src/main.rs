@@ -78,7 +78,7 @@ fn desktop_self_test() -> Result<(), Box<dyn std::error::Error>> {
         let queried = service
             .dispatch(
                 serde_json::json!({"op":"query","sessionId":opened["sessionId"],
-                "requestId":"installer-self-test","query":"MATCH (n) RETURN n LIMIT 1"}),
+                "requestId":"installer-self-test","query":"MATCH (n:Person) RETURN n LIMIT 1"}),
             )
             .await?;
         if queried["graph"]["nodes"]

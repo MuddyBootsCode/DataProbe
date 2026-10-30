@@ -90,6 +90,9 @@ jobs:
           compression-level: 0
           retention-days: 30
   document-and-publish:
+    concurrency:
+      group: desktop-build-records
+      cancel-in-progress: false
     needs: build
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
