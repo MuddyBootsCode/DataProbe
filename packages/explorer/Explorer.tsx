@@ -726,9 +726,10 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
           <>
             <div className="sidebar-section">
               <div className="sidebar-label">
-                TABLES <span>{source.tables.length}</span>
+                TABLES{" "}
+                <span>{(source.publishedTables ?? source.tables).length}</span>
               </div>
-              {source.tables.map((table) => (
+              {(source.publishedTables ?? source.tables).map((table) => (
                 <button
                   className={`table-nav ${selectedTable === table.name ? "selected" : ""}`}
                   key={table.name}
@@ -1299,7 +1300,7 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
         </span>
         <span>
           {source
-            ? `${source.tables.length} tables · ${source.name}`
+            ? `${(source.publishedTables ?? source.tables).length} tables · ${source.name}`
             : "Lance + lance-csr"}
           <span className="footer-divider">|</span>
           {provider.mode}
@@ -2017,16 +2018,21 @@ function Schema({
 }) {
   const graph = useMemo(
     () => schemaGraph(source),
-    [source.sourceId, source.mapping, source.tables],
+    [source.sourceId, source.mapping, source.tables, source.publishedTables],
   );
   if (!source.mapping)
     return (
       <div className="schema-raw">
         <div className="section-heading">
           <h2>Source tables</h2>
-          <button onClick={onMapping}>Load graph mapping</button>
+          <button
+            disabled={source.workspace.etlLink?.follow}
+            onClick={onMapping}
+          >
+            Load graph mapping
+          </button>
         </div>
-        {source.tables.map((table) => (
+        {(source.publishedTables ?? source.tables).map((table) => (
           <details key={table.name} className="raw-table">
             <summary>
               <FontAwesomeIcon icon={faTable} />
@@ -2104,7 +2110,9 @@ function RelationshipInspector({
   label: string;
 }) {
   const edge = source.mapping!.edges.find((edge) => edge.label === label)!;
-  const table = source.tables.find((table) => table.name === edge.table)!;
+  const table = (source.publishedTables ?? source.tables).find(
+    (table) => table.name === edge.table,
+  )!;
   return (
     <>
       <div className="inspector-identity">
@@ -2143,7 +2151,9 @@ function TypeInspector({
   saveStatus: string;
 }) {
   const node = source.mapping!.nodes.find((n) => n.label === label)!;
-  const table = source.tables.find((t) => t.name === node.table)!;
+  const table = (source.publishedTables ?? source.tables).find(
+    (t) => t.name === node.table,
+  )!;
   const style = typeStyle(source, label);
   const [search, setSearch] = useState("");
   const [iconLimit, setIconLimit] = useState(24);
@@ -2293,7 +2303,9 @@ function EntityInspector({
   source: Source;
 }) {
   const fields =
-    source.tables.find((t) => t.name === entity.table)?.fields ?? [];
+    (source.publishedTables ?? source.tables).find(
+      (t) => t.name === entity.table,
+    )?.fields ?? [];
   const style = typeStyle(source, entity.label);
   return (
     <>

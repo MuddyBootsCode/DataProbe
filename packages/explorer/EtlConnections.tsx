@@ -100,8 +100,11 @@ export function EtlConnections({
               if (!text) return;
               const document = JSON.parse(text);
               if (document.format === "hdc-ingest-project") {
-                const dataRoot = root || await provider.chooseSource?.();
-                if (!dataRoot) throw new Error("Choose the managed ETL data directory before importing an offline publication");
+                const dataRoot = root || (await provider.chooseSource?.());
+                if (!dataRoot)
+                  throw new Error(
+                    "Choose the managed ETL data directory before importing an offline publication",
+                  );
                 await onAction("etl-link", {
                   installationId: document.installationId,
                   manifest: document,
@@ -339,11 +342,22 @@ export function EtlConnections({
       {link && (
         <div className="etl-current">
           <strong>
-            {link.follow ? "Current ETL link" : "Independent pinned snapshot"}
+            {link.follow ? "Current ETL link" : "Unlinked pinned snapshot"}
           </strong>
           <p className="small muted">
             Project {link.projectId} · publication {link.publicationId}
+            {link.publishedAt && (
+              <> · published {new Date(link.publishedAt).toLocaleString()}</>
+            )}
           </p>
+          {projects.find((p) => p.id === link.projectId)?.publication && (
+            <p className="status-note">
+              {projects.find((p) => p.id === link.projectId).publication
+                .publicationId === link.publicationId
+                ? "The cached publication is current."
+                : "A newer publication is available. Refresh explicitly to open it."}
+            </p>
+          )}
           <div className="dialog-actions">
             <button
               disabled={busy || !link.follow}
@@ -355,7 +369,7 @@ export function EtlConnections({
               disabled={busy || !link.follow}
               onClick={() => act(() => onAction("etl-unlink", {}))}
             >
-              Detach snapshot
+              Unlink project
             </button>
           </div>
           <p className="small muted">

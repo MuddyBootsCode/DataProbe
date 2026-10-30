@@ -70,8 +70,7 @@ impl Service {
                     .send()
                     .await?
                     .error_for_status()?;
-                let bytes = response.bytes().await?;
-                ensure!(bytes.len() <= 65536, "Unexpected health response");
+                let bytes = etl::response_bytes(response, 65536).await?;
                 let health: Value = serde_json::from_slice(&bytes)?;
                 ensure!(
                     health["version"] == 1 && health["status"] == "ready",
@@ -143,10 +142,24 @@ impl Service {
                     .as_str()
                     .context("Choose an installation")?;
                 let connection = if request.get("manifest").is_some() {
-                    let root=std::path::PathBuf::from(request["dataRoot"].as_str().context("Choose the managed data root for this offline publication")?).canonicalize()?;
-                    let value=etl::Installation{version:1,installation_id:id.into(),name:"Offline publication".into(),api_url:None,temporal_ui_url:None,data_root:root.to_string_lossy().into()};
-                    value.validate()?;value
-                }else{etl::installation(&self.config, id)?};
+                    let root =
+                        std::path::PathBuf::from(request["dataRoot"].as_str().context(
+                            "Choose the managed data root for this offline publication",
+                        )?)
+                        .canonicalize()?;
+                    let value = etl::Installation {
+                        version: 1,
+                        installation_id: id.into(),
+                        name: "Offline publication".into(),
+                        api_url: None,
+                        temporal_ui_url: None,
+                        data_root: root.to_string_lossy().into(),
+                    };
+                    value.validate()?;
+                    value
+                } else {
+                    etl::installation(&self.config, id)?
+                };
                 let manifest: etl::PublishedProject =
                     if let Some(document) = request.get("manifest") {
                         serde_json::from_value(document.clone())?

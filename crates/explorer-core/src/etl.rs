@@ -25,9 +25,13 @@ pub struct Installation {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EtlLink {
+    #[serde(default = "link_version")]
+    pub version: u32,
     pub installation_id: String,
     pub project_id: String,
     pub publication_id: String,
+    #[serde(default)]
+    pub published_at: Option<String>,
     pub data_root: String,
     pub manifest_path: String,
     #[serde(default = "follow_default")]
@@ -35,6 +39,9 @@ pub struct EtlLink {
 }
 fn follow_default() -> bool {
     true
+}
+fn link_version() -> u32 {
+    1
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -132,7 +139,10 @@ fn client() -> Result<reqwest::Client> {
         .build()?)
 }
 
-async fn response_bytes(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>> {
+pub(crate) async fn response_bytes(
+    mut response: reqwest::Response,
+    limit: usize,
+) -> Result<Vec<u8>> {
     ensure!(
         response.content_length().unwrap_or(0) <= limit as u64,
         "ETL response exceeds its size limit"
@@ -184,9 +194,13 @@ pub fn read_installation(path: &Path) -> Result<Installation> {
 /// Missing, malformed, offline and unpaired installations are visible without blocking ordinary use.
 pub async fn discover(config: &Path) -> Result<Value> {
     let directory = discovery_directory()?;
+    discover_in(config, &directory).await
+}
+
+async fn discover_in(config: &Path, directory: &Path) -> Result<Value> {
     let mut installations = BTreeMap::<String, (Installation, String)>::new();
     let mut diagnostics = Vec::new();
-    for root in [&directory, &config.join("etl-connections")] {
+    for root in [directory, config.join("etl-connections").as_path()] {
         if !root.is_dir() {
             continue;
         }
@@ -224,9 +238,19 @@ pub fn installation(config: &Path, id: &str) -> Result<Installation> {
     let file = format!("{id}.json");
     let automatic = discovery_directory()?.join(&file);
     if automatic.is_file() {
-        return read_installation(&automatic);
+        let installation = read_installation(&automatic)?;
+        ensure!(
+            installation.installation_id == id,
+            "Registry filename and installation identity differ"
+        );
+        return Ok(installation);
     }
-    read_installation(&config.join("etl-connections").join(file))
+    let installation = read_installation(&config.join("etl-connections").join(file))?;
+    ensure!(
+        installation.installation_id == id,
+        "Saved connection identity differs"
+    );
+    Ok(installation)
 }
 
 pub fn save_connection(config: &Path, value: &Installation) -> Result<()> {
@@ -321,9 +345,11 @@ pub fn cache(
         .join(format!("{}.json", manifest.publication_id));
     write_json(&path, manifest)?;
     Ok(EtlLink {
+        version: 1,
         installation_id: manifest.installation_id.clone(),
         project_id: manifest.project_id.clone(),
         publication_id: manifest.publication_id.clone(),
+        published_at: Some(manifest.published_at.clone()),
         data_root: connection.data_root.clone(),
         manifest_path: path.to_string_lossy().into(),
         follow: true,
@@ -337,6 +363,7 @@ pub async fn open_linked(config: &Path, mut workspace: Workspace) -> Result<Sour
         .as_ref()
         .context("Missing ETL link")?
         .clone();
+    ensure!(link.version == 1, "Unsupported Explorer link version");
     let cache_root = config
         .join("etl-publications")
         .canonicalize()
@@ -458,6 +485,46 @@ fn write_json(path: &Path, value: &impl Serialize) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn discovery_handles_absence_late_installs_multiple_offline_and_invalid_files(
+    ) -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let config = temp.path().join("config");
+        let directory = temp.path().join("instances");
+        assert_eq!(
+            discover_in(&config, &directory).await?["installations"]
+                .as_array()
+                .unwrap()
+                .len(),
+            0
+        );
+        std::fs::create_dir_all(&directory)?;
+        for name in ["First", "Second"] {
+            let installation = Installation {
+                version: 1,
+                installation_id: uuid::Uuid::new_v4().to_string(),
+                name: name.into(),
+                api_url: None,
+                temporal_ui_url: None,
+                data_root: temp.path().to_string_lossy().into(),
+            };
+            write_json(
+                &directory.join(format!("{}.json", installation.installation_id)),
+                &installation,
+            )?;
+        }
+        std::fs::write(directory.join("malformed.json"), "{")?;
+        std::fs::write(directory.join("future.json"), r#"{"version":2}"#)?;
+        let result = discover_in(&config, &directory).await?;
+        assert_eq!(result["installations"].as_array().unwrap().len(), 2);
+        assert!(result["installations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|i| i["online"] == false));
+        assert_eq!(result["diagnostics"].as_array().unwrap().len(), 2);
+        Ok(())
+    }
     #[test]
     fn only_literal_loopback_origins_can_receive_credentials() {
         for url in ["http://127.0.0.1:49173", "http://[::1]:49173/"] {

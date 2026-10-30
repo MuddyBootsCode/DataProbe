@@ -50,9 +50,11 @@ export interface Workspace {
   savedQueries?: SavedQuery[];
   layouts?: Partial<Record<"schema" | "explore", import("./layouts").Layout>>;
   etlLink?: {
+    version?: number;
     installationId: string;
     projectId: string;
     publicationId: string;
+    publishedAt?: string;
     dataRoot: string;
     manifestPath: string;
     follow: boolean;

@@ -6,6 +6,45 @@ The explorer browses local Lance schemas, visualizes bounded connected graphs, r
 
 ## Startup and validation
 
+### Optional HDC Ingest integration
+
+**Projects → Link ETL project** discovers HDC Ingest installations from the logged-in
+user's platform application-data directory. This works when Ingest is installed
+after Explorer, including while Explorer stays open: open connections or press
+**Discover / Refresh**. Discovery does not start Docker, pair automatically or
+change existing projects.
+
+| Platform | Shared installation descriptors |
+|---|---|
+| macOS | `~/Library/Application Support/HDC Labs/Ingest/instances/` |
+| Linux | `${XDG_DATA_HOME:-~/.local/share}/hdclabs/ingest/instances/` |
+| Windows | `%LOCALAPPDATA%\HDC Labs\Ingest\instances\` |
+
+Select an installation, test it, then pair using a read-only credential created in
+Ingest Settings. Credentials are stored in the OS credential store, separately
+from non-secret registry files. **Choose registry / publication JSON** and
+**Enter URL** provide manual fallbacks. Offline publication import asks for its
+managed host data root and needs no registered/running ETL installation.
+
+The project catalog shows stable IDs and publication times. Link into a new
+Explorer project or preserve the current project's appearance and query settings.
+Connections follow installation UUIDs across port changes. Linked projects cache
+an immutable manifest and open its exact Lance table versions, including when
+Ingest is offline. Refreshing publications is explicit; missing metadata is an
+error, never a fallback to unpublished table heads. **Detach snapshot** retains
+the pinned data and presentation settings and makes graph mappings editable.
+
+Full schemas/counts remain visible for large publications. Their bounded,
+endpoint-valid samples carry a query-scope label. Existing query budgets remain.
+Standalone sources still inspect Lance tables directly, without an ETL service;
+schema browsing does not require graph mappings. Existing unlinked projects load
+without migration. Linux/Windows desktop paths have not yet been exercised on
+physical hosts; the integration is qualified primarily on macOS Apple Silicon.
+
+Project exports with ETL links reference a machine-local publication cache. For
+another workstation, import the ETL publication manifest with its local managed
+data root rather than copying a cache path from another machine.
+
 Host prerequisites: macOS Apple Silicon, Xcode Command Line Tools, Rust 1.94 or later, Node 22 or later with npm, Python 3, `protoc`, and `just`. Tauri's [platform prerequisites](https://v2.tauri.app/start/prerequisites/) apply. Install Rust with rustup and the other command-line tools with your package manager. Startup detects an installed stable Rust toolchain even when a shell login file has omitted it from PATH.
 
 ```sh
