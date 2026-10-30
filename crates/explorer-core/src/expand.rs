@@ -140,7 +140,7 @@ pub fn compile(source: &Source, pattern: ExpansionPattern) -> Result<CompiledExp
             "{left}[r{index}:{}]{connector}(n{to}:{target_type})",
             edge.label
         );
-        clauses.push(format!("p{index} = (n{from}:{source_type}){segment}"));
+        clauses.push(format!("(n{from}:{source_type}){segment}"));
         segments.push(segment);
     }
     if !pattern.edges.is_empty() {
@@ -170,7 +170,7 @@ pub fn compile(source: &Source, pattern: ExpansionPattern) -> Result<CompiledExp
         );
         clauses.push(format!("(n0:{})", pattern.nodes[0].label));
     }
-    let mut path = format!("p = (n0:{})", pattern.nodes[0].label);
+    let mut path = format!("(n0:{})", pattern.nodes[0].label);
     let mut current = pattern.nodes[0].id.as_str();
     let mut hops = 0;
     while let Some((index, edge)) = pattern
@@ -301,16 +301,11 @@ pub fn compile(source: &Source, pattern: ExpansionPattern) -> Result<CompiledExp
         }
     }
     query::typed_parameters(&parameters)?;
-    let projection = if pattern.edges.is_empty() {
-        "n0".into()
-    } else if linear {
-        "p".into()
-    } else {
-        (0..pattern.edges.len())
-            .map(|index| format!("p{index}"))
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
+    let projection = (0..pattern.nodes.len())
+        .map(|index| format!("n{index}"))
+        .chain((0..pattern.edges.len()).map(|index| format!("r{index}")))
+        .collect::<Vec<_>>()
+        .join(", ");
     let mut text = format!("MATCH {}", clauses.join(", "));
     if !conditions.is_empty() {
         text.push_str(&format!("\nWHERE {}", conditions.join(" AND ")));

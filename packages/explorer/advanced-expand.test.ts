@@ -1,12 +1,23 @@
 import { describe, expect, it } from "vitest";
 import {
   patternPositions,
+  patternKeyAction,
   removeBranch,
   selectedPreviewGraph,
 } from "./advanced-expand-model";
 import type { ExpansionPattern, Graph } from "./types";
 
 describe("Advanced Expand branch edits", () => {
+  it("maps arrow and keypad navigation without capturing unrelated keys", () => {
+    expect(patternKeyAction("ArrowLeft")).toBe("left");
+    expect(patternKeyAction("Numpad6")).toBe("right");
+    expect(patternKeyAction("Numpad8")).toBe("up");
+    expect(patternKeyAction("Numpad2")).toBe("down");
+    expect(patternKeyAction("NumpadAdd")).toBe("in");
+    expect(patternKeyAction("NumpadSubtract")).toBe("out");
+    expect(patternKeyAction("Numpad5")).toBe("fit");
+    expect(patternKeyAction("KeyA")).toBeNull();
+  });
   it("removes a branch and descendants while preserving its sibling and anchor", () => {
     const pattern: ExpansionPattern = {
       nodes: [

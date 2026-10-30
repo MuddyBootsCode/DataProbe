@@ -18,6 +18,7 @@ import { iconFor, typeStyle } from "./appearance";
 import { valueEntries, valuePath } from "./value-presentation";
 import {
   patternPositions,
+  patternKeyAction,
   removeBranch,
   selectedPreviewGraph,
 } from "./advanced-expand-model";
@@ -121,6 +122,7 @@ function PatternCanvas({
   onAddHop: (id: string) => void;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
+  const zoomRef = useRef(1);
   const drag = useRef<{
     x: number;
     y: number;
@@ -150,18 +152,47 @@ function PatternCanvas({
     else if (left < viewport.scrollLeft + 24)
       viewport.scrollLeft = Math.max(0, left - 24);
   }, [pattern, selected]);
-  function changeZoom(next: number) {
+  function changeZoom(next: number, x?: number, y?: number) {
     const viewport = scroller.current;
     if (!viewport) return;
     const clamped = Math.max(0.1, Math.min(2, next));
-    const centerX = (viewport.scrollLeft + viewport.clientWidth / 2) / zoom;
-    const centerY = (viewport.scrollTop + viewport.clientHeight / 2) / zoom;
+    const anchorX = x ?? viewport.clientWidth / 2;
+    const anchorY = y ?? viewport.clientHeight / 2;
+    const centerX = (viewport.scrollLeft + anchorX) / zoomRef.current;
+    const centerY = (viewport.scrollTop + anchorY) / zoomRef.current;
+    zoomRef.current = clamped;
     setZoom(clamped);
     requestAnimationFrame(() => {
-      viewport.scrollLeft = centerX * clamped - viewport.clientWidth / 2;
-      viewport.scrollTop = centerY * clamped - viewport.clientHeight / 2;
+      viewport.scrollLeft = centerX * clamped - anchorX;
+      viewport.scrollTop = centerY * clamped - anchorY;
     });
   }
+  useEffect(() => {
+    const viewport = scroller.current;
+    if (!viewport) return;
+    const wheel = (event: WheelEvent) => {
+      event.preventDefault();
+      if (event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) {
+        viewport.scrollLeft += event.deltaX || event.deltaY;
+        return;
+      }
+      const distance =
+        event.deltaY *
+        (event.deltaMode === 1
+          ? 16
+          : event.deltaMode === 2
+            ? viewport.clientHeight
+            : 1);
+      const rect = viewport.getBoundingClientRect();
+      changeZoom(
+        zoomRef.current * Math.exp(-distance * 0.0015),
+        event.clientX - rect.left,
+        event.clientY - rect.top,
+      );
+    };
+    viewport.addEventListener("wheel", wheel, { passive: false });
+    return () => viewport.removeEventListener("wheel", wheel);
+  }, []);
   return (
     <div className="advanced-expand-pattern-viewport">
       <div
@@ -170,7 +201,7 @@ function PatternCanvas({
       >
         <button
           type="button"
-          onClick={() => changeZoom(zoom - 0.2)}
+          onClick={() => changeZoom(zoomRef.current - 0.2)}
           disabled={zoom <= 0.1}
           aria-label="Zoom out pattern"
         >
@@ -179,7 +210,7 @@ function PatternCanvas({
         <span>{Math.round(zoom * 100)}%</span>
         <button
           type="button"
-          onClick={() => changeZoom(zoom + 0.2)}
+          onClick={() => changeZoom(zoomRef.current + 0.2)}
           disabled={zoom >= 2}
           aria-label="Zoom in pattern"
         >
@@ -204,9 +235,34 @@ function PatternCanvas({
       <div
         className="advanced-expand-pattern-scroll"
         ref={scroller}
+        role="region"
+        tabIndex={0}
+        onKeyDown={(event) => {
+          if (event.target !== event.currentTarget) return;
+          const action = patternKeyAction(event.code);
+          if (!action) return;
+          event.preventDefault();
+          if (action === "in") changeZoom(zoomRef.current + 0.2);
+          else if (action === "out") changeZoom(zoomRef.current - 0.2);
+          else if (action === "fit")
+            changeZoom(
+              Math.min(
+                1,
+                event.currentTarget.clientWidth / width,
+                event.currentTarget.clientHeight / height,
+              ),
+            );
+          else {
+            event.currentTarget.scrollLeft +=
+              action === "left" ? -80 : action === "right" ? 80 : 0;
+            event.currentTarget.scrollTop +=
+              action === "up" ? -80 : action === "down" ? 80 : 0;
+          }
+        }}
         onPointerDown={(event) => {
           if (event.button !== 0 || (event.target as Element).closest("button"))
             return;
+          event.currentTarget.focus();
           drag.current = {
             x: event.clientX,
             y: event.clientY,
@@ -230,7 +286,7 @@ function PatternCanvas({
         onPointerCancel={() => {
           drag.current = null;
         }}
-        aria-label="Pattern canvas. Drag empty space to pan."
+        aria-label="Pattern canvas. Drag to pan, use the mouse wheel or plus and minus to zoom, and arrow keys or keypad 2, 4, 6, 8 to pan."
       >
         <div
           className="advanced-expand-pattern-extent"

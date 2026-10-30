@@ -114,7 +114,7 @@ def main():
                        'filters': [{'targetId': 'start', 'property': 'external_id', 'operator': 'eq',
                                     'value': {'type': 'integer', 'value': '9007199254740993'}}], 'limit': 50}
             status, compiled = rpc({'op': 'expansion-compile', 'sessionId': sid, 'pattern': pattern})
-            assert status == 200 and 'RETURN p0, p1' in compiled['query'] and '9007199254740993' not in compiled['query'], compiled
+            assert status == 200 and 'RETURN n0, n1, n2, r0, r1' in compiled['query'] and '9007199254740993' not in compiled['query'], compiled
             status, preview = query(compiled['query'], 'expansion-preview', purpose='preview', parameters=compiled['parameters'])
             assert status == 200 and {e['label'] for e in preview['graph']['edges']} == {'KNOWS', 'WORKS_ON'}, preview
             status, retained = rpc({'op': 'page', 'sessionId': sid, 'requestId': 'smoke', 'offset': 100})

@@ -539,7 +539,7 @@ async fn schema_expansion_binds_exact_values_and_returns_branches() -> anyhow::R
     });
     let compiled =
         explorer_core::expand::compile(&opened, serde_json::from_value(pattern.clone())?)?;
-    assert!(compiled.query.contains("RETURN p0, p1"));
+    assert!(compiled.query.contains("RETURN n0, n1, n2, r0, r1"));
     assert!(!compiled.query.contains("9007199254740993"));
     let result = query::execute(QueryInput {
         source: opened.clone(),
@@ -557,8 +557,8 @@ async fn schema_expansion_binds_exact_values_and_returns_branches() -> anyhow::R
         "filters":[], "limit":50
     });
     let compiled = explorer_core::expand::compile(&opened, serde_json::from_value(multihop)?)?;
-    assert!(compiled.query.contains("MATCH p = "));
-    assert!(compiled.query.contains("RETURN p\n"));
+    assert!(compiled.query.contains("MATCH (n0:Person)"));
+    assert!(compiled.query.contains("RETURN n0, n1, n2, r0, r1\n"));
     let result = query::execute(QueryInput {
         source: opened.clone(),
         query: compiled.query,
@@ -584,7 +584,7 @@ async fn schema_expansion_binds_exact_values_and_returns_branches() -> anyhow::R
         "filters":[],"limit":50
     });
     let compiled = explorer_core::expand::compile(&opened, serde_json::from_value(visual_path)?)?;
-    assert_eq!(compiled.query, "MATCH p = (n0:Person)-[r0:WORKS_ON]->(n1:Project)<-[r1:WORKS_ON]-(n2:Person)-[r2:AUTHORED]->(n3:Paper)\nRETURN p\nLIMIT 50");
+    assert_eq!(compiled.query, "MATCH (n0:Person)-[r0:WORKS_ON]->(n1:Project)<-[r1:WORKS_ON]-(n2:Person)-[r2:AUTHORED]->(n3:Paper)\nRETURN n0, n1, n2, n3, r0, r1, r2\nLIMIT 50");
     let result = query::execute(QueryInput {
         source: opened.clone(),
         query: compiled.query,

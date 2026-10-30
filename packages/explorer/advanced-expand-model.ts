@@ -1,5 +1,25 @@
 import type { Entity, ExpansionPattern, Graph } from "./types";
 
+export function patternKeyAction(code: string) {
+  const actions: Record<string, string> = {
+    ArrowLeft: "left",
+    Numpad4: "left",
+    ArrowRight: "right",
+    Numpad6: "right",
+    ArrowUp: "up",
+    Numpad8: "up",
+    ArrowDown: "down",
+    Numpad2: "down",
+    Equal: "in",
+    NumpadAdd: "in",
+    Minus: "out",
+    NumpadSubtract: "out",
+    Home: "fit",
+    Numpad5: "fit",
+  };
+  return actions[code] ?? null;
+}
+
 /** Stable left-to-right positions keep every hop and branch readable while editing. */
 export function patternPositions(pattern: ExpansionPattern) {
   const children = new Map(

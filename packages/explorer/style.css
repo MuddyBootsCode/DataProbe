@@ -2034,6 +2034,10 @@ th.row-index {
 .advanced-expand-pattern-scroll:active {
   cursor: grabbing;
 }
+.advanced-expand-pattern-scroll:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
 .advanced-expand-pattern-viewport {
   position: relative;
   width: 100%;
