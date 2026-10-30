@@ -3,6 +3,33 @@ use serde_json::json;
 use std::collections::HashSet;
 
 #[tokio::test]
+async fn source_list_prepares_a_demo_only_inside_its_data_root() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().canonicalize()?;
+    let config = root.join(".config");
+    let service = Service::new(root.clone(), config.clone())?;
+    let sources = service.dispatch(json!({"op":"sources"})).await?;
+    let demo = config.join("demo").canonicalize()?;
+    assert!(sources["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| entry["name"] == "demo" && entry["path"] == json!(demo)));
+    let opened: Source =
+        serde_json::from_value(service.dispatch(json!({"op":"open","path":demo})).await?)?;
+    assert_eq!(opened.tables.len(), 6);
+
+    let restricted = root.join("restricted");
+    std::fs::create_dir(&restricted)?;
+    let other_config = root.join("other-config");
+    let service = Service::new(restricted.canonicalize()?, other_config.clone())?;
+    let sources = service.dispatch(json!({"op":"sources"})).await?;
+    assert_eq!(sources["sources"].as_array().unwrap().len(), 1);
+    assert!(!other_config.join("demo").exists());
+    Ok(())
+}
+
+#[tokio::test]
 async fn real_lance_identity_schema_and_read_only_queries() -> anyhow::Result<()> {
     let temp = tempfile::tempdir()?;
     let root = temp.path().canonicalize()?;

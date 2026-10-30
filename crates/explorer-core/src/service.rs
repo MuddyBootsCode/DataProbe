@@ -246,6 +246,14 @@ impl Service {
                 let mut entries = vec![
                     json!({"name":self.root.file_name().unwrap_or_default().to_string_lossy(),"path":self.root}),
                 ];
+                let demo = self.config.join("demo");
+                if self.config.canonicalize()?.starts_with(&self.root) {
+                    if let Err(error) = crate::fixture::generate(&demo).await {
+                        eprintln!("Graph Explorer demo is unavailable: {error:#}");
+                    } else if let Ok(path) = source::contained(&self.root, &demo) {
+                        entries.push(json!({"name":"demo","path":path}));
+                    }
+                }
                 for e in std::fs::read_dir(&self.root)? {
                     let e = e?;
                     if e.path().is_dir() && !e.file_name().to_string_lossy().starts_with('.') {

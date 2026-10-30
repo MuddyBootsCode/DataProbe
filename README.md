@@ -10,6 +10,7 @@ Host prerequisites: macOS Apple Silicon, Xcode Command Line Tools, Rust 1.94 or 
 
 ```sh
 just start          # Tauri desktop, including its development frontend
+just start-with-icon # Tauri desktop plus a bundled app shortcut on macOS Desktop
 just start web      # Built React assets + real local Rust HTTP service
 just stop           # Stop only runtime process groups started by this checkout
 just test           # React contracts + real Lance/Rust integration tests
@@ -22,7 +23,9 @@ The first startup downloads locked npm/Cargo dependencies and compiles Lance/Dat
 
 Logs are `.runtime/web.log` and `.runtime/desktop.log`. Browsing is read-only; appearance/mappings live in `~/.config/hdc-graph-explorer`, outside the source directory, for both local hosts. Drag positions are stored locally by source and pinned table versions. `just stop` preserves all of these files. A standalone macOS bundle uses your home directory as its default source root; the startup commands use the repository's demo data root unless overridden.
 
-For a macOS release, package the branded `.app` in a signed and notarized DMG. The user drags the app into Applications, then creates a Desktop alias in Finder with **File → Make Alias** and moves the alias to Desktop, or Option-Command-drags the installed app there. The Desktop shortcut is a user preference, not part of the app bundle. A shortcut pointing into `target/debug` is only for local development and will break if that checkout is removed.
+The empty Explore page offers **Open source** and **Explore demo**. A standalone desktop app prepares the synthetic Lance demo under `~/.config/hdc-graph-explorer/demo`; custom data roots are never initialized.
+
+`just start-with-icon` builds the macOS `.app` bundle and creates a Desktop shortcut to that local build. It leaves an existing unrelated Desktop item untouched. For a release, package the branded `.app` in a signed and notarized DMG. The user drags the app into Applications, then creates a Desktop alias in Finder with **File → Make Alias** and moves the alias to Desktop, or Option-Command-drags the installed app there. The Desktop shortcut is a user preference, not part of the app bundle. A shortcut pointing into `target/debug` is only for local development and will break if that checkout is removed.
 
 Set `GRAPH_EXPLORER_ROOT` to an **existing** directory to use your own data. Custom roots are inspected without initialization or demo generation:
 

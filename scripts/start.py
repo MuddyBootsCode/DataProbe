@@ -104,6 +104,24 @@ def start(mode, env):
     raise RuntimeError('Service readiness timed out; inspect .runtime/web.log.')
 
 
+def desktop_icon(env):
+    """Build the current macOS bundle and add a non-destructive Desktop shortcut."""
+    if sys.platform != 'darwin':
+        raise RuntimeError('Desktop icons are supported by this recipe on macOS only.')
+    run(['npm', 'run', 'desktop:build'], env)
+    app = ROOT / 'target/debug/bundle/macos/HDC Graph Explorer.app'
+    if not app.is_dir():
+        raise RuntimeError('Desktop app bundle is missing: ' + str(app))
+    shortcut = Path.home() / 'Desktop/HDC Graph Explorer.app'
+    if shortcut.is_symlink() and shortcut.resolve() == app.resolve():
+        print('Desktop shortcut already points to ' + str(app))
+    elif shortcut.exists() or shortcut.is_symlink():
+        raise RuntimeError('Desktop item already exists: ' + str(shortcut) + '. Move it before retrying.')
+    else:
+        shortcut.symlink_to(app)
+        print('Desktop shortcut ready: ' + str(shortcut))
+
+
 def stop():
     """Stop only process groups recorded by this checkout, checking PID reuse."""
     for path in RUNTIME.glob('*.json'):
@@ -120,12 +138,21 @@ if __name__ == '__main__':
     os.chdir(ROOT)
     mode = sys.argv[1] if len(sys.argv) > 1 else 'desktop'
     try:
+        icon = sys.argv[2:] == ['--desktop-icon']
+        if len(sys.argv) > 2 and not icon:
+            raise RuntimeError('Use --desktop-icon only with desktop startup.')
         if mode == 'stop':
+            if icon:
+                raise RuntimeError('Use --desktop-icon only with desktop startup.')
             stop()
         elif mode in ('desktop', 'web'):
+            if icon and mode != 'desktop':
+                raise RuntimeError('Use --desktop-icon only with desktop startup.')
             env = environment()
             start(mode, env)
+            if icon:
+                desktop_icon(env)
         else:
-            raise RuntimeError('Use just start, just start web, or just stop.')
+            raise RuntimeError('Use just start, just start-with-icon, just start web, or just stop.')
     except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
         sys.exit(str(error))

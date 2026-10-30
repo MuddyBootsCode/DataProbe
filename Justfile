@@ -4,6 +4,10 @@ set working-directory := "."
 start mode="desktop":
     python3 scripts/start.py {{mode}}
 
+# Build the macOS app bundle and add its development shortcut to Desktop.
+start-with-icon:
+    python3 scripts/start.py desktop --desktop-icon
+
 stop:
     python3 scripts/start.py stop
 
