@@ -630,7 +630,7 @@ export function AdvancedExpand({
         className="advanced-expand"
         role="dialog"
         aria-modal="true"
-        aria-label="Advanced Expand"
+        aria-label="Query Builder"
         ref={dialog}
         tabIndex={-1}
         onKeyDown={(event) => {
@@ -657,12 +657,12 @@ export function AdvancedExpand({
       >
         <header className="advanced-expand-header">
           <div>
-            <h2>Advanced Expand</h2>
+            <h2>Query Builder</h2>
             <p>Build paths from the loaded schema.</p>
           </div>
           <button
             type="button"
-            aria-label="Close Advanced Expand"
+            aria-label="Close Query Builder"
             onClick={onClose}
           >
             ×

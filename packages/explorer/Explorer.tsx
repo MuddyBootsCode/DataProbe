@@ -444,7 +444,7 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
     });
     if (ticket !== generation.current)
       throw new Error(
-        "Source changed during preview; open Advanced Expand again",
+        "Source changed during preview; open Query Builder again",
       );
     return value;
   }
@@ -824,7 +824,7 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
                 disabled={!!busy || !!running}
                 onClick={() => setAdvancedExpandOpen(true)}
               >
-                <FontAwesomeIcon icon={faWandMagicSparkles} /> Advanced Expand
+                <FontAwesomeIcon icon={faWandMagicSparkles} /> Query Builder
               </button>
             )}
             {view === "table" && graph.nodes.length > 0 && (
@@ -1115,7 +1115,7 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
                   className="inspector-expand"
                   onClick={() => setAdvancedExpandOpen(true)}
                 >
-                  <FontAwesomeIcon icon={faWandMagicSparkles} /> Advanced Expand
+                  <FontAwesomeIcon icon={faWandMagicSparkles} /> Query Builder
                 </button>
               )}
             </aside>

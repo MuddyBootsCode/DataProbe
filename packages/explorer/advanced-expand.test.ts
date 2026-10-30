@@ -7,7 +7,7 @@ import {
 } from "./advanced-expand-model";
 import type { ExpansionPattern, Graph } from "./types";
 
-describe("Advanced Expand branch edits", () => {
+describe("Query Builder branch edits", () => {
   it("maps arrow and keypad navigation without capturing unrelated keys", () => {
     expect(patternKeyAction("ArrowLeft")).toBe("left");
     expect(patternKeyAction("Numpad6")).toBe("right");
