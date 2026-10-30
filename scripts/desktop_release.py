@@ -83,15 +83,13 @@ def verify_packages(target):
     config, cargo, _ = metadata()
     release = output(target)
     if 'apple' in target:
-        app = next((release/'bundle/macos').glob('*.app'))
-        run(['codesign', '--verify', '--deep', '--strict', app])
-        self_test(app/'Contents/MacOS'/cargo['name'], target)
         dmg = next((release/'bundle/dmg').glob('*.dmg'))
         run(['hdiutil', 'verify', dmg], stdout=subprocess.DEVNULL)
         with tempfile.TemporaryDirectory(prefix='desktop-dmg-') as mount:
             run(['hdiutil', 'attach', '-readonly', '-nobrowse', '-mountpoint', mount, dmg], stdout=subprocess.DEVNULL)
             try:
                 installed = Path(mount)/f"{config['productName']}.app/Contents/MacOS/{cargo['name']}"
+                run(['codesign', '--verify', '--deep', '--strict', installed.parents[2]])
                 self_test(installed, target)
             finally:
                 run(['hdiutil', 'detach', mount], stdout=subprocess.DEVNULL)
