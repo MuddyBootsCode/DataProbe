@@ -247,7 +247,9 @@ impl Service {
                     json!({"name":self.root.file_name().unwrap_or_default().to_string_lossy(),"path":self.root}),
                 ];
                 let demo = self.config.join("demo");
-                if self.config.canonicalize()?.starts_with(&self.root) {
+                if std::env::var_os("GRAPH_EXPLORER_ROOT").is_none()
+                    && self.config.canonicalize()?.starts_with(&self.root)
+                {
                     if let Err(error) = crate::fixture::generate(&demo).await {
                         eprintln!("Graph Explorer demo is unavailable: {error:#}");
                     } else if let Ok(path) = source::contained(&self.root, &demo) {
