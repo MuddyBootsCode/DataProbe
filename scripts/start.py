@@ -28,7 +28,6 @@ def environment():
         if not shutil.which(tool, path=env['PATH']):
             raise RuntimeError(f'Missing {tool}. Install Rust (rustup), Node 22+, and protobuf (protoc), then retry just start.')
     env.setdefault('GRAPH_EXPLORER_ROOT', str(RUNTIME / 'data'))
-    env.setdefault('GRAPH_EXPLORER_CONFIG', str(Path.home() / '.config/hdc-graph-explorer'))
     return env
 
 
