@@ -191,10 +191,65 @@ pub fn read_installation(path: &Path) -> Result<Installation> {
     Ok(installation)
 }
 
+/// Resolve the saved registry independently of data roots and project presentation settings.
+pub fn registry_directory(config: &Path) -> Result<PathBuf> {
+    let file = config.join("etl-registry.json");
+    if !file.exists() {
+        return discovery_directory();
+    }
+    let settings: Value = source::read_json(&file)?;
+    ensure!(
+        settings["version"] == 1,
+        "Unsupported registry setting version"
+    );
+    if settings["directory"].is_null() {
+        return discovery_directory();
+    }
+    let directory = PathBuf::from(
+        settings["directory"]
+            .as_str()
+            .context("Invalid registry directory setting")?,
+    );
+    ensure!(
+        directory.is_absolute(),
+        "Enter an absolute registry directory path"
+    );
+    Ok(directory)
+}
+
+/// A missing directory may be selected before ETL is installed; Explorer never creates it.
+pub fn set_registry_directory(config: &Path, directory: Option<&str>) -> Result<()> {
+    let directory = directory
+        .map(|value| -> Result<PathBuf> {
+            ensure!(
+                !value.trim().is_empty(),
+                "Enter an absolute registry directory path"
+            );
+            let path = PathBuf::from(value);
+            ensure!(
+                path.is_absolute(),
+                "Enter an absolute registry directory path"
+            );
+            if path.exists() {
+                ensure!(path.is_dir(), "Choose a directory, not a registry file");
+                Ok(path.canonicalize()?)
+            } else {
+                Ok(path)
+            }
+        })
+        .transpose()?;
+    write_json(
+        &config.join("etl-registry.json"),
+        &json!({"version":1,"directory":directory}),
+    )
+}
+
 /// Missing, malformed, offline and unpaired installations are visible without blocking ordinary use.
 pub async fn discover(config: &Path) -> Result<Value> {
-    let directory = discovery_directory()?;
-    discover_in(config, &directory).await
+    let directory = registry_directory(config)?;
+    let mut result = discover_in(config, &directory).await?;
+    result["defaultDirectory"] = json!(discovery_directory()?);
+    Ok(result)
 }
 
 async fn discover_in(config: &Path, directory: &Path) -> Result<Value> {
@@ -209,7 +264,15 @@ async fn discover_in(config: &Path, directory: &Path) -> Result<Value> {
             if path.extension().is_none_or(|e| e != "json") {
                 continue;
             }
-            match read_installation(&path) {
+            let parsed = read_installation(&path).and_then(|value| {
+                ensure!(
+                    path.file_stem().and_then(|s| s.to_str())
+                        == Some(value.installation_id.as_str()),
+                    "Registry filename and installation identity differ"
+                );
+                Ok(value)
+            });
+            match parsed {
                 Ok(value) => {
                     if !installations.contains_key(&value.installation_id) {
                         installations.insert(
@@ -236,7 +299,7 @@ async fn discover_in(config: &Path, directory: &Path) -> Result<Value> {
 pub fn installation(config: &Path, id: &str) -> Result<Installation> {
     uuid::Uuid::parse_str(id)?;
     let file = format!("{id}.json");
-    let automatic = discovery_directory()?.join(&file);
+    let automatic = registry_directory(config)?.join(&file);
     if automatic.is_file() {
         let installation = read_installation(&automatic)?;
         ensure!(
@@ -525,6 +588,72 @@ mod tests {
         assert_eq!(result["diagnostics"].as_array().unwrap().len(), 2);
         Ok(())
     }
+    #[tokio::test]
+    async fn selected_registry_persists_resolves_current_ports_and_resets() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        let config = root.join("config");
+        let directory = root.join("Registry with spaces · Δ");
+        let service = crate::Service::new(root.clone(), config.clone())?;
+        let selected = service
+            .dispatch(json!({"op":"etl-registry-directory","directory":directory}))
+            .await?;
+        assert_eq!(selected["directory"], json!(directory));
+        assert_eq!(selected["defaultDirectory"], json!(discovery_directory()?));
+        assert!(!directory.exists());
+        assert!(selected["installations"].as_array().unwrap().is_empty());
+        std::fs::create_dir(&directory)?;
+        let mut descriptor = Installation {
+            version: 1,
+            installation_id: uuid::Uuid::new_v4().to_string(),
+            name: "Chosen installation".into(),
+            api_url: None,
+            temporal_ui_url: None,
+            data_root: root.to_string_lossy().into(),
+        };
+        let file = directory.join(format!("{}.json", descriptor.installation_id));
+        write_json(&file, &descriptor)?;
+        write_json(&directory.join("wrong-name.json"), &descriptor)?;
+        let reopened = crate::Service::new(root, config.clone())?;
+        let result = reopened.dispatch(json!({"op":"etl-discover"})).await?;
+        assert_eq!(result["directory"], json!(directory));
+        assert_eq!(result["installations"].as_array().unwrap().len(), 1);
+        assert_eq!(result["diagnostics"].as_array().unwrap().len(), 1);
+        let mut fallback = descriptor.clone();
+        fallback.name = "Stale imported descriptor".into();
+        save_connection(&config, &fallback)?;
+        descriptor.api_url = Some("http://127.0.0.1:49173".into());
+        write_json(&file, &descriptor)?;
+        assert_eq!(
+            installation(&config, &descriptor.installation_id)?.api_url,
+            descriptor.api_url
+        );
+        descriptor.api_url = Some("http://127.0.0.1:49174".into());
+        write_json(&file, &descriptor)?;
+        assert_eq!(
+            installation(&config, &descriptor.installation_id)?.api_url,
+            descriptor.api_url
+        );
+        for invalid in [
+            json!("relative/registry"),
+            json!(file),
+            json!(123),
+            json!(""),
+        ] {
+            assert!(reopened
+                .dispatch(json!({"op":"etl-registry-directory","directory":invalid}))
+                .await
+                .is_err());
+            assert_eq!(registry_directory(&config)?, directory);
+        }
+        let reset = reopened
+            .dispatch(json!({"op":"etl-registry-directory","directory":null}))
+            .await?;
+        assert_eq!(reset["directory"], json!(discovery_directory()?));
+        assert_eq!(registry_directory(&config)?, discovery_directory()?);
+        Ok(())
+    }
+
     #[test]
     fn only_literal_loopback_origins_can_receive_credentials() {
         for url in ["http://127.0.0.1:49173", "http://[::1]:49173/"] {

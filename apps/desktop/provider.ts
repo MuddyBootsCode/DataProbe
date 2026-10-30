@@ -13,6 +13,15 @@ export const nativeProvider: Provider = {
     });
     return typeof path === "string" ? path : null;
   },
+  chooseRegistryDirectory: async (defaultPath) => {
+    const path = await open({
+      directory: true,
+      multiple: false,
+      defaultPath,
+      title: "Choose the HDC Ingest registry directory",
+    });
+    return typeof path === "string" ? path : null;
+  },
   readJsonFile: async () => {
     const path = await open({
       title: "Import project JSON",

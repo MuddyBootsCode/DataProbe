@@ -20,6 +20,16 @@ change existing projects.
 | Linux | `${XDG_DATA_HOME:-~/.local/share}/hdclabs/ingest/instances/` |
 | Windows | `%LOCALAPPDATA%\HDC Labs\Ingest\instances\` |
 
+The dialog shows the resolved default registry directory. Use **Choose registry
+directory…** on desktop, or enter an absolute host path and select **Use directory**
+in either host. Explorer remembers the selection in its application configuration;
+**Reset to default** restores platform discovery. A missing selected directory is
+allowed so ETL can be installed later; Explorer does not create it. **Discover /
+Refresh** rereads registrations, and saved UUID connections resolve their current
+URLs from the selected directory on each integration request. Ingest Settings
+provides **Copy registry directory**. Registry selection is separate from source
+selection and leaves existing datasets, projects and appearance settings intact.
+
 Select an installation, test it, then pair using a read-only credential created in
 Ingest Settings. Credentials are stored in the OS credential store, separately
 from non-secret registry files. **Choose registry / publication JSON** and
@@ -31,7 +41,7 @@ Explorer project or preserve the current project's appearance and query settings
 Connections follow installation UUIDs across port changes. Linked projects cache
 an immutable manifest and open its exact Lance table versions, including when
 Ingest is offline. Refreshing publications is explicit; missing metadata is an
-error, never a fallback to unpublished table heads. **Detach snapshot** retains
+error, never a fallback to unpublished table heads. **Unlink project** retains
 the pinned data and presentation settings and makes graph mappings editable.
 
 Full schemas/counts remain visible for large publications. Their bounded,

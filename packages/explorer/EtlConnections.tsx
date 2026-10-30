@@ -18,6 +18,7 @@ interface Discovered {
 }
 interface Discovery {
   directory: string;
+  defaultDirectory: string;
   installations: Discovered[];
   diagnostics: { path: string; error: string }[];
 }
@@ -34,6 +35,7 @@ export function EtlConnections({
 }) {
   const [discovery, setDiscovery] = useState<Discovery | null>(null),
     [selected, setSelected] = useState(""),
+    [directory, setDirectory] = useState(""),
     [credential, setCredential] = useState(""),
     [projects, setProjects] = useState<any[]>([]),
     [busy, setBusy] = useState(false),
@@ -46,6 +48,7 @@ export function EtlConnections({
   async function refresh() {
     const result = await provider.rpc<Discovery>({ op: "etl-discover" });
     setDiscovery(result);
+    setDirectory(result.directory);
     setSelected((id) =>
       result.installations.some((v) => v.installation.installationId === id)
         ? id
@@ -69,6 +72,17 @@ export function EtlConnections({
       setBusy(false);
     }
   }
+  async function saveDirectory(path: string | null) {
+    await provider.rpc({ op: "etl-registry-directory", directory: path });
+    setProjects([]);
+    setCredential("");
+    await refresh();
+    setStatus(
+      path === null
+        ? "Using the default registry directory"
+        : "Registry directory saved",
+    );
+  }
   const connection = discovery?.installations.find(
     (v) => v.installation.installationId === selected,
   );
@@ -85,9 +99,50 @@ export function EtlConnections({
   return (
     <div className="etl-connections">
       <p className="muted">
-        HDC Ingest installations are discovered from your platform
-        application-data directory. Standalone Lance sources work independently.
+        Choose the directory containing HDC Ingest installation registry files.
+        The platform default is checked automatically. Standalone Lance sources
+        work independently.
       </p>
+      <label className="field-label">
+        Registry directory
+        <input
+          value={directory}
+          onChange={(event) => setDirectory(event.target.value)}
+          placeholder={discovery?.defaultDirectory}
+          spellCheck={false}
+          disabled={busy}
+        />
+      </label>
+      <p className="small muted">
+        Default location:{" "}
+        {discovery?.defaultDirectory || "Resolving platform directory…"}
+      </p>
+      <div className="dialog-actions">
+        {provider.chooseRegistryDirectory && (
+          <button
+            disabled={busy}
+            onClick={() =>
+              act(async () => {
+                const path = await provider.chooseRegistryDirectory!(
+                  directory || discovery?.defaultDirectory,
+                );
+                if (path) await saveDirectory(path);
+              })
+            }
+          >
+            Choose registry directory…
+          </button>
+        )}
+        <button
+          disabled={busy || !directory.trim()}
+          onClick={() => act(() => saveDirectory(directory))}
+        >
+          Use directory
+        </button>
+        <button disabled={busy} onClick={() => act(() => saveDirectory(null))}>
+          Reset to default
+        </button>
+      </div>
       <div className="dialog-actions">
         <button disabled={busy} onClick={() => act(refresh)}>
           Discover / Refresh

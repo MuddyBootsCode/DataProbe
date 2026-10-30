@@ -53,6 +53,17 @@ impl Service {
         }
         match op {
             "etl-discover" => etl::discover(&self.config).await,
+            "etl-registry-directory" => {
+                let value = request
+                    .get("directory")
+                    .context("Choose a registry directory or reset to default")?;
+                ensure!(
+                    value.is_null() || value.is_string(),
+                    "Invalid registry directory"
+                );
+                etl::set_registry_directory(&self.config, value.as_str())?;
+                etl::discover(&self.config).await
+            }
             "etl-register" => {
                 let installation: etl::Installation =
                     serde_json::from_value(request["installation"].clone())?;

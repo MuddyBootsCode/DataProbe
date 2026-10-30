@@ -169,6 +169,7 @@ export interface Provider {
   mode: "Chrome" | "Desktop";
   rpc<T>(request: Record<string, unknown>): Promise<T>;
   chooseSource?(): Promise<string | null>;
+  chooseRegistryDirectory?(defaultPath?: string): Promise<string | null>;
   readJsonFile?(): Promise<string | null>;
   saveJsonFile?(name: string, contents: string): Promise<boolean>;
 }
