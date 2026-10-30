@@ -1,12 +1,8 @@
 set working-directory := "."
 
 # Install locked dependencies, generate real demo data, and start the selected host.
-start mode="desktop":
-    python3 scripts/start.py {{mode}}
-
-# Build the macOS app bundle and add its development shortcut to Desktop.
-start-with-icon:
-    python3 scripts/start.py desktop --desktop-icon
+start mode="desktop" option="":
+    python3 scripts/start.py {{quote(mode)}} {{ if option == "" { "" } else { quote(option) } }}
 
 stop:
     python3 scripts/start.py stop

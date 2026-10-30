@@ -153,6 +153,6 @@ if __name__ == '__main__':
             if icon:
                 desktop_icon(env)
         else:
-            raise RuntimeError('Use just start, just start-with-icon, just start web, or just stop.')
+            raise RuntimeError('Use just start, just start desktop --desktop-icon, just start web, or just stop.')
     except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
         sys.exit(str(error))

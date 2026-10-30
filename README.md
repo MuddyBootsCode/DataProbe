@@ -10,7 +10,7 @@ Host prerequisites: macOS Apple Silicon, Xcode Command Line Tools, Rust 1.94 or 
 
 ```sh
 just start          # Tauri desktop, including its development frontend
-just start-with-icon # Tauri desktop plus a bundled app shortcut on macOS Desktop
+just start desktop --desktop-icon # Tauri desktop plus a bundled shortcut on macOS Desktop
 just start web      # Built React assets + real local Rust HTTP service
 just stop           # Stop only runtime process groups started by this checkout
 just test           # React contracts + real Lance/Rust integration tests
@@ -25,7 +25,7 @@ Logs are `.runtime/web.log` and `.runtime/desktop.log`. Browsing is read-only; a
 
 The empty Explore page offers **Open source** and **Explore demo**. A standalone desktop app prepares the synthetic Lance demo under `~/.config/hdc-graph-explorer/demo`; custom data roots are never initialized.
 
-`just start-with-icon` builds the macOS `.app` bundle and creates a Desktop shortcut to that local build. It leaves an existing unrelated Desktop item untouched. For a release, package the branded `.app` in a signed and notarized DMG. The user drags the app into Applications, then creates a Desktop alias in Finder with **File → Make Alias** and moves the alias to Desktop, or Option-Command-drags the installed app there. The Desktop shortcut is a user preference, not part of the app bundle. A shortcut pointing into `target/debug` is only for local development and will break if that checkout is removed.
+`just start desktop --desktop-icon` builds the macOS `.app` bundle and creates a Desktop shortcut to that local build. It leaves an existing unrelated Desktop item untouched. For a release, package the branded `.app` in a signed and notarized DMG. The user drags the app into Applications, then creates a Desktop alias in Finder with **File → Make Alias** and moves the alias to Desktop, or Option-Command-drags the installed app there. The Desktop shortcut is a user preference, not part of the app bundle. A shortcut pointing into `target/debug` is only for local development and will break if that checkout is removed.
 
 Set `GRAPH_EXPLORER_ROOT` to an **existing** directory to use your own data. Custom roots are inspected without initialization or demo generation:
 
