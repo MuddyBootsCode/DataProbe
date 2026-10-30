@@ -46,6 +46,15 @@ synthetic demo. ETL discovery/linking remains optional. The Windows installer ca
 download Microsoft's WebView2 runtime if missing; Linux needs the distribution's
 GTK/WebKit runtime libraries.
 
+## Workspace and updates
+
+Graph Explorer stores settings, projects and its demo outside the application:
+
+- macOS/Linux: `~/.config/hdc-graph-explorer/` (existing behavior).
+- Windows: `%LOCALAPPDATA%\HDC Labs\Graph Explorer\`. An existing
+  `%USERPROFILE%\.config\hdc-graph-explorer\` workspace takes precedence to preserve it.
+- `GRAPH_EXPLORER_CONFIG` explicitly overrides this directory in either host.
+
 Updates replace the installed application, preserving its vendor application-data
 directory, installation UUID, datasets and history. Keep only one running copy of
 an installation during an update. A Desktop alias must point at the installed app;
