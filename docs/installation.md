@@ -27,7 +27,8 @@ may show Unknown Publisher/SmartScreen warnings, and organizational policy can b
 installation. Follow your administrator's policy. Linux channel rules vary. Do not
 disable system-wide security protections to install a build.
 
-Compare the checksum before installation:
+Compare the checksum before installation. The commands below check an extracted
+Actions ZIP containing that platform’s checksum file and installers:
 
 ```sh
 # macOS
@@ -35,6 +36,10 @@ shasum -a 256 -c SHA256SUMS.txt
 # Linux
 sha256sum -c SHA256SUMS.txt
 ```
+
+A GitHub Release checksum file lists all platforms. If you download only your
+installer, run `shasum -a 256 <download>` (macOS) or `sha256sum <download>` (Linux)
+and compare its value with the matching line, rather than checking absent files.
 
 On Windows, compare `Get-FileHash .\<download>.exe -Algorithm SHA256` with the
 matching entry in `SHA256SUMS.txt`. **Checksums detect changed downloads; they do
@@ -55,9 +60,9 @@ Graph Explorer stores settings, projects and its demo outside the application:
   `%USERPROFILE%\.config\hdc-graph-explorer\` workspace takes precedence to preserve it.
 - `GRAPH_EXPLORER_CONFIG` explicitly overrides this directory in either host.
 
-Updates replace the installed application, preserving its vendor application-data
-directory, installation UUID, datasets and history. Keep only one running copy of
-an installation during an update. A Desktop alias must point at the installed app;
+Updates replace the installed application and preserve its workspace settings,
+projects and ETL links. The local Lance sources remain at their selected locations.
+Keep only one running copy of the app during an update. A Desktop alias must point at the installed app;
 a development shortcut into a checkout's `target/debug` is not a release install.
 
 ## Build and publication policy
