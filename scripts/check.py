@@ -4,6 +4,9 @@ import sys
 from start import environment, run
 
 env = environment()
+# Tests construct their own real roots; startup defaults would disable their fixture coverage.
+if sys.argv[1] == 'test':
+    env.pop('GRAPH_EXPLORER_ROOT', None)
 commands = {
     'build': [['npm', 'run', 'build'], ['cargo', 'build', '--locked', '--workspace', '--features', 'graph-explorer-desktop/custom-protocol']],
     'test': [['npm', 'test'], ['cargo', 'test', '--locked', '-p', 'explorer-core']],
