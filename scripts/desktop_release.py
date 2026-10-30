@@ -72,7 +72,12 @@ def binary(target):
 
 def self_test(executable, target):
     """Exercise the actual desktop executable without touching the user's workspace."""
-    result = run([executable, '--self-test'], capture_output=True, text=True)
+    # macOS rejects executable paths containing symlinks, including /var -> /private/var.
+    executable = Path(executable).resolve(strict=True)
+    try:
+        result = run([executable, '--self-test'], capture_output=True, text=True)
+    except subprocess.CalledProcessError as error:
+        raise RuntimeError(f'Desktop self-test failed: {error.stdout} {error.stderr}') from error
     assert 'DESKTOP_SELF_TEST_OK' in result.stdout, result.stdout + result.stderr
     assert ('aarch64' if target.startswith('aarch64') else 'x86_64') in result.stdout, 'Native executable architecture differs from target'
     print(result.stdout.strip())
@@ -153,6 +158,7 @@ def build(target, mode):
     prepare()
     bundles = ['--no-bundle'] if mode == 'check' else ['--bundles', TARGETS[target][1]]
     env = os.environ.copy()
+    env['CI'] = 'true'
     if 'apple' in target:
         env['APPLE_SIGNING_IDENTITY'] = '-'
         env['MACOSX_DEPLOYMENT_TARGET'] = '11.0'

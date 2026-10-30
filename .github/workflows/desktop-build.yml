@@ -73,6 +73,7 @@ jobs:
           'C:\Program Files\LLVM\bin' >> $env:GITHUB_PATH
           'LIBCLANG_PATH=C:\Program Files\LLVM\bin' >> $env:GITHUB_ENV
       - name: Install locked frontend and check metadata
+        shell: bash
         run: |
           npm ci --no-audit --no-fund
           npm test
