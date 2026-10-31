@@ -1,0 +1,12 @@
+{
+  "sha": "bd7b1ae7f985d602e89ce57b53b567867b820cd5",
+  "commands": [
+    "npm ci --no-audit --no-fund",
+    "npm test",
+    "npm run build"
+  ],
+  "isolatedSource": true,
+  "excludesPreExistingNavigationEdits": true,
+  "results": "passed",
+  "rust": "Existing real dependency suites and packaged native tests passed separately; no clean Rust-cache rebuild claimed"
+}

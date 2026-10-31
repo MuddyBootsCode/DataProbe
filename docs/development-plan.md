@@ -240,3 +240,9 @@ bundle passes --self-test including native inert-document export. See USAGE.md a
 installation.md for limits and the GitHub billing blocker. Physical Windows/Linux,
 Intel and system PDF output remain unqualified; the user's existing native Query
 Builder draft remains open pending a user save/restart.
+
+Exact feature revision `bd7b1ae` passed locked npm installation, all 31 frontend
+tests and the production frontend build from an isolated Git archive, excluding
+local runtime files, node_modules and the user's navigation edits. The commands
+and revision are in [clean-source evidence](evidence/workbench-clean-checkout.json).
+No empty Rust-cache rebuild or physical cross-platform interaction is claimed.
