@@ -82,13 +82,20 @@ bundle/installed package without writing to an existing user workspace.
   are never overwritten. A failed platform prevents publication and the latest-build
   documentation update.
 
-Every successful non-PR build regenerates **README.md**, **docs/latest-build.md** and
-**docs/latest-build.json** on the dedicated **build-records** branch, including source
-commit, version, architecture, GitHub run, artifact links and signing status. The
-source README links there rather than keeping a stale hand-edited version table.
-This avoids code changes to protected main and does not merge development branches.
-The repositories maintain their build records independently; no synchronized release
-or shared build package is required.
+Every successful non-PR build regenerates **README.md**, **docs/installation.md**,
+**docs/latest-build.md** and **docs/latest-build.json** on **codex/desktop-build-docs**.
+It opens or updates one documentation-only PR against `main`, with source commit,
+version, architecture, GitHub run, artifact links and signing status. The branch starts
+from `main`; a path allowlist rejects application-code changes. The PR is never
+approved or merged automatically. Latest downloads are visible on that branch while
+review is pending. Human README text outside the generated build block is preserved.
+
+The collector uses only GitHub's temporary token with `contents: write`,
+`actions: read` and `pull-requests: write`. Enable the repository's **Allow GitHub
+Actions to create and approve pull requests** setting to permit PR creation; this
+workflow never approves reviews. No publisher credentials or separate PAT are needed.
+The repositories maintain their PRs independently; no synchronized release or shared
+build package is required.
 
 To release: update `package.json`, both root version entries in `package-lock.json`,
 `apps/desktop/src-tauri/Cargo.toml`, its Cargo lock entry and `tauri.conf.json` together;

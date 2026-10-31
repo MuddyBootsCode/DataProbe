@@ -6,13 +6,14 @@ The explorer browses local Lance schemas, visualizes bounded connected graphs, r
 
 ## Desktop installers
 
-[Desktop builds](https://github.com/hyperdimensionalcomputingai/tauri-graph-ui/actions/workflows/desktop-build.yml) · [Latest build and downloads](https://github.com/hyperdimensionalcomputingai/tauri-graph-ui/blob/build-records/docs/latest-build.md) · [Installation guide](docs/installation.md)
+[Desktop builds](https://github.com/hyperdimensionalcomputingai/tauri-graph-ui/actions/workflows/desktop-build.yml) · [Latest build and downloads](https://github.com/hyperdimensionalcomputingai/tauri-graph-ui/blob/codex/desktop-build-docs/docs/latest-build.md) · [Installation guide](docs/installation.md)
 
 <!-- desktop-build:start -->
 Native GitHub builds produce Apple Silicon/Intel DMGs, Windows x64 NSIS installers,
 and Linux x64 AppImage/DEB packages. These are internal builds without verified
-publisher signing. The generated `build-records` README and docs update after each
-successful build; download checksums accompany every installer.
+publisher signing. Successful builds open or update a documentation-only PR from
+`codex/desktop-build-docs`; it is never merged automatically. Download checksums
+accompany every installer.
 <!-- desktop-build:end -->
 
 ## Startup and validation
@@ -173,7 +174,7 @@ Nodes, relationships, named paths and relationship lists retain their graph iden
 - One active query per host session; disposable worker processes are killed on Cancel or after 10 seconds. This isolates query failures but is **not a hard per-process RSS limit**. Rich paths can materialize their bounded source inventory, and blocking operators can use additional memory.
 - Multiple `UNWIND` clauses are rejected because the pinned upstream engine can panic on that shape. Other engine-supported read-only Cypher semantics apply; unsupported queries produce visible errors.
 - All 1,422 Font Awesome Free Solid icons are bundled locally, with search and progressive catalog browsing. Palette/custom colors, node radius (5–24), icon and display property save per node type. Concurrent workspace writes use revision checks and file locking; a conflicting edit asks you to reopen the source and retry. Run `npm run sync:icons` after updating Font Awesome; tests keep the backend allowlist aligned with the installed catalog.
-- This is a local single-user internal release. Native installer results are tracked in the [latest build record](https://github.com/hyperdimensionalcomputingai/tauri-graph-ui/blob/build-records/docs/latest-build.md). Interactive Windows/Linux desktop behavior, remote multi-user hosting, hard memory quotas, large-scale capacity and pixel parity across OS webviews remain unqualified. Publisher signing and notarization are deferred.
+- This is a local single-user internal release. Native installer results are tracked in the [latest build record](https://github.com/hyperdimensionalcomputingai/tauri-graph-ui/blob/codex/desktop-build-docs/docs/latest-build.md). Interactive Windows/Linux desktop behavior, remote multi-user hosting, hard memory quotas, large-scale capacity and pixel parity across OS webviews remain unqualified. Publisher signing and notarization are deferred.
 
 The browser service binds only to loopback, validates host/origin and uses an in-memory session credential. Both adapters restrict opening to the configured source root, including canonical symlink containment. The native adapter uses Tauri commands and an explicit folder dialog; no HTTP server is required for desktop operation.
 

@@ -1,10 +1,22 @@
 """Pure release metadata/document rules; package checks use real native artifacts in CI."""
 import os
 import unittest
-from desktop_release import TARGETS, metadata, render
+from desktop_release import START, END, TARGETS, metadata, render, update_readme
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_readme_preserves_main_and_replaces_only_generated_builds(self):
+        original = '# App\n\nHuman documentation.\n'
+        first = update_readme(original, 'first')
+        self.assertIn(original.strip(), first)
+        self.assertEqual(first.count(START), 1)
+        second = update_readme(first+'\nHuman footer.\n', 'second')
+        self.assertNotIn('first', second)
+        self.assertIn('second', second)
+        self.assertTrue(second.endswith('Human footer.\n'))
+        with self.assertRaises(AssertionError): update_readme(START, 'unsafe')
+        with self.assertRaises(AssertionError): update_readme(END+START, 'unsafe')
+
     def test_versions_and_icons(self):
         _, _, version = metadata()
         self.assertTrue(version)
