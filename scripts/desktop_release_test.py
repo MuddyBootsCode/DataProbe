@@ -1,10 +1,27 @@
 """Pure release metadata/document rules; package checks use real native artifacts in CI."""
 import os
+from pathlib import Path
+import subprocess
+import tempfile
 import unittest
-from desktop_release import START, END, TARGETS, metadata, render, update_readme, transient_bundle_failure
+from desktop_release import START, END, TARGETS, metadata, render, update_readme, transient_bundle_failure, readme_at
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_default_branch_without_readme(self):
+        with tempfile.TemporaryDirectory() as directory:
+            git = ['git', '-C', directory]
+            subprocess.run([*git, 'init', '--quiet'], check=True)
+            commit = [*git, '-c', 'user.name=Release Test', '-c', 'user.email=release@example.invalid', 'commit', '--quiet']
+            subprocess.run([*commit, '--allow-empty', '-m', 'Empty default branch'], check=True)
+            self.assertEqual(readme_at('HEAD', directory), '')
+            self.assertIn('first build', update_readme(readme_at('HEAD', directory), 'first build'))
+            (Path(directory)/'README.md').write_text('# Human documentation\n')
+            subprocess.run([*git, 'add', 'README.md'], check=True)
+            subprocess.run([*commit, '-m', 'Add README'], check=True)
+            self.assertEqual(readme_at('HEAD', directory), '# Human documentation\n')
+            with self.assertRaises(subprocess.CalledProcessError): readme_at('missing-ref', directory)
+
     def test_readme_preserves_main_and_replaces_only_generated_builds(self):
         original = '# App\n\nHuman documentation.\n'
         first = update_readme(original, 'first')

@@ -217,6 +217,13 @@ def update_readme(readme, text):
     return readme.split(START)[0]+block+readme.split(END)[1]
 
 
+def readme_at(ref, directory=ROOT):
+    """A new repository may not have a README on its default branch yet."""
+    git = ['git', '-C', directory]
+    exists = run([*git, 'ls-tree', '--name-only', ref, '--', 'README.md'], capture_output=True, text=True).stdout.strip()
+    return run([*git, 'show', f'{ref}:README.md'], capture_output=True, text=True).stdout if exists else ''
+
+
 def summarize(directory, publish=False):
     """Aggregate verified artifacts, optionally publish a tag, and open a docs-only PR."""
     records = [json.loads(p.read_text()) for p in Path(directory).rglob('build.json')]
@@ -255,7 +262,7 @@ def summarize(directory, publish=False):
     # Start on main so an installer feature branch can never enter the documentation PR.
     installation = (ROOT/'docs/installation.md').read_text()
     run(['git','fetch','origin','main:refs/remotes/origin/main'])
-    source_readme = run(['git','show','origin/main:README.md'],capture_output=True,text=True).stdout
+    source_readme = readme_at('origin/main')
     branch = 'codex/desktop-build-docs'
     paths = ['README.md','docs/installation.md','docs/latest-build.md','docs/latest-build.json']
     opened = json.loads(run(['gh','pr','list','--repo',repo,'--base','main','--head',branch,'--state','open','--json','number'],capture_output=True,text=True).stdout)
