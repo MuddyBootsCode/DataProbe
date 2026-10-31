@@ -1,0 +1,91 @@
+[
+  {
+    "version": "0.1.0",
+    "product": "HDC Graph Explorer",
+    "target": "x86_64-apple-darwin",
+    "platform": "macOS Intel",
+    "mode": "dry_run",
+    "publisherSigning": "none",
+    "macosSignature": "ad-hoc",
+    "commit": "586b92ab39c75eab0245298ae10e217d0bb50c9d",
+    "runId": "41154179809",
+    "runAttempt": "1",
+    "builtAt": "2026-10-31T01:24:25.288680+00:00",
+    "files": [
+      {
+        "name": "hdc-graph-explorer-0.1.0-x86_64-apple-darwin.dmg",
+        "sha256": "6a98ef245c673e05b4072e938d88c75c687821a0970b99b8732fd14c314695d3",
+        "bytes": 99874282
+      }
+    ],
+    "selfTest": "passed"
+  },
+  {
+    "version": "0.1.0",
+    "product": "HDC Graph Explorer",
+    "target": "aarch64-apple-darwin",
+    "platform": "macOS Apple Silicon",
+    "mode": "dry_run",
+    "publisherSigning": "none",
+    "macosSignature": "ad-hoc",
+    "commit": "586b92ab39c75eab0245298ae10e217d0bb50c9d",
+    "runId": "41154179809",
+    "runAttempt": "1",
+    "builtAt": "2026-10-31T01:15:07.069534+00:00",
+    "files": [
+      {
+        "name": "hdc-graph-explorer-0.1.0-aarch64-apple-darwin.dmg",
+        "sha256": "cf12ee3c9a7baa7abcb3b446b89cadd09332d9e58e20c5a34a63525dc91c49a0",
+        "bytes": 92199804
+      }
+    ],
+    "selfTest": "passed"
+  },
+  {
+    "version": "0.1.0",
+    "product": "HDC Graph Explorer",
+    "target": "x86_64-pc-windows-msvc",
+    "platform": "Windows x64",
+    "mode": "dry_run",
+    "publisherSigning": "none",
+    "macosSignature": null,
+    "commit": "586b92ab39c75eab0245298ae10e217d0bb50c9d",
+    "runId": "41154179809",
+    "runAttempt": "1",
+    "builtAt": "2026-10-31T03:16:05.170105+00:00",
+    "files": [
+      {
+        "name": "hdc-graph-explorer-0.1.0-x86_64-pc-windows-msvc.exe",
+        "sha256": "cdbf12a4c0ad88f17884e1fb2b59ed26f96559835733809b3d3246938d4d8184",
+        "bytes": 52069407
+      }
+    ],
+    "selfTest": "passed"
+  },
+  {
+    "version": "0.1.0",
+    "product": "HDC Graph Explorer",
+    "target": "x86_64-unknown-linux-gnu",
+    "platform": "Linux x64",
+    "mode": "dry_run",
+    "publisherSigning": "none",
+    "macosSignature": null,
+    "commit": "586b92ab39c75eab0245298ae10e217d0bb50c9d",
+    "runId": "41154179809",
+    "runAttempt": "1",
+    "builtAt": "2026-10-31T01:20:03.613261+00:00",
+    "files": [
+      {
+        "name": "hdc-graph-explorer-0.1.0-x86_64-unknown-linux-gnu.AppImage",
+        "sha256": "c0f3e581163480ccbdcbc9112d56bf6b11271e02dd3f94377c8fa505f6378dd1",
+        "bytes": 170031608
+      },
+      {
+        "name": "hdc-graph-explorer-0.1.0-x86_64-unknown-linux-gnu.deb",
+        "sha256": "6bfa2d60285d62370497d5c82344964a9fb78465d7f97e1350629e53a4bec984",
+        "bytes": 105554230
+      }
+    ],
+    "selfTest": "passed"
+  }
+]
