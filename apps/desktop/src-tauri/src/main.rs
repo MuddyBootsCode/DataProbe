@@ -47,6 +47,36 @@ fn write_project_json_file(path: String, contents: String) -> Result<(), String>
     result.map_err(|error| error.to_string())
 }
 
+/// Export only inert local document formats selected through the native save dialog.
+#[tauri::command]
+fn write_local_document(path: String, contents: String) -> Result<(), String> {
+    let path = PathBuf::from(path);
+    if !path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| matches!(e, "html" | "svg" | "csv" | "json"))
+    {
+        return Err("Choose HTML, SVG, CSV or JSON".into());
+    }
+    if contents.len() > 16 * 1024 * 1024 {
+        return Err("Document exceeds 16 MiB".into());
+    }
+    let temporary = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+    let result = (|| -> std::io::Result<()> {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)?;
+        file.write_all(contents.as_bytes())?;
+        file.sync_all()?;
+        std::fs::rename(&temporary, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(temporary);
+    }
+    result.map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 async fn explorer_rpc(
     service: tauri::State<'_, Service>,
@@ -141,7 +171,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             explorer_rpc,
             read_project_json_file,
-            write_project_json_file
+            write_project_json_file,
+            write_local_document
         ])
         .on_page_load(|_, payload| {
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {

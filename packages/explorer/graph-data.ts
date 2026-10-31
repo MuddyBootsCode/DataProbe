@@ -1,3 +1,4 @@
+import { matchesProperty, type PropertyRule } from "./exploration";
 import type { Graph } from "./types";
 
 /** Hiding a type also hides incident edges, preserving a valid displayed graph. */
@@ -5,9 +6,30 @@ export function filterGraph(
   graph: Graph,
   hidden: string[],
   limit = 500,
+  search = "",
+  hiddenIds: string[] = [],
+  propertyRules: PropertyRule[] = [],
 ): Graph {
   const excluded = new Set(hidden);
-  const candidates = graph.nodes.filter((node) => !excluded.has(node.label));
+  const removed = new Set(hiddenIds),
+    term = search.toLocaleLowerCase();
+  const matches = (record: any) =>
+    JSON.stringify([record.label, record.key, record.properties])
+      .toLocaleLowerCase()
+      .includes(term) &&
+    propertyRules.every((rule) => matchesProperty(record, rule));
+  const matchedEdges = graph.edges.filter(
+    (e) => !excluded.has(e.label) && !removed.has(e.id) && matches(e),
+  );
+  const endpoints = new Set(matchedEdges.flatMap((e) => [e.source, e.target]));
+  const candidates = graph.nodes.filter(
+    (node) =>
+      !excluded.has(node.label) &&
+      !removed.has(node.id) &&
+      ((!term && !propertyRules.length) ||
+        matches(node) ||
+        endpoints.has(node.id)),
+  );
   const nodes = candidates.slice(0, limit);
   const ids = new Set(nodes.map((node) => node.id));
   return {
@@ -17,6 +39,7 @@ export function filterGraph(
     edges: graph.edges.filter(
       (edge) =>
         !excluded.has(edge.label) &&
+        !removed.has(edge.id) &&
         ids.has(edge.source!) &&
         ids.has(edge.target!),
     ),

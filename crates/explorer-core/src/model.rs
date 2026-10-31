@@ -77,6 +77,8 @@ pub struct Workspace {
     #[serde(default)]
     pub layouts: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workbench: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub etl_link: Option<crate::etl::EtlLink>,
 }
 

@@ -31,6 +31,19 @@ export const nativeProvider: Provider = {
       ? invoke<string>("read_project_json_file", { path })
       : null;
   },
+  saveDocument: async (name, contents) => {
+    const extension = name.split(".").pop() || "";
+    if (!["html", "svg", "csv", "json"].includes(extension))
+      throw new Error("Unsupported local document format");
+    const path = await save({
+      title: "Export local document",
+      defaultPath: name.replace(/[\\/:*?"<>|]/g, "_"),
+      filters: [{ name: extension.toUpperCase(), extensions: [extension] }],
+    });
+    if (!path) return false;
+    await invoke("write_local_document", { path, contents });
+    return true;
+  },
   saveJsonFile: async (name, contents) => {
     const path = await save({
       title: "Export project JSON",

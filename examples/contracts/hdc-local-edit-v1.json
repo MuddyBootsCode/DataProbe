@@ -1,0 +1,16 @@
+{
+  "format": "hdc-local-edit",
+  "version": 1,
+  "intent": "record",
+  "installationId": "123e4567-e89b-42d3-a456-426614174000",
+  "projectId": "123e4567-e89b-42d3-a456-426614174001",
+  "publicationId": "123e4567-e89b-42d3-a456-426614174002",
+  "table": "people",
+  "record": {
+    "key": "9007199254740993",
+    "properties": {
+      "id": "9007199254740993",
+      "name": "Zoë Example"
+    }
+  }
+}

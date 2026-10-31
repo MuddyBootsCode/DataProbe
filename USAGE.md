@@ -215,3 +215,90 @@ hosts at the same directory to share projects and preferences.
 
 Source data stays read-only throughout these actions. Platform and qualification
 limits are recorded in the [development status](docs/development-plan.md).
+
+## Local query and exploration tools
+
+The two applications are independent local-first open source tools. Enterprise
+products are separate applications; this Explorer has no Enterprise gates or
+hosted collaboration.
+
+After opening a source, **Local tools → Check data access** reads its exact pinned
+Lance versions, counts and physical Arrow fields. Graph mapping is a separate
+interpretation layer; linked mappings come from the Ingest publication and remain
+read-only. No mapping still permits table/schema browsing. **Review publication
+changes** fetches the latest linked manifest, compares schemas/mappings/versions/
+counts and checks candidate tables without switching the open session. **Open
+reviewed publication** is explicit and refuses an intervening publication change.
+Offline cached publications remain readable. Comparison is limited to 256 changed
+fields; it is not a full record diff.
+
+**Local tools → Query sessions** keeps up to 20 named editor tabs and the last 100
+bounded execution definitions/diagnostics. Loading a tab/history entry does not
+run it. **Format** changes query layout while preserving literals and comments.
+History records the submitted query/typed parameters, source/publication identity,
+status, elapsed time, retained counts and failures; it retains no result rows.
+History yields space to user-authored definitions within the 1 MiB workbench limit.
+The current engine does not expose execution plans/operator timings. Existing
+read-only query validation, 10-second deadline and one-active-query guard still apply.
+
+**Find in loaded graph** and **Loaded property conditions** filter only already
+loaded records; they do not scan the dataset. Conditions support equality,
+substring, numeric comparison and null checks, including exact integer comparison
+beyond JavaScript's safe range. Matching relationships keep their endpoints.
+Ctrl/Command/Shift-click selects multiple nodes; hide selections or restore them.
+Dragging pins a node; **Release pins** frees positions. **Undo view / Redo view**
+retain ten exploration states in the current session. A selected node's inspector
+can fetch neighbors by declared relationship type/direction and a bounded optional
+property condition through the existing read-only query compiler. Preview first,
+then explicitly add returned neighbors under the existing graph budget.
+
+**Local tools → Kept explorations** saves a named view with query/typed parameters,
+filters, positions, selection, layout, appearance, node limit and exact source/
+publication identity. Restore does not execute the query or open a different
+publication. Missing loaded selections are reported. Up to 50 view definitions are
+retained in a named project. Save a named project before closing to retain query
+tabs, history, views and output definitions; optional `workbench.version:1` leaves
+older projects unchanged. Project JSON import/export includes definitions, not
+source data or query result rows.
+
+## Build a local output document
+
+1. Open the checked-in/generated demo, create a named project, run a query and
+   retain it through **Saved queries**. For example, save
+   `MATCH (n:Person) RETURN n.name AS name LIMIT 10` as `People` and
+   `MATCH (n:Person) RETURN count(n) AS people` as `People count`.
+2. Open **Local tools → Output documents** and create a named document.
+3. Add a Record table using `People`, a Number using `People count`, and a Written
+   note explaining the dataset. Connection picture accepts typed graph queries;
+   Category bars uses the first two returned columns as category and numeric value.
+4. Adjust typed query parameter values, reorder elements, then explicitly **Run
+   document queries**. Queries run sequentially through the real read-only engine.
+   Cancel stops the active query. A failure retains only this attempt's completed
+   elements; unexecuted elements remain clearly marked.
+5. Export portable HTML, recorded JSON, returned rows as CSV or a loaded graph as
+   SVG. **Print / save PDF** opens the host print dialog for the document preview.
+   These are explicit local exports with potentially sensitive record values.
+
+Output previews show at most 100 rows/query and endpoint-valid illustrations of
+at most 100 nodes; category bars show at most 30 categories. Aggregate counts may
+cover the query's pinned input, which can itself be an ETL sample. HTML records
+scope, query definitions, actual typed parameters, execution times/IDs, table
+versions/counts and publication identity. Graph SVG uses a deterministic layout,
+not a pixel capture of the interactive canvas. Exported HTML is self-contained,
+escapes source text and permits no scripts or remote resources. CSV protects
+formula-like cells. No server publishing, report scheduling or hosted sharing is
+provided. Document definitions are limited to 20 documents/12 elements each and
+the project workbench's total 1 MiB; results are transient until explicitly exported.
+PDF behavior depends on the platform print service and needs platform qualification.
+
+## Ask Ingest to make a reviewed change
+
+On a linked, following publication, **Local tools → Prepare local edit** exports an
+`hdc-local-edit` version 1 JSON file for mapping edits or a selected record's scalar
+correction. The file includes exact installation/project/publication UUIDs and
+string keys; it has no credentials and does not grant write authority. Import it
+in the matching HDC Ingest project's Settings. Ingest refuses stale or mismatched
+requests, then opens its mapping/correction editor for explicit review. Nothing is
+written by Explorer. Ingest can retain versioned correction rules before validation
+and atomic publication, so a reviewed correction survives later ingestion. Refresh
+the Explorer publication explicitly after that run succeeds.

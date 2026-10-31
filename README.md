@@ -5,7 +5,9 @@ Run `just start` to prepare dependencies and open the Tauri app. Run `just start
 The explorer browses local Lance schemas, visualizes bounded connected graphs, runs read-only Cypher through Rust `lance-csr`, and inspects node/relationship properties. The **Schema** view is also an interactive graph: types are nodes and declared relationships are directed edges. Customize node-type icons, colors, sizes and display names in **Schema → select a type → Appearance**. Changes preview immediately and save automatically. Named projects keep separate configurations, even when they use the same source.
 
 Read the [usage guide](USAGE.md) for sources, mappings, projects, Cypher, Query Builder
-and HDC Ingest linking.
+and HDC Ingest linking. The [local tools walkthrough](USAGE.md#local-query-and-exploration-tools) covers query sessions, kept explorations, local output documents and explicit editing handoffs.
+
+Graph Explorer is an independent local-first open source reader. Enterprise products are developed separately; this app has no Enterprise gates or hosted collaboration.
 
 ## Desktop installers
 

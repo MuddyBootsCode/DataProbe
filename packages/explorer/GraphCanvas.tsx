@@ -57,6 +57,10 @@ export function GraphCanvas({
   nodeDistance = 30,
   savedLayout,
   onLayoutChange,
+  selectedIds = [],
+  onMultiSelect,
+  restoredPositions,
+  onPositionsChange,
 }: {
   graph: Graph;
   source: Source;
@@ -67,6 +71,12 @@ export function GraphCanvas({
   nodeDistance?: number;
   savedLayout?: Layout;
   onLayoutChange?: (layout: Layout) => void;
+  selectedIds?: string[];
+  onMultiSelect?: (ids: string[]) => void;
+  restoredPositions?: Record<string, { x: number; y: number }>;
+  onPositionsChange?: (
+    positions: Record<string, { x: number; y: number }>,
+  ) => void;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const api = useRef<ForceGraphMethods<Node, Link> | undefined>(undefined);
@@ -90,6 +100,29 @@ export function GraphCanvas({
   });
   const layout = savedLayout ?? localLayout;
   const positionScope = `${scope}:${layout}`;
+  useEffect(() => {
+    if (!restoredPositions) return;
+    localStorage.setItem(
+      `graph-layout:${positionScope}`,
+      JSON.stringify(restoredPositions),
+    );
+    positions.current[positionScope] = restoredPositions;
+    for (const node of data.nodes) {
+      const p = restoredPositions[node.id];
+      if (!p) {
+        node.fx = undefined;
+        node.fy = undefined;
+      }
+      if (p) {
+        node.x = p.x;
+        node.y = p.y;
+        node.fx = p.x;
+        node.fy = p.y;
+      }
+    }
+    api.current?.d3ReheatSimulation();
+  }, [restoredPositions, positionScope]);
+
   if (!positions.current[positionScope]) {
     try {
       positions.current[positionScope] = JSON.parse(
@@ -240,14 +273,37 @@ export function GraphCanvas({
           onNodeDrag={() => {
             dragged.current = true;
           }}
-          onNodeClick={(n) => onSelect(n)}
-          onLinkClick={(l) => onSelect(l.entity)}
+          onNodeClick={(n, event) => {
+            if (event.ctrlKey || event.metaKey || event.shiftKey)
+              onMultiSelect?.(
+                selectedIds.includes(n.id)
+                  ? selectedIds.filter((id) => id !== n.id)
+                  : [...selectedIds, n.id],
+              );
+            else {
+              onMultiSelect?.([n.id]);
+              onSelect(n);
+            }
+          }}
+          onLinkClick={(l, event) => {
+            if (event.ctrlKey || event.metaKey || event.shiftKey)
+              onMultiSelect?.(
+                selectedIds.includes(l.entity.id)
+                  ? selectedIds.filter((id) => id !== l.entity.id)
+                  : [...selectedIds, l.entity.id],
+              );
+            else {
+              onMultiSelect?.([l.entity.id]);
+              onSelect(l.entity);
+            }
+          }}
           onNodeDragEnd={(n) => {
             if (n.x !== undefined && n.y !== undefined) {
               n.fx = n.x;
               n.fy = n.y;
               positions.current[positionScope] ??= {};
               positions.current[positionScope][n.id] = { x: n.x, y: n.y };
+              onPositionsChange?.({ ...positions.current[positionScope] });
               try {
                 localStorage.setItem(
                   `graph-layout:${positionScope}`,
@@ -374,6 +430,23 @@ export function GraphCanvas({
         />
       )}
       <div className="canvas-controls">
+        {!schema && (
+          <button
+            title="Release pinned positions"
+            onClick={() => {
+              for (const n of data.nodes) {
+                n.fx = undefined;
+                n.fy = undefined;
+              }
+              positions.current[positionScope] = {};
+              onPositionsChange?.({});
+              localStorage.removeItem(`graph-layout:${positionScope}`);
+              api.current?.d3ReheatSimulation();
+            }}
+          >
+            Release pins
+          </button>
+        )}
         <details className="layout-picker">
           <summary title="Graph layout" aria-label="Graph layout">
             <FontAwesomeIcon icon={faLayerGroup} />

@@ -929,3 +929,42 @@ async fn projects_preserve_independent_workspaces_and_never_delete_sources() -> 
         .all(|table| table["version"] == 1));
     Ok(())
 }
+
+#[tokio::test]
+async fn local_work_survives_project_export_and_readiness_keeps_versions() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().canonicalize()?;
+    let config = root.join("config");
+    let demo = root.join("demo");
+    fixture::generate(&demo).await?;
+    let service = Service::new(root.clone(), config)?;
+    let invalid = service
+        .dispatch(json!({"op":"source-readiness","path":root.join("absent")}))
+        .await?;
+    assert_eq!(invalid["ready"], false);
+    let opened = service.dispatch(json!({"op":"open","path":demo})).await?;
+    let checked = service
+        .dispatch(json!({"op":"source-readiness","sessionId":opened["sessionId"]}))
+        .await?;
+    assert_eq!(checked["ready"], true);
+    assert_eq!(checked["tables"].as_array().unwrap().len(), 6);
+    let work = json!({"version":1,"tabs":[{"id":uuid::Uuid::new_v4(),"name":"First","query":"MATCH (n:Person) RETURN n LIMIT 2","parameters":{}}],"history":[],"views":[],"sheets":[]});
+    let project=service.dispatch(json!({"op":"project-create","sessionId":opened["sessionId"],"name":"Local tools","settings":{"theme":"dark","nodeLimit":500,"nodeDistance":30},"query":"","queryParameters":{},"layouts":{},"workbench":work})).await?;
+    assert_eq!(project["workspace"]["workbench"], work);
+    let exported = service
+        .dispatch(json!({"op":"project-export","id":project["project"]["id"]}))
+        .await?;
+    assert_eq!(exported["workspace"]["workbench"], work);
+    let mut future = work.clone();
+    future["version"] = json!(2);
+    assert!(service.dispatch(json!({"op":"preferences","sessionId":project["sessionId"],"revision":project["workspace"]["revision"],"workbench":future})).await.is_err());
+    let refreshed = service
+        .dispatch(json!({"op":"source-readiness","sessionId":project["sessionId"]}))
+        .await?;
+    assert!(refreshed["tables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|t| t["version"] == 1));
+    Ok(())
+}

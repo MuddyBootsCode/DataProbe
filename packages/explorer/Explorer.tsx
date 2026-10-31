@@ -61,6 +61,18 @@ import { EtlConnections } from "./EtlConnections";
 import { filterGraph, mergeGraph } from "./graph-data";
 import { schemaGraph, schemaNodeId } from "./schema-graph";
 import { valueEntries, valuePath, pathSummary } from "./value-presentation";
+import { LocalTools } from "./LocalTools";
+import { NeighborRead } from "./NeighborRead";
+import type { PropertyRule } from "./exploration";
+import {
+  emptyLocalWork,
+  readLocalWork,
+  publicationId,
+  sourceScope,
+  formatQuery,
+  type LocalWork,
+  type StoredView,
+} from "./local-work";
 
 const emptyGraph: Graph = { nodes: [], edges: [], truncated: false };
 function starterQuery(mapping: Mapping | null): string {
@@ -122,9 +134,51 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
   const [typeFilter, setTypeFilter] = useState(""),
     [drafts, setDrafts] = useState<Record<string, Appearance>>({});
   const [hiddenTypes, setHiddenTypes] = useState<string[]>([]);
+  const [localWork, setLocalWork] = useState<LocalWork>(emptyLocalWork),
+    [localPanel, setLocalPanel] = useState<string | null>(null),
+    [graphSearch, setGraphSearch] = useState(""),
+    [hiddenIds, setHiddenIds] = useState<string[]>([]),
+    [selectedIds, setSelectedIds] = useState<string[]>([]),
+    [restoredPositions, setRestoredPositions] = useState<
+      Record<string, { x: number; y: number }>
+    >({});
+  const [propertyRules, setPropertyRules] = useState<PropertyRule[]>([]),
+    [propertyField, setPropertyField] = useState(""),
+    [propertyOperator, setPropertyOperator] =
+      useState<PropertyRule["operator"]>("equals"),
+    [propertyValue, setPropertyValue] = useState("");
+  type ExplorationState = {
+    graph: Graph;
+    hiddenTypes: string[];
+    hiddenIds: string[];
+    search: string;
+    rules: PropertyRule[];
+    selectedIds: string[];
+    positions: Record<string, { x: number; y: number }>;
+  };
+  const [explorePast, setExplorePast] = useState<ExplorationState[]>([]),
+    [exploreFuture, setExploreFuture] = useState<ExplorationState[]>([]);
+  const localWorkRef = useRef(localWork);
+  localWorkRef.current = localWork;
+
   const visibleGraph = useMemo(
-    () => filterGraph(graph, hiddenTypes, settings.nodeLimit),
-    [graph, hiddenTypes, settings.nodeLimit],
+    () =>
+      filterGraph(
+        graph,
+        hiddenTypes,
+        settings.nodeLimit,
+        graphSearch,
+        hiddenIds,
+        propertyRules,
+      ),
+    [
+      graph,
+      hiddenTypes,
+      settings.nodeLimit,
+      graphSearch,
+      hiddenIds,
+      propertyRules,
+    ],
   );
   const sourceRef = useRef(source);
   sourceRef.current = source;
@@ -258,6 +312,18 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
     );
   }
   function acceptSource(value: Source) {
+    const local = readLocalWork(value.workspace.workbench);
+    setExplorePast([]);
+    setExploreFuture([]);
+    setPropertyRules([]);
+    setLocalWork(local);
+    localWorkRef.current = local;
+    setLocalPanel(null);
+    setGraphSearch("");
+    setHiddenIds([]);
+    setSelectedIds([]);
+    setRestoredPositions({});
+
     sourceRef.current = value;
     setSource(value);
     setSettings(value.workspace.settings ?? defaultSettings.current);
@@ -315,7 +381,13 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
       const value = await request<Source | ProjectInfo | null>(op, {
         ...extra,
         ...(op === "project-create"
-          ? { settings, query, queryParameters, layouts: projectLayouts }
+          ? {
+              settings,
+              query,
+              queryParameters,
+              layouts: projectLayouts,
+              workbench: localWorkRef.current,
+            }
           : {}),
       });
       if (
@@ -428,6 +500,19 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
   }
   function changeQuery(value: string) {
     setQueryDefinition(value, queryParametersRef.current);
+    if (localWorkRef.current.activeTab)
+      updateLocalWork({
+        ...localWorkRef.current,
+        tabs: localWorkRef.current.tabs.map((t) =>
+          t.id === localWorkRef.current.activeTab
+            ? {
+                ...t,
+                query: value,
+                parameters: structuredClone(queryParametersRef.current),
+              }
+            : t,
+        ),
+      });
   }
   function openExplore() {
     setView("graph");
@@ -461,6 +546,7 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
   }
   function addExpandedGraph(incoming: Graph) {
     autoExplore.current = false;
+    rememberExploration();
     const current = graphRef.current;
     const next = mergeGraph(current, incoming, settings.nodeLimit);
     graphRef.current = next;
@@ -477,6 +563,148 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
           .size > next.edges.length,
     };
   }
+  function explorationState(): ExplorationState {
+    return {
+      graph: graphRef.current,
+      hiddenTypes: [...hiddenTypes],
+      hiddenIds: [...hiddenIds],
+      search: graphSearch,
+      rules: structuredClone(propertyRules),
+      selectedIds: [...selectedIds],
+      positions: structuredClone(restoredPositions),
+    };
+  }
+  function rememberExploration() {
+    setExplorePast((p) => [...p.slice(-9), explorationState()]);
+    setExploreFuture([]);
+  }
+  function applyExploration(state: ExplorationState) {
+    setGraph(state.graph);
+    graphRef.current = state.graph;
+    setHiddenTypes(state.hiddenTypes);
+    setHiddenIds(state.hiddenIds);
+    setGraphSearch(state.search);
+    setPropertyRules(state.rules);
+    setSelectedIds(state.selectedIds);
+    setRestoredPositions(state.positions);
+    setExpandedGraph(true);
+  }
+  function updateLocalWork(next: LocalWork) {
+    const checked = readLocalWork(next);
+    setLocalWork(checked);
+    localWorkRef.current = checked;
+    if (sourceRef.current?.project)
+      scheduleSave("local-work", "preferences", { workbench: checked });
+  }
+  function recordQuery(
+    status: string,
+    definition: CompiledExpansion | undefined,
+    details: { elapsedMs?: number; totalRows?: number; error?: string },
+  ) {
+    const current = sourceRef.current;
+    if (!current) return;
+    const next = {
+      ...localWorkRef.current,
+      history: [
+        {
+          id: crypto.randomUUID(),
+          time: new Date().toISOString(),
+          query: definition?.query ?? queryRef.current,
+          parameters: structuredClone(
+            definition?.parameters ?? queryParametersRef.current,
+          ),
+          sourceId: current.sourceId,
+          publicationId: publicationId(current),
+          scope: sourceScope(current),
+          status,
+          ...details,
+          ...(details.error ? { error: details.error.slice(0, 2000) } : {}),
+        },
+        ...localWorkRef.current.history,
+      ].slice(0, 100),
+    };
+    // History yields space to user-authored views and documents within the project limit.
+    while (
+      new TextEncoder().encode(JSON.stringify(next)).length > 950000 &&
+      next.history.length
+    )
+      next.history.pop();
+    try {
+      updateLocalWork(next);
+    } catch (e) {
+      setError(`Could not retain query history: ${e}`);
+    }
+  }
+
+  function keepView(): Omit<StoredView, "id" | "name"> {
+    const current = sourceRef.current!;
+    const scope =
+      graphScope(current, false) + ":" + (projectLayouts.explore || "force");
+    let positions = {};
+    try {
+      positions = JSON.parse(
+        localStorage.getItem("graph-layout:" + scope) || "{}",
+      );
+    } catch {}
+    return {
+      sourceId: current.sourceId,
+      publicationId: publicationId(current),
+      query: queryRef.current,
+      parameters: structuredClone(queryParametersRef.current),
+      hiddenTypes,
+      hiddenIds,
+      propertyRules,
+      appearance: { ...current.workspace.appearance, ...drafts },
+      search: graphSearch,
+      selectedIds,
+      positions,
+      layout: projectLayouts.explore || "force",
+      nodeLimit: settings.nodeLimit,
+    };
+  }
+  function restoreView(v: StoredView) {
+    rememberExploration();
+    setQueryDefinition(v.query, v.parameters);
+    setHiddenTypes(v.hiddenTypes);
+    setHiddenIds(v.hiddenIds || []);
+    setPropertyRules(v.propertyRules || []);
+    if (v.appearance) {
+      setDrafts({});
+      setSource((current) =>
+        current
+          ? {
+              ...current,
+              workspace: { ...current.workspace, appearance: v.appearance! },
+            }
+          : current,
+      );
+      if (sourceRef.current?.project)
+        scheduleSave("view-appearance", "preferences", {
+          appearance: v.appearance,
+        });
+    }
+    setGraphSearch(v.search);
+    setSelectedIds(v.selectedIds);
+    setRestoredPositions(v.positions);
+    changeLayout("explore", v.layout as Layout);
+    setSettings({ ...settings, nodeLimit: v.nodeLimit });
+    if (sourceRef.current?.project)
+      scheduleSave("view-settings", "preferences", {
+        settings: { ...settings, nodeLimit: v.nodeLimit },
+      });
+    setLocalPanel(null);
+    setView("graph");
+    if (
+      v.selectedIds.some(
+        (id) =>
+          !graphRef.current.nodes.some((n) => n.id === id) &&
+          !graphRef.current.edges.some((e) => e.id === id),
+      )
+    )
+      setError(
+        "Some saved selections are not in the loaded graph. Run the saved query explicitly to retrieve them.",
+      );
+  }
   function changeLayout(view: "schema" | "explore", layout: Layout) {
     const layouts = { ...projectLayouts, [view]: layout };
     setProjectLayouts(layouts);
@@ -492,6 +720,7 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
         seed: Math.floor(Math.random() * 1_000_000),
       });
       if (ticket !== generation.current) return;
+      rememberExploration();
       setGraph(value);
       autoExplore.current = false;
       setResult(null);
@@ -508,24 +737,43 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
     if (running || busy || !sourceRef.current?.mapping) return;
     autoExplore.current = false;
     const ticket = generation.current,
-      id = crypto.randomUUID();
+      id = crypto.randomUUID(),
+      executed = {
+        query: definition?.query ?? queryRef.current,
+        parameters: structuredClone(
+          definition?.parameters ?? queryParametersRef.current,
+        ),
+      };
     setRunning(id);
     setError("");
     try {
+      await flushSaves();
       const value = await request<QueryResult>("query", {
-        query: definition?.query ?? queryRef.current,
-        parameters: definition?.parameters ?? queryParametersRef.current,
+        query: executed.query,
+        parameters: executed.parameters,
         requestId: id,
       });
       if (ticket !== generation.current) return;
+      recordQuery("complete", executed as CompiledExpansion, {
+        elapsedMs: value.elapsedMs,
+        totalRows: value.totalRows,
+      });
       setResult(value);
+      rememberExploration();
       setGraph(value.graph);
       setExpandedGraph(false);
       setPage(0);
       setView(value.graph.nodes.length ? "graph" : "table");
       setSelection(null);
     } catch (e) {
-      if (ticket === generation.current) setError(String(e));
+      if (ticket === generation.current) {
+        setError(String(e));
+        recordQuery(
+          /cancel/i.test(String(e)) ? "cancelled" : "failed",
+          executed as CompiledExpansion,
+          { error: String(e) },
+        );
+      }
     } finally {
       if (ticket === generation.current) setRunning(null);
     }
@@ -831,6 +1079,34 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
             </h1>
           </div>
           <div className="heading-actions">
+            {source && (
+              <details className="local-tool-menu">
+                <summary>Local tools</summary>
+                <div>
+                  {[
+                    ["readiness", "Check data access"],
+                    ["queries", "Query sessions"],
+                    ["views", "Kept explorations"],
+                    ["sheets", "Output documents"],
+                    ...(source.workspace.etlLink?.follow
+                      ? [["handoff", "Prepare local edit"]]
+                      : []),
+                    ...(source.workspace.etlLink?.follow
+                      ? [["changes", "Review publication changes"]]
+                      : []),
+                  ].map(([mode, label]) => (
+                    <button
+                      key={mode}
+                      aria-label={label}
+                      onClick={() => setLocalPanel(mode)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </details>
+            )}
+
             {source?.mapping && (view === "graph" || view === "schema") && (
               <button
                 disabled={!!busy || !!running}
@@ -847,38 +1123,141 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
                 <FontAwesomeIcon icon={faCircleNodes} /> Back to graph
               </button>
             )}
+            {source?.mapping && view === "graph" && (
+              <input
+                className="loaded-graph-search"
+                aria-label="Find in loaded graph"
+                placeholder="Find in loaded records…"
+                value={graphSearch}
+                onChange={(e) => {
+                  rememberExploration();
+                  setGraphSearch(e.target.value);
+                }}
+              />
+            )}
             {source?.mapping && view === "graph" && graph.nodes.length > 0 && (
-              <details className="filter-menu">
-                <summary>
-                  <FontAwesomeIcon icon={faSliders} /> Filters
-                  {hiddenTypes.length ? ` · ${hiddenTypes.length}` : ""}
-                </summary>
-                <div>
-                  {[...source.mapping.nodes, ...source.mapping.edges].map(
-                    (type) => (
-                      <label key={type.label}>
-                        <input
-                          type="checkbox"
-                          checked={!hiddenTypes.includes(type.label)}
-                          onChange={() =>
-                            setHiddenTypes((current) =>
-                              current.includes(type.label)
-                                ? current.filter(
-                                    (label) => label !== type.label,
-                                  )
-                                : [...current, type.label],
-                            )
-                          }
-                        />
-                        {type.label}
-                      </label>
-                    ),
-                  )}
-                  <button onClick={() => setHiddenTypes([])}>
-                    Show all types
-                  </button>
-                </div>
-              </details>
+              <>
+                <button
+                  disabled={!explorePast.length}
+                  onClick={() => {
+                    setExploreFuture((f) =>
+                      [explorationState(), ...f].slice(0, 10),
+                    );
+                    applyExploration(explorePast[explorePast.length - 1]);
+                    setExplorePast((p) => p.slice(0, -1));
+                  }}
+                >
+                  Undo view
+                </button>
+                <button
+                  disabled={!exploreFuture.length}
+                  onClick={() => {
+                    setExplorePast((p) => [...p.slice(-9), explorationState()]);
+                    applyExploration(exploreFuture[0]);
+                    setExploreFuture((f) => f.slice(1));
+                  }}
+                >
+                  Redo view
+                </button>
+                <details className="property-rule-menu">
+                  <summary>
+                    Loaded property conditions · {propertyRules.length}
+                  </summary>
+                  <div>
+                    <input
+                      aria-label="Loaded property name"
+                      placeholder="Property name"
+                      value={propertyField}
+                      onChange={(e) => setPropertyField(e.target.value)}
+                    />
+                    <select
+                      aria-label="Loaded property operator"
+                      value={propertyOperator}
+                      onChange={(e) =>
+                        setPropertyOperator(
+                          e.target.value as PropertyRule["operator"],
+                        )
+                      }
+                    >
+                      <option value="equals">Equals</option>
+                      <option value="contains">Contains</option>
+                      <option value="greater">Greater than</option>
+                      <option value="less">Less than</option>
+                      <option value="null">Is null</option>
+                    </select>
+                    <input
+                      aria-label="Loaded property value"
+                      value={propertyValue}
+                      disabled={propertyOperator === "null"}
+                      onChange={(e) => setPropertyValue(e.target.value)}
+                    />
+                    <button
+                      disabled={!propertyField || propertyRules.length >= 10}
+                      onClick={() => {
+                        rememberExploration();
+                        setPropertyRules([
+                          ...propertyRules,
+                          {
+                            field: propertyField,
+                            operator: propertyOperator,
+                            value: propertyValue,
+                          },
+                        ]);
+                      }}
+                    >
+                      Keep condition
+                    </button>
+                    {propertyRules.map((r, i) => (
+                      <button
+                        key={i}
+                        onClick={() => {
+                          rememberExploration();
+                          setPropertyRules(
+                            propertyRules.filter((_, index) => index !== i),
+                          );
+                        }}
+                      >
+                        {r.field} {r.operator} {r.value} · remove
+                      </button>
+                    ))}
+                    <p>
+                      Conditions inspect loaded entities and preserve connecting
+                      relationships. They do not fetch source records.
+                    </p>
+                  </div>
+                </details>
+                <details className="filter-menu">
+                  <summary>
+                    <FontAwesomeIcon icon={faSliders} /> Filters
+                    {hiddenTypes.length ? ` · ${hiddenTypes.length}` : ""}
+                  </summary>
+                  <div>
+                    {[...source.mapping.nodes, ...source.mapping.edges].map(
+                      (type) => (
+                        <label key={type.label}>
+                          <input
+                            type="checkbox"
+                            checked={!hiddenTypes.includes(type.label)}
+                            onChange={() =>
+                              setHiddenTypes((current) =>
+                                current.includes(type.label)
+                                  ? current.filter(
+                                      (label) => label !== type.label,
+                                    )
+                                  : [...current, type.label],
+                              )
+                            }
+                          />
+                          {type.label}
+                        </label>
+                      ),
+                    )}
+                    <button onClick={() => setHiddenTypes([])}>
+                      Show all types
+                    </button>
+                  </div>
+                </details>
+              </>
             )}
             {source?.mapping && view === "graph" && (
               <button disabled={!!busy || !!running} onClick={sample}>
@@ -897,6 +1276,29 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
                 onClick={() => setMappingDialog(true)}
               >
                 <FontAwesomeIcon icon={faSliders} /> Mapping
+              </button>
+            )}
+            {selectedIds.length > 0 && view === "graph" && (
+              <button
+                onClick={() => {
+                  rememberExploration();
+                  setHiddenIds((current) => [
+                    ...new Set([...current, ...selectedIds]),
+                  ]);
+                  setSelectedIds([]);
+                }}
+              >
+                Hide selected · {selectedIds.length}
+              </button>
+            )}
+            {hiddenIds.length > 0 && view === "graph" && (
+              <button
+                onClick={() => {
+                  rememberExploration();
+                  setHiddenIds([]);
+                }}
+              >
+                Restore hidden records
               </button>
             )}
             {selection && !inspector && (
@@ -988,6 +1390,13 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
                   source={effective!}
                   selected={selectedId}
                   onSelect={selectEntity}
+                  selectedIds={selectedIds}
+                  onMultiSelect={setSelectedIds}
+                  restoredPositions={restoredPositions}
+                  onPositionsChange={(positions) => {
+                    rememberExploration();
+                    setRestoredPositions(positions);
+                  }}
                   theme={settings.theme}
                   nodeDistance={settings.nodeDistance}
                   savedLayout={
@@ -1130,6 +1539,22 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
                   saveStatus={saveStatus}
                 />
               )}
+              {selection?.kind === "entity" &&
+                !selection.entity.source &&
+                source?.mapping && (
+                  <NeighborRead
+                    key={selection.entity.id}
+                    source={source}
+                    entity={selection.entity}
+                    compile={(pattern) =>
+                      request<CompiledExpansion>("expansion-compile", {
+                        pattern,
+                      })
+                    }
+                    preview={previewExpansion}
+                    onAdd={addExpandedGraph}
+                  />
+                )}
               {expansionStart && source?.mapping && (
                 <button
                   className="inspector-expand"
@@ -1190,6 +1615,34 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
                 <FontAwesomeIcon
                   icon={queryOpen ? faChevronDown : faChevronRight}
                 />
+              </button>
+              <select
+                aria-label="Active query tab"
+                value={localWork.activeTab || ""}
+                onChange={(e) => {
+                  const t = localWork.tabs.find((t) => t.id === e.target.value);
+                  if (t) {
+                    setQueryDefinition(t.query, t.parameters);
+                    updateLocalWork({
+                      ...localWorkRef.current,
+                      activeTab: t.id,
+                    });
+                  }
+                }}
+              >
+                <option value="">Current editor</option>
+                {localWork.tabs.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+              <button
+                onClick={() =>
+                  setQueryDefinition(formatQuery(query), queryParameters)
+                }
+              >
+                Format
               </button>
               <span className="query-hint">
                 {result
@@ -1307,6 +1760,45 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
           <span className="footer-divider">|</span>v0.1.0
         </span>
       </footer>
+      {localPanel && source && (
+        <Modal
+          title={
+            (
+              {
+                readiness: "Data access check",
+                changes: "Publication change review",
+                queries: "Query sessions",
+                views: "Kept explorations",
+                sheets: "Local output documents",
+                handoff: "Local editing handoff",
+              } as any
+            )[localPanel]
+          }
+          className="local-tools-modal"
+          onClose={() => setLocalPanel(null)}
+        >
+          <LocalTools
+            key={`${source.sessionId}:${localPanel}`}
+            mode={localPanel}
+            source={source}
+            provider={provider}
+            work={localWork}
+            onWork={updateLocalWork}
+            query={query}
+            parameters={queryParameters}
+            graph={visibleGraph}
+            onQuery={setQueryDefinition}
+            onView={restoreView}
+            onRefresh={async (expectedPublicationId) => {
+              await projectAction("etl-refresh", { expectedPublicationId });
+            }}
+            viewSnapshot={keepView}
+            selectedEntity={
+              selection?.kind === "entity" ? selection.entity : null
+            }
+          />
+        </Modal>
+      )}
       {settingsOpen && (
         <SettingsDialog
           settings={settings}

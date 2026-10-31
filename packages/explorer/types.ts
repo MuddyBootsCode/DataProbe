@@ -41,6 +41,7 @@ export interface Appearance {
   display: string | null;
 }
 export interface Workspace {
+  workbench?: import("./local-work").LocalWork;
   revision: number;
   mapping: Mapping | null;
   appearance: Record<string, Appearance>;
@@ -157,6 +158,14 @@ export interface Graph {
   truncated: boolean;
 }
 export interface QueryResult {
+  execution?: {
+    query: string;
+    parameters: QueryParameters;
+    startedAt: string;
+    sourceId: string;
+    publicationId: string | null;
+    scope: string;
+  };
   requestId: string;
   fields: Field[];
   rows: Record<string, Value>[];
@@ -172,4 +181,5 @@ export interface Provider {
   chooseRegistryDirectory?(defaultPath?: string): Promise<string | null>;
   readJsonFile?(): Promise<string | null>;
   saveJsonFile?(name: string, contents: string): Promise<boolean>;
+  saveDocument?(name: string, contents: string): Promise<boolean>;
 }

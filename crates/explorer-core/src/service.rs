@@ -1,5 +1,5 @@
 //! Session lifecycle and durable appearance settings are identical in both hosts.
-use crate::{etl, expand, model::*, query, source};
+use crate::{etl, expand, inspection, model::*, query, source};
 use anyhow::{bail, ensure, Context, Result};
 use fs2::FileExt;
 use serde::Deserialize;
@@ -52,6 +52,30 @@ impl Service {
             self.cancel_all().await;
         }
         match op {
+            "source-readiness" => {
+                if let Some(path) = request["path"].as_str() {
+                    return inspection::readiness(&self.root, &self.config, path).await;
+                }
+                let guard = self.session.lock().await;
+                let session = guard.as_ref().context("Open a source first")?;
+                ensure!(
+                    request["sessionId"].as_str() == Some(&session.source.session_id),
+                    "Source session changed"
+                );
+                inspection::inspect(&session.source).await
+            }
+            "etl-change-review" => {
+                let old = {
+                    let guard = self.session.lock().await;
+                    let session = guard.as_ref().context("Open a linked project")?;
+                    ensure!(
+                        request["sessionId"].as_str() == Some(&session.source.session_id),
+                        "Source session changed"
+                    );
+                    session.source.clone()
+                };
+                inspection::publication_review(&self.config, &old).await
+            }
             "etl-discover" => etl::discover(&self.config).await,
             "etl-registry-directory" => {
                 let value = request
@@ -273,6 +297,12 @@ impl Service {
                     )
                     .await?,
                 )?;
+                if let Some(expected) = request["expectedPublicationId"].as_str() {
+                    ensure!(
+                        expected == manifest.publication_id,
+                        "Available publication changed; review it again before refreshing"
+                    );
+                }
                 let mut workspace = old.workspace.clone();
                 workspace.etl_link = Some(etl::cache(&self.config, &connection, &manifest)?);
                 workspace.mapping = manifest.mapping;
@@ -365,6 +395,7 @@ impl Service {
                                 | "queryParameters"
                                 | "savedQueries"
                                 | "layouts"
+                                | "workbench"
                         )),
                     "Unknown project setting"
                 );
@@ -590,6 +621,9 @@ impl Service {
                         if let Some(value) = request.get("savedQueries") {
                             workspace.saved_queries = serde_json::from_value(value.clone())?;
                         }
+                        if let Some(workbench) = request.get("workbench") {
+                            workspace.workbench = Some(workbench.clone());
+                        }
                         workspace.layouts = serde_json::from_value(request["layouts"].clone())?;
                         validate_preferences(&workspace)?;
                         let info = ProjectInfo {
@@ -623,6 +657,13 @@ impl Service {
                         if let Some(query) = request.get("query") {
                             workspace.query =
                                 Some(query.as_str().context("Query must be text")?.into());
+                        }
+                        if let Some(appearance) = request.get("appearance") {
+                            workspace.appearance = serde_json::from_value(appearance.clone())?;
+                            validate_appearance_for_source(&workspace, &session.source)?;
+                        }
+                        if let Some(workbench) = request.get("workbench") {
+                            workspace.workbench = Some(workbench.clone());
                         }
                         if let Some(layouts) = request.get("layouts") {
                             workspace.layouts = serde_json::from_value(layouts.clone())?;
@@ -959,6 +1000,10 @@ fn project_name(request: &Value) -> Result<String> {
 }
 
 fn validate_preferences(workspace: &Workspace) -> Result<()> {
+    if let Some(workbench) = &workspace.workbench {
+        inspection::validate_workbench(workbench)?;
+    }
+
     if let Some(settings) = &workspace.settings {
         validate_settings(settings)?;
     }
