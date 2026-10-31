@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 if sys.version_info < (3, 12):
     sys.exit('Desktop release tooling requires Python 3.12+. Select that interpreter and retry.')
 import tomllib
@@ -133,7 +134,8 @@ def collect(target, mode):
         verify_packages(target)
         extensions = ['.dmg'] if 'apple' in target else ['.exe'] if 'windows' in target else ['.AppImage', '.deb']
         for extension in extensions:
-            found = list((output(target)/'bundle').rglob('*'+extension))
+            folder = {'.dmg':'dmg','.exe':'nsis','.AppImage':'appimage','.deb':'deb'}[extension]
+            found = list((output(target)/'bundle'/folder).glob('*'+extension))
             assert len(found) == 1, f'Expected one {extension} installer, found {len(found)}'
             original = found[0]
             slug = config['productName'].lower().replace(' ', '-')
@@ -152,18 +154,34 @@ def collect(target, mode):
     print(json.dumps(record, indent=2))
 
 
+def transient_bundle_failure(target, detail):
+    """Only retry the observed macOS disk-image eject race; keep real failures fatal."""
+    return 'apple' in target and 'hdiutil' in detail.lower() and 'resource busy' in detail.lower()
+
+
 def build(target, mode):
     """Use native GitHub runners; normal development bundles keep their existing commands."""
     assert target in TARGETS
     prepare()
-    bundles = ['--no-bundle'] if mode == 'check' else ['--bundles', TARGETS[target][1]]
     env = os.environ.copy()
     env['CI'] = 'true'
     if 'apple' in target:
         env['APPLE_SIGNING_IDENTITY'] = '-'
         env['MACOSX_DEPLOYMENT_TARGET'] = '11.0'
-    run(['npm', 'run', 'desktop:release', '--', '--target', target, '--ci', *bundles, '--', '--locked'], env=env)
+    run(['npm', 'run', 'desktop:release', '--', '--target', target, '--ci', '--no-bundle', '--', '--locked'], env=env)
     self_test(binary(target), target)
+    if mode != 'check':
+        for attempt in range(2):
+            print(f'Packaging {target}, attempt {attempt+1}', flush=True)
+            try:
+                bundled = run(['npm','run','desktop:bundle','--','--target',target,'--ci','--bundles',TARGETS[target][1]], env=env, capture_output=True, text=True)
+                print(bundled.stdout+bundled.stderr, flush=True)
+                break
+            except subprocess.CalledProcessError as error:
+                detail = (error.stdout or '')+(error.stderr or '')
+                print(detail, flush=True)
+                if attempt or not transient_bundle_failure(target, detail): raise
+                time.sleep(5)
     collect(target, mode)
 
 

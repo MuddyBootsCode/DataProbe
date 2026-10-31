@@ -72,6 +72,8 @@ inspection, checksums and validation-before-publication. It builds four native
 Rust targets: Apple Silicon, Intel Mac, Windows x64 and Linux x64. Linux produces
 both AppImage and DEB. Native binaries have a `--self-test` mode; CI checks the real
 bundle/installed package without writing to an existing user workspace.
+Compilation and packaging are separate. Packaging retries once only for the known
+macOS `hdiutil` Resource busy eject race; validation failures still block publication.
 
 - Pull requests compile and self-test the desktop executable without distributing installers.
 - Main/installer-feature pushes and manual `mode=dry_run` produce verified internal

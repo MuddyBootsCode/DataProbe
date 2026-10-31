@@ -1,7 +1,7 @@
 """Pure release metadata/document rules; package checks use real native artifacts in CI."""
 import os
 import unittest
-from desktop_release import START, END, TARGETS, metadata, render, update_readme
+from desktop_release import START, END, TARGETS, metadata, render, update_readme, transient_bundle_failure
 
 
 class ReleaseTests(unittest.TestCase):
@@ -16,6 +16,12 @@ class ReleaseTests(unittest.TestCase):
         self.assertTrue(second.endswith('Human footer.\n'))
         with self.assertRaises(AssertionError): update_readme(START, 'unsafe')
         with self.assertRaises(AssertionError): update_readme(END+START, 'unsafe')
+
+    def test_only_macos_disk_eject_races_are_retryable(self):
+        detail = 'hdiutil: could not eject disk2 - Resource busy'
+        self.assertTrue(transient_bundle_failure('x86_64-apple-darwin',detail))
+        self.assertFalse(transient_bundle_failure('x86_64-pc-windows-msvc',detail))
+        self.assertFalse(transient_bundle_failure('x86_64-apple-darwin','invalid code signature'))
 
     def test_versions_and_icons(self):
         _, _, version = metadata()

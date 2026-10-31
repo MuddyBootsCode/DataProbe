@@ -57,6 +57,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: desktop-${{ matrix.target }}
+          cache-on-failure: true
       - name: Linux prerequisites
         if: runner.os == 'Linux'
         run: |
