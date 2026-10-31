@@ -261,7 +261,7 @@ def summarize(directory, publish=False):
     opened = json.loads(run(['gh','pr','list','--repo',repo,'--base','main','--head',branch,'--state','open','--json','number'],capture_output=True,text=True).stdout)
     body = ROOT/'.runtime/desktop-docs-pr.md'
     body.parent.mkdir(exist_ok=True)
-    body.write_text(f"Update installer downloads and build records for source `{records[0]['commit']}`.\n\nAll four native package checks passed in [GitHub build](https://github.com/{repo}/actions/runs/{run_id}). These are internal builds without verified publisher signing.\n\nOnly README and documentation files change. Application code is excluded. This PR is not merged automatically.\n")
+    body.write_text(f"Update installer downloads and build records for source `{records[0]['commit']}`.\n\nAll four native desktop checks passed in [GitHub build](https://github.com/{repo}/actions/runs/{run_id}). These are internal builds without verified publisher signing.\n\nOnly README and documentation files change. Application code is excluded. This PR is not merged automatically.\n")
     title = f'docs: update desktop build ({records[0]["version"]})'
     if opened:
         run(['gh','pr','edit',str(opened[0]['number']),'--repo',repo,'--title',title,'--body-file',body])
