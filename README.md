@@ -4,6 +4,9 @@ Run `just start` to prepare dependencies and open the Tauri app. Run `just start
 
 The explorer browses local Lance schemas, visualizes bounded connected graphs, runs read-only Cypher through Rust `lance-csr`, and inspects node/relationship properties. The **Schema** view is also an interactive graph: types are nodes and declared relationships are directed edges. Customize node-type icons, colors, sizes and display names in **Schema → select a type → Appearance**. Changes preview immediately and save automatically. Named projects keep separate configurations, even when they use the same source.
 
+Read the [usage guide](USAGE.md) for sources, mappings, projects, Cypher, Query Builder
+and HDC Ingest linking.
+
 ## Desktop installers
 
 [Desktop builds](https://github.com/hyperdimensionalcomputingai/tauri-graph-ui/actions/workflows/desktop-build.yml) · [Latest build and downloads](https://github.com/hyperdimensionalcomputingai/tauri-graph-ui/blob/codex/desktop-build-docs/docs/latest-build.md) · [Installation guide](docs/installation.md)
@@ -101,7 +104,7 @@ GRAPH_EXPLORER_ROOT=/absolute/path/to/data just start web
 
 ## Supported sources and mapping
 
-Open a single `.lance` directory for schema inspection, or a local directory whose immediate children are `.lance` table directories. Table names, versions, live row counts, Arrow property types and nested fields remain useful without a graph mapping. Counts use [Lance 13 `Dataset::count_rows`](https://docs.rs/lance/13.0.0/lance/dataset/struct.Dataset.html#method.count_rows), which supports metadata counting while respecting deletions. Remote stores, catalogs, nonstandard LanceDB layouts and arbitrary inferred graph relationships are outside this release.
+Open a single `.lance` directory for schema inspection, or a local directory whose immediate children are `.lance` table directories. Table names, versions, live row counts, Arrow property types and nested fields remain useful without a graph mapping. Counts use Lance 13 `Dataset::count_rows`, which supports metadata counting while respecting deletions. Remote stores, catalogs, nonstandard LanceDB layouts and arbitrary inferred graph relationships are outside this release.
 
 To explore a graph, put a version-1 `graph-explorer.json` descriptor next to its tables, or use **Schema → Mapping** to import/edit and validate one. Importing saves application metadata outside the dataset and validates actual keys/endpoints. For example:
 

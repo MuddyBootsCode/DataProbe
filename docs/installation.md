@@ -67,8 +67,8 @@ a development shortcut into a checkout's `target/debug` is not a release install
 
 ## Build and publication policy
 
-The pipeline mirrors lance-csr's native matrices, locked dependencies, artifact
-inspection, checksums and validation-before-publication. It builds four native
+The pipeline uses native matrices, locked dependencies, artifact inspection,
+checksums and validation before publication. It builds four native
 Rust targets: Apple Silicon, Intel Mac, Windows x64 and Linux x64. Linux produces
 both AppImage and DEB. Native binaries have a `--self-test` mode; CI checks the real
 bundle/installed package without writing to an existing user workspace.
@@ -130,8 +130,3 @@ python3 scripts/desktop_release.py build --target aarch64-apple-darwin --mode dr
 
 The local release command does not launch Docker or modify the existing Desktop
 shortcut. Existing development `just start` and debug bundle commands remain available.
-
-References: [Tauri distribution](https://v2.tauri.app/distribute/),
-[macOS signing](https://v2.tauri.app/distribute/sign/macos/),
-[Windows signing](https://v2.tauri.app/distribute/sign/windows/),
-[Linux signing](https://v2.tauri.app/distribute/sign/linux/).

@@ -10,7 +10,7 @@ Font Awesome Free is confirmed.
 
 The shared React explorer runs through both a native Tauri provider and a real Rust HTTP provider in Chrome. Source metadata, mapping validation, bounded connected samples, Cypher graph/table results, selected-entity properties, exact keys, atomic appearance persistence and source isolation are implemented. Schema inspection is itself a graph using the same canvas. Both canvases expose Force, Tree, Sequence and Chord layouts beside fit/zoom controls. Table exploration has an explicit Back to graph action. The searchable icon catalog contains all 1,422 icons in the pinned Font Awesome Free Solid package, initially revealing 24 choices. Source selection opens the schema automatically, with black/off-white live-count badges on types and relations. A left-panel Settings cog persists light/dark mode and a graph node limit of 1–5,000 (default 500) across both local hosts. Table rows show meaningful path summaries or nested-value previews with one row-details action; nested property values are readable without disclosure trees.
 
-Anonymous one-hop relationship patterns now resolve configured endpoint types and preserve typed node/path identities. The current engine pin is `49db9f7fcfffb959bd54825123672ab1e791382f`; the original inspected references below remain the planning baseline. App regressions cover both anonymous returns, same-type endpoints, directed matches and aggregate counts. Engine validation passed 663 Rust tests, strict Clippy and 316 affected Python tests, including the stored IC14 fixture, with a temporary Rust-1.94-compatible validation lock. The app retains its own pinned, compatible dependency lock. Validation against that exact Git pin passes 14 frontend tests, five real Lance integration tests, strict workspace Clippy, and HTTP smoke checks for both anonymous forms, cancellation/recovery and unchanged source checksums. The rebuilt native bundle worker returns 131 rows / 36 nodes for both forms and 66 relationships for the named-path form. Both hosts were restarted. Chrome and native Tauri UI execution both show the expected graphs without crashing. After the Mac was unlocked, both anonymous queries were run directly in the desktop editor: 131 rows / 36 nodes for the node return, and 131 rows / 36 nodes / 66 relationships for the named-path return; the rendered native graph was visually verified. Full external LDBC benchmark datasets were not rerun.
+Anonymous one-hop relationship patterns now resolve configured endpoint types and preserve typed node/path identities. The current engine pin is `49db9f7fcfffb959bd54825123672ab1e791382f`. App regressions cover both anonymous returns, same-type endpoints, directed matches and aggregate counts. Engine validation passed 663 Rust tests, strict Clippy and 316 affected Python tests, including the stored IC14 fixture, with a temporary Rust-1.94-compatible validation lock. The app retains its own pinned, compatible dependency lock. Validation against that exact Git pin passes 14 frontend tests, five real Lance integration tests, strict workspace Clippy, and HTTP smoke checks for both anonymous forms, cancellation/recovery and unchanged source checksums. The rebuilt native bundle worker returns 131 rows / 36 nodes for both forms and 66 relationships for the named-path form. Both hosts were restarted. Chrome and native Tauri UI execution both show the expected graphs without crashing. After the Mac was unlocked, both anonymous queries were run directly in the desktop editor: 131 rows / 36 nodes for the node return, and 131 rows / 36 nodes / 66 relationships for the named-path return; the rendered native graph was visually verified. Full external LDBC benchmark datasets were not rerun.
 
 Named local projects now support Create, Rename, Open and Delete from the left panel. Each project owns its source path, mapping, appearance, light/dark theme, node limit, query text, and schema/Explore layout choices. Writes use atomic replacement, stable file locks and workspace revisions; source-based preferences remain compatible and independent projects may reference the same database. Pending edits drain before switching, failed writes remain retryable, and deleted projects cannot be recreated by a stale editor. Opening revalidates source containment and current table metadata. Restored project queries wait for explicit execution; databases are never copied/deleted by project management, and dragged positions remain per host/version, isolated by project.
 
@@ -52,17 +52,23 @@ Remaining qualification: a full automated UI matrix, macOS versions other than t
 
 Chrome is a browser host, not an embedded browser feature inside the desktop app. The initial web service runs on the user's machine and serves both the frontend and API from one origin. Remotely hosted, multi-user access is a later deployment decision.
 
-## Reuse and engine findings
+## Implementation boundaries
 
-Planning inspected `lance-csr` at `dbb8e9fa1dcf0b87daa0700fa0795127e604b2d8`. These are inspected revisions, not claims about the latest remote release. Refresh and pin the selected dependencies during milestone 0.
+The application uses the commit-pinned `lance-csr` Rust dependency through a small
+shared service. The frontend and provider adapters remain independent of sibling
+checkouts. Dependency revisions are recorded in the manifests and lockfiles.
 
-- The public [Rust engine](https://github.com/hyperdimensionalcomputingai/lance-csr/blob/dbb8e9fa1dcf0b87daa0700fa0795127e604b2d8/crates/lance-csr/src/engine.rs) already exposes `EngineSource`, `CypherEngine`, `execute_stream`, dataset versions and CSR statistics. Build a small application service around that API rather than copying the engine into this repository.
-- The reviewed engine builds optional CSR state in memory during session construction. The reviewed `DirNamespace` resolves table locations; it does not establish a persisted graph descriptor. Do not label a source “indexed” from its directory shape or endpoint-like columns.
-- [`GraphConfig`](https://github.com/hyperdimensionalcomputingai/lance-csr/blob/dbb8e9fa1dcf0b87daa0700fa0795127e604b2d8/docs/graph-schema.md) maps labels and relationships to datasets. Names normalize case, and unlabeled `MATCH (n)` is not a valid generic starter query for this revision. Generate examples using actual supported labels.
-- Whole-node projection expands configured properties, while [rich paths](https://github.com/hyperdimensionalcomputingai/lance-csr/blob/dbb8e9fa1dcf0b87daa0700fa0795127e604b2d8/docs/cypher.md) have an Arrow struct representation. Rich paths can materialize participating tables and carry query-local relationship identities. Neither arbitrary result-column names nor those relationship IDs establish durable graph identity.
-- The [Rust usage contract](https://github.com/hyperdimensionalcomputingai/lance-csr/blob/dbb8e9fa1dcf0b87daa0700fa0795127e604b2d8/docs/rust.md) supports streamed results and cooperative deadlines, but joins, sorts and aggregates can buffer. Engine construction can scan endpoint statistics even without CSR. A small canvas limit therefore does not establish bounded backend memory or startup cost.
-
-The implementation adopts the saved-descriptor interpretation under David's implementation authorization: mapping validity is reported separately from acceleration, and no persistent index is created. Supporting an externally persisted CSR format remains a future compatibility task requiring a specified format.
+- Shared graph code handles selection, labels, direction arrows, drag positions,
+  fit and reduced motion. Domain-specific investigation UI stays outside this app.
+- Explicit graph mappings define node and relationship tables, keys and typed
+  endpoints. Directory shape or endpoint-like column names do not establish a graph
+  or persistent index.
+- Whole-node and typed path results retain their actual graph identity. Arbitrary
+  scalar columns do not become graph entities based on their names.
+- Query workers enforce deadlines and result budgets. Joins, sorts and aggregates
+  can buffer; a small canvas limit does not establish a hard backend memory quota.
+- Mapping validity and acceleration are separate states. This release creates no
+  persistent CSR index; another persisted format requires explicit compatibility work.
 
 ## Progressive reveal and the main journey
 
@@ -105,7 +111,7 @@ Appearance changes available on each node type:
 | Size | Small/medium/large presets backed by one validated radius range. Graph painting, label offset, collision spacing and hit testing use the resolved radius. The schema preview shows the same choice at its own diagram scale. |
 | Display name | Choose an eligible property, with a stable ID fallback. Labels update consistently in samples, query graphs and inspectors. |
 
-Use the [official React integration](https://docs.fontawesome.com/web/use-with/react) for DOM icons and bundle selected Free icon assets locally. For the canvas, reuse their SVG path definitions through cached drawing data; verify clipping, contrast and scaling in Chrome and Tauri. Do not depend on an external icon CDN or installed system font. The renderer's [custom canvas callback](https://github.com/vasturiano/react-force-graph) supports this extension.
+Bundle Font Awesome Free assets locally for DOM icons. For the canvas, reuse their SVG path definitions through cached drawing data; verify clipping, contrast and scaling in Chrome and Tauri. Do not depend on an external icon CDN or installed system font. Use the renderer's custom canvas callback for this drawing.
 
 These settings edit graph presentation and declarative mappings. Changing source column types, rewriting properties, deleting types or migrating source data is outside this read-only release.
 
@@ -142,7 +148,7 @@ flowchart TB
   CORE --> STATE
 ```
 
-The shared React package must not import Tauri modules or depend on Tauri globals. The desktop entry point supplies the native provider; the web entry point supplies the HTTP provider. Use [Tauri commands](https://v2.tauri.app/develop/calling-rust/) for native calls, keeping heavy engine work off the UI thread. Tauri uses the operating system's [webview](https://v2.tauri.app/concept/architecture/), so Chrome validation alone does not qualify desktop rendering.
+The shared React package must not import Tauri modules or depend on Tauri globals. The desktop entry point supplies the native provider; the web entry point supplies the HTTP provider. Use Tauri commands for native calls, keeping heavy engine work off the UI thread. Tauri uses the operating system's webview, so Chrome validation alone does not qualify desktop rendering.
 
 Keep the initial repository structure small:
 
@@ -166,7 +172,7 @@ Prove entity conversion from the engine's projection metadata and typed path rec
 
 ## Dataset opening and query limits
 
-Support two explicit source forms first: one local Lance dataset for schema inspection, and a supported local directory of Lance tables with a validated graph descriptor. Qualify an actual LanceDB-created directory separately, including table enumeration and layout behavior for the selected version. Use its schema metadata as described by [LanceDB](https://docs.lancedb.com/tables/schema); source schema mutation APIs are not part of the explorer.
+Support two explicit source forms first: one local Lance dataset for schema inspection, and a supported local directory of Lance tables with a validated graph descriptor. Qualify an actual LanceDB-created directory separately, including table enumeration and layout behavior for the selected version. Read source schema metadata; source schema mutation APIs are not part of the explorer.
 
 Desktop selects a source through a native dialog. The web launcher configures an allowed source/root on the server; Chrome chooses from exposed sources or submits a validated path beneath that root. Chrome does not directly open arbitrary native Lance paths. Resolve canonical paths, reject escapes, and never expose an unrestricted filesystem browser. Serve the browser UI/API from one loopback origin with host/origin validation and a session credential; reject cross-origin mutation requests. Tauri command permissions cover only required capabilities.
 
@@ -202,7 +208,7 @@ Use real generated Lance datasets and actual Rust/provider responses; no mock pr
 
 Test pure transformations, typed value encoding, style precedence and ID namespacing with unit tests. Test mapping/open/query/inspection/persistence through the real Rust core and both adapters. Retain the renderer input-mutation regression. If `lance-csr` changes are needed, run its affected Rust and Cypher regression suites, including the existing 30-query and 14-query sets; record results without implying previously unsupported queries pass.
 
-Use Chrome end-to-end tests against the real local service, plus native Tauri integration/interaction tests. Qualify the [documented Tauri WebDriver route](https://v2.tauri.app/develop/tests/webdriver/) against the pinned toolchain; use real IPC and disable mocking. Keep test-only instrumentation out of release binaries. Verify keyboard operation, narrow-window layout, inspector focus, reduced motion, long values, labels/icons and nonblank centered canvases visually in both hosts.
+Use Chrome end-to-end tests against the real local service, plus native Tauri integration/interaction tests. Qualify native test automation against the pinned toolchain; use real IPC and disable mocking. Keep test-only instrumentation out of release binaries. Verify keyboard operation, narrow-window layout, inspector focus, reduced motion, long values, labels/icons and nonblank centered canvases visually in both hosts.
 
 Record cold/warm startup, first useful graph, query latency, peak backend memory, transferred bytes and interaction responsiveness on named hardware/dataset sizes. Tune provisional limits using those measurements. Cancel must make the UI immediately responsive; verify backend work actually stops or record/restrict noninterruptible operations. Confirm read-only operation by comparing source versions and file inventories/checksums before and after the journey.
 
