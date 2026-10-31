@@ -74,6 +74,8 @@ both AppImage and DEB. Native binaries have a `--self-test` mode; CI checks the 
 bundle/installed package without writing to an existing user workspace.
 Compilation and packaging are separate. Packaging retries once only for the known
 macOS `hdiutil` Resource busy eject race; validation failures still block publication.
+A clean Explorer release compiles Lance/DataFusion; CI allows up to three hours
+per native target and reuses dependency caches for later builds.
 
 - Pull requests compile and self-test the desktop executable without distributing installers.
 - Main/installer-feature pushes and manual `mode=dry_run` produce verified internal
