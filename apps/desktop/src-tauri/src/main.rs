@@ -60,6 +60,15 @@ async fn explorer_rpc(
 
 /// Smoke-test the built native executable against real temporary Lance data without a window.
 fn desktop_self_test() -> Result<(), Box<dyn std::error::Error>> {
+    for directory in [
+        explorer_core::default_data_root()?,
+        explorer_core::default_config_directory()?,
+        explorer_core::etl::discovery_directory()?,
+    ] {
+        if !directory.is_absolute() {
+            return Err("Packaged platform paths must be absolute".into());
+        }
+    }
     let scratch =
         std::env::temp_dir().join(format!("graph-explorer-self-test-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&scratch)?;
