@@ -102,6 +102,20 @@ fn desktop_self_test() -> Result<(), Box<dyn std::error::Error>> {
     let scratch =
         std::env::temp_dir().join(format!("graph-explorer-self-test-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&scratch)?;
+    let exported = scratch.join("local-output.html");
+    write_local_document(
+        exported.to_string_lossy().into_owned(),
+        "<!doctype html><title>Local output</title>".into(),
+    )?;
+    if !std::fs::read_to_string(&exported)?.contains("Local output")
+        || write_local_document(
+            scratch.join("bad.exe").to_string_lossy().into_owned(),
+            "rejected".into(),
+        )
+        .is_ok()
+    {
+        return Err("Native document export validation failed".into());
+    }
     let result = tokio::runtime::Runtime::new()?.block_on(async {
         explorer_core::fixture::generate(&scratch.join("demo")).await?;
         let service = Service::new(scratch.clone(), scratch.join("config"))?;

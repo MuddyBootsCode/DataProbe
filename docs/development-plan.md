@@ -218,6 +218,25 @@ Before delivery, run documented startup and validation from a clean checkout on 
 
 ## Deferred scope and decisions still needed
 
-Defer graph/property writes, source-schema migrations, persistent index creation, 3D, analytics/Graph500, LLM features, Vortex, production cloud authentication and complex version comparison. Query history, schema autocomplete, interactive neighbor expansion and image export are later enhancements. Keep the provider boundary suitable for embedding without adding a universal storage layer.
+Defer graph/property writes, source-schema migrations, persistent index creation, 3D, analytics/Graph500, LLM features, Vortex, production cloud authentication and unbounded record-level comparison. Schema autocomplete, query history, bounded neighbor reads and local SVG export are now implemented; current scope is described in USAGE.md. Keep the provider boundary suitable for embedding without adding a universal storage layer.
 
 The contracts above settle the initial implementation choices. Remaining work expands qualification and distribution rather than adding the requested schema/appearance features or live Chrome support, which are included in v0.1.
+
+## Open source workbench revision — implemented 2026-10-31
+
+Implementation is tracked in the companion Ingest development checklist. This app
+remains a standalone local-first open source reader; no Enterprise client features
+or hosted collaboration are included. New work covers readiness, publication
+comparison, query workspaces, exploration state, portable local output documents
+and explicit local editing handoff. Existing uncommitted navigation edits remain
+separate from this feature. All persisted extensions are versioned and optional.
+
+
+This revision passes 31 frontend tests, 6 core unit tests and 11 real Lance
+integration tests, the real HTTP security/query/paging/cancellation smoke journey,
+and live independent-app readiness/publication review guards. A local query tab and
+output document survived reopening in another Chrome session. The actual macOS
+bundle passes --self-test including native inert-document export. See USAGE.md and
+installation.md for limits and the GitHub billing blocker. Physical Windows/Linux,
+Intel and system PDF output remain unqualified; the user's existing native Query
+Builder draft remains open pending a user save/restart.

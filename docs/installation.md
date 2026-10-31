@@ -130,3 +130,20 @@ python3 scripts/desktop_release.py build --target aarch64-apple-darwin --mode dr
 
 The local release command does not launch Docker or modify the existing Desktop
 shortcut. Existing development `just start` and debug bundle commands remain available.
+
+## Local workbench build — 2026-10-31
+
+The macOS Apple Silicon debug bundle was rebuilt on `codex/open-source-workbench`
+with query sessions, kept explorations, local output documents and explicit editing
+handoffs. Its packaged executable passes real Lance/source and native document-write
+self-tests. The Desktop symlink still resolves to this checkout's rebuilt bundle.
+The user's existing Query Builder session remains open; save it, quit and reopen
+through the Desktop icon to load the new UI. Local bundles include preserved local
+navigation edits that remain uncommitted and outside the feature branch commit.
+
+The [GitHub installer attempt](https://github.com/hyperdimensionalcomputingai/tauri-graph-ui/actions/runs/41249163370)
+failed before build steps: GitHub reports failed recent payments or an exhausted
+spending limit. There are no new Windows/Linux/Intel installers or successful build
+records from that run. Existing successful-build documentation automation is unchanged.
+PDF printing was invoked but its system output could not be verified by automation;
+physical Windows/Linux and Intel desktop checks remain unverified.
