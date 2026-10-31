@@ -89,11 +89,16 @@ version, architecture, GitHub run, artifact links and signing status. The branch
 from `main`; a path allowlist rejects application-code changes. The PR is never
 approved or merged automatically. Latest downloads are visible on that branch while
 review is pending. Human README text outside the generated build block is preserved.
+After a PR closes, its bot branch restarts from current `main`; an explicit lease
+prevents overwriting concurrent changes. Source branches are not rewritten.
 
 The collector uses only GitHub's temporary token with `contents: write`,
 `actions: read` and `pull-requests: write`. Enable the repository's **Allow GitHub
 Actions to create and approve pull requests** setting to permit PR creation; this
-workflow never approves reviews. No publisher credentials or separate PAT are needed.
+workflow never approves reviews. An organization policy can prohibit this setting;
+an organization owner must allow it first. With creation disabled, the workflow can
+still update an existing PR seeded by an authorized maintainer, but cannot open its
+replacement after closure. No publisher credentials or separate PAT are needed.
 The repositories maintain their PRs independently; no synchronized release or shared
 build package is required.
 

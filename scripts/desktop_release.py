@@ -239,26 +239,33 @@ def summarize(directory, publish=False):
     run(['git','fetch','origin','main:refs/remotes/origin/main'])
     source_readme = run(['git','show','origin/main:README.md'],capture_output=True,text=True).stdout
     branch = 'codex/desktop-build-docs'
+    paths = ['README.md','docs/installation.md','docs/latest-build.md','docs/latest-build.json']
+    opened = json.loads(run(['gh','pr','list','--repo',repo,'--base','main','--head',branch,'--state','open','--json','number'],capture_output=True,text=True).stdout)
     fetched = subprocess.run(['git','fetch','origin',branch],cwd=ROOT,capture_output=True)
-    if fetched.returncode == 0:
+    previous = run(['git','rev-parse','FETCH_HEAD'],capture_output=True,text=True).stdout.strip() if fetched.returncode == 0 else None
+    if previous and opened:
         run(['git','switch','-C',branch,'FETCH_HEAD'])
     else:
-        run(['git','switch','-c',branch,'origin/main'])
+        if previous:
+            prior_paths = run(['git','diff','--name-only',f'origin/main...{previous}'],capture_output=True,text=True).stdout.splitlines()
+            assert set(prior_paths) <= set(paths), 'Existing documentation branch contains application changes'
+        # A fresh base avoids add/add conflicts after a previous PR was squash-merged.
+        run(['git','switch','-C',branch,'origin/main'])
     readme = update_readme(source_readme, text)
     (ROOT/'README.md').write_text(readme)
     (ROOT/'docs').mkdir(exist_ok=True)
     (ROOT/'docs/installation.md').write_text(installation)
     (ROOT/'docs/latest-build.md').write_text(text)
     (ROOT/'docs/latest-build.json').write_text(json.dumps(records,indent=2)+'\n')
-    run(['git','add','README.md','docs/installation.md','docs/latest-build.md','docs/latest-build.json'])
+    run(['git','add',*paths])
     changed = subprocess.run(['git','diff','--cached','--quiet'],cwd=ROOT).returncode
     if changed:
         run(['git','-c','user.name=github-actions[bot]','-c','user.email=41898282+github-actions[bot]@users.noreply.github.com','commit','-m',f'docs: record desktop build {run_id}'])
     changed_paths = run(['git','diff','--name-only','origin/main...HEAD'],capture_output=True,text=True).stdout.splitlines()
-    assert set(changed_paths) <= {'README.md','docs/installation.md','docs/latest-build.md','docs/latest-build.json'}, 'Documentation PR contains application changes'
+    assert set(changed_paths) <= set(paths), 'Documentation PR contains application changes'
     if changed:
-        run(['git','push','origin',f'HEAD:{branch}'])
-    opened = json.loads(run(['gh','pr','list','--repo',repo,'--base','main','--head',branch,'--state','open','--json','number'],capture_output=True,text=True).stdout)
+        lease = [f'--force-with-lease=refs/heads/{branch}:{previous}'] if previous and not opened else []
+        run(['git','push',*lease,'origin',f'HEAD:{branch}'])
     body = ROOT/'.runtime/desktop-docs-pr.md'
     body.parent.mkdir(exist_ok=True)
     body.write_text(f"Update installer downloads and build records for source `{records[0]['commit']}`.\n\nAll four native desktop checks passed in [GitHub build](https://github.com/{repo}/actions/runs/{run_id}). These are internal builds without verified publisher signing.\n\nOnly README and documentation files change. Application code is excluded. This PR is not merged automatically.\n")
