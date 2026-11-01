@@ -29,6 +29,15 @@ analytics belong in separate Enterprise applications; no Enterprise gates or
 capabilities are added here. External database-product launchers are not part of
 this Lance-only application.
 
+Local qualification of code revision `7dff389` passes 42 frontend tests, seven Rust
+unit tests, 13 real Lance integration tests and the expanded HTTP smoke suite,
+including unchanged source checksums. A clean Git archive passes locked offline
+npm installation, all frontend tests and production build. The rebuilt Apple
+Silicon bundle passes its packaged self-test and was opened through the actual
+Desktop shortcut. Browser/native interaction checks and remaining platform limits
+are recorded in [qualification evidence](evidence/graph-interaction-qualification.json).
+No remote build or push was performed for this delivery.
+
 ## Implemented scope and remaining qualification
 
 The shared React explorer runs through both a native Tauri provider and a real Rust HTTP provider in Chrome. Source metadata, mapping validation, bounded connected samples, Cypher graph/table results, selected-entity properties, exact keys, atomic appearance persistence and source isolation are implemented. Schema inspection is itself a graph using the same canvas. Both canvases expose Force, Tree, Sequence and Chord layouts beside fit/zoom controls. Table exploration has an explicit Back to graph action. The searchable icon catalog contains all 1,422 icons in the pinned Font Awesome Free Solid package, initially revealing 24 choices. Source selection opens the schema automatically, with black/off-white live-count badges on types and relations. A left-panel Settings cog persists light/dark mode and a graph node limit of 1–5,000 (default 500) across both local hosts. Table rows show meaningful path summaries or nested-value previews with one row-details action; nested property values are readable without disclosure trees.
