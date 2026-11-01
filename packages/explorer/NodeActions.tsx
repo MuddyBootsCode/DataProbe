@@ -1,0 +1,154 @@
+import { useEffect, useRef, useState } from "react";
+import type { SavedQuery } from "./types";
+export interface CanvasAction {
+  id: string;
+  label: string;
+  symbol: string;
+  disabled?: boolean;
+  run: () => void;
+}
+/** A hollow action ring leaves the clicked node visible; text and keyboard access mirror pointer actions. */
+export function NodeActions({
+  x,
+  y,
+  title,
+  actions,
+  queries,
+  onQuery,
+  onClose,
+  stage = false,
+}: {
+  x: number;
+  y: number;
+  title: string;
+  actions: CanvasAction[];
+  queries: SavedQuery[];
+  onQuery: (q: SavedQuery) => void;
+  onClose: () => void;
+  stage?: boolean;
+}) {
+  const root = useRef<HTMLDivElement>(null),
+    [showQueries, setShowQueries] = useState(stage);
+  useEffect(() => {
+    root.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+  }, []);
+  const all = [
+    ...actions,
+    {
+      id: "queries",
+      label: "Saved queries",
+      symbol: "⌘",
+      disabled: !queries.length,
+      run: () => setShowQueries((v) => !v),
+    },
+  ];
+  return (
+    <div
+      ref={root}
+      className={`node-actions ${stage ? "stage-actions" : ""}`}
+      role="menu"
+      aria-label={title}
+      style={{ left: x, top: y }}
+      onPointerDown={(e) => e.stopPropagation()}
+      onMouseDown={(e) => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
+      onContextMenu={(e) => e.preventDefault()}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          onClose();
+        }
+        if (
+          [
+            "ArrowRight",
+            "ArrowLeft",
+            "ArrowDown",
+            "ArrowUp",
+            "Home",
+            "End",
+          ].includes(e.key)
+        ) {
+          e.preventDefault();
+          const items = [
+            ...root.current!.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+          ].filter((n) => n.getAttribute("aria-disabled") !== "true");
+          let i = items.indexOf(document.activeElement as HTMLElement);
+          i =
+            e.key === "Home"
+              ? 0
+              : e.key === "End"
+                ? items.length - 1
+                : (i +
+                    (e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 1) +
+                    items.length) %
+                  items.length;
+          items[i]?.focus();
+        }
+      }}
+    >
+      {!stage && !showQueries && (
+        <svg
+          width="224"
+          height="224"
+          viewBox="-112 -112 224 224"
+          aria-label="Node action ring"
+        >
+          {all.map((a, i) => {
+            const start = (((i / all.length) * 360 - 90) * Math.PI) / 180,
+              end = ((((i + 1) / all.length) * 360 - 90) * Math.PI) / 180,
+              mid = (start + end) / 2;
+            const p = (r: number, t: number) =>
+              `${Math.cos(t) * r},${Math.sin(t) * r}`;
+            const d = `M ${p(102, start)} A 102 102 0 0 1 ${p(102, end)} L ${p(38, end)} A 38 38 0 0 0 ${p(38, start)} Z`;
+            return (
+              <g
+                key={a.id}
+                role="menuitem"
+                aria-label={a.label}
+                aria-disabled={!!a.disabled}
+                tabIndex={a.disabled ? -1 : 0}
+                onClick={() => !a.disabled && a.run()}
+                onKeyDown={(e) => {
+                  if (["Enter", " "].includes(e.key)) {
+                    e.preventDefault();
+                    if (!a.disabled) a.run();
+                  }
+                }}
+              >
+                <path d={d} />
+                <text
+                  x={Math.cos(mid) * 73}
+                  y={Math.sin(mid) * 73 - 4}
+                  className="ring-symbol"
+                >
+                  {a.symbol}
+                </text>
+                <text x={Math.cos(mid) * 73} y={Math.sin(mid) * 73 + 12}>
+                  {a.label}
+                </text>
+                <title>{a.label}</title>
+              </g>
+            );
+          })}
+        </svg>
+      )}
+      {showQueries && (
+        <div className="context-query-list">
+          <strong>{stage ? "Global saved queries" : `${title} queries`}</strong>
+          {queries.length ? (
+            queries.map((q) => (
+              <button key={q.id} role="menuitem" onClick={() => onQuery(q)}>
+                {q.name}
+              </button>
+            ))
+          ) : (
+            <p>No saved queries for this context.</p>
+          )}
+          <button role="menuitem" onClick={onClose}>
+            Close menu
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

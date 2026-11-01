@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "provenance": "Synthetic local interaction fixture. Names and vehicles are invented. Ages are example values, not ages inferred from real people.",
+  "people": [
+    {"id":1,"name":"Avery Chen","age":24,"city":"Seattle"},
+    {"id":2,"name":"Zoë Park","age":38,"city":"Seattle"},
+    {"id":3,"name":"Mina Rossi","age":62,"city":"Portland"},
+    {"id":4,"name":"Noah Reed","age":29,"city":"Portland"},
+    {"id":5,"name":"Isha Patel","age":45,"city":"Tacoma"},
+    {"id":6,"name":"Leo Silva","age":18,"city":"Tacoma"}
+  ],
+  "vehicles": [
+    {"id":1,"make":"Toyota","model":"Corolla","year":2020},
+    {"id":2,"make":"Toyota","model":"Camry","year":2022},
+    {"id":3,"make":"Toyota","model":"RAV4","year":2021},
+    {"id":4,"make":"Toyota","model":"Prius","year":2023},
+    {"id":5,"make":"Ford","model":"Focus","year":2019},
+    {"id":6,"make":"Ford","model":"Escape","year":2021},
+    {"id":7,"make":"Tesla","model":"Model 3","year":2022},
+    {"id":8,"make":"Tesla","model":"Model Y","year":2024}
+  ],
+  "owns": [[1,1],[1,2],[2,3],[3,4],[4,5],[5,6],[5,7],[6,8]],
+  "knows": [[1,2],[2,3],[3,4],[4,5],[5,6],[6,1],[2,5],[3,6]]
+}

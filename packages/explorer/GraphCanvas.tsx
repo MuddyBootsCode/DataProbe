@@ -6,15 +6,26 @@ import type {
   LinkObject,
 } from "react-force-graph-2d";
 import type { Entity, Graph, Source } from "./types";
-import { entityName, iconFor, typeStyle } from "./appearance";
+import { displayLabel, entityName, iconFor, typeStyle } from "./appearance";
 import { forceCollide } from "d3-force-3d";
 import { graphData, linkMidpoint } from "./graph-data";
 import { layouts, layoutPositions, graphScope } from "./layouts";
 import type { Layout } from "./layouts";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { faLayerGroup } from "@fortawesome/free-solid-svg-icons";
+import { NodeActions } from "./NodeActions";
+import {
+  groupedGraph,
+  groupRadius,
+  memberOffset,
+  inRect,
+  curveInRect,
+  type GroupRule,
+  type ViewEntity,
+} from "./graph-interactions";
+import type { SavedQuery } from "./types";
+import { faVectorSquare, faUnlock, faLayerGroup } from "@fortawesome/free-solid-svg-icons";
 
-type Node = NodeObject & Entity;
+type Node = NodeObject & ViewEntity;
 type Link = LinkObject<Node> & {
   entity: Entity;
   __controlPoints?: number[] | null;
@@ -31,10 +42,10 @@ function countBadge(
   if (count === undefined) return;
   const text = count.toLocaleString();
   ctx.save();
-  ctx.font = `600 ${10 / scale}px system-ui`;
+  ctx.font = `600 ${12 / scale}px system-ui`;
   const radius = Math.max(
-    8 / scale,
-    ctx.measureText(text).width / 2 + 3 / scale,
+    10 / scale,
+    ctx.measureText(text).width / 2 + 5 / scale,
   );
   ctx.beginPath();
   ctx.arc(x, y, radius, 0, Math.PI * 2);
@@ -61,6 +72,18 @@ export function GraphCanvas({
   onMultiSelect,
   restoredPositions,
   onPositionsChange,
+  onClear,
+  onContextSelect,
+  onExpand,
+  onHide,
+  onUndo,
+  canUndo = false,
+  expandedNodes = [],
+  groups = [],
+  expandedGroups = [],
+  onToggleGroup,
+  onSavedQuery,
+  savedQueries = [],
 }: {
   graph: Graph;
   source: Source;
@@ -74,10 +97,39 @@ export function GraphCanvas({
   selectedIds?: string[];
   onMultiSelect?: (ids: string[]) => void;
   restoredPositions?: Record<string, { x: number; y: number }>;
+  onClear?: () => void;
+  onContextSelect?: (entity: Entity | null) => void;
+  onExpand?: (entity: Entity, reveal?: boolean) => void;
+  onHide?: (ids: string[]) => void;
+  onUndo?: () => void;
+  canUndo?: boolean;
+  expandedNodes?: string[];
+  groups?: GroupRule[];
+  expandedGroups?: string[];
+  onToggleGroup?: (id: string) => void;
+  onSavedQuery?: (query: SavedQuery, entity?: Entity) => void;
+  savedQueries?: SavedQuery[];
   onPositionsChange?: (
     positions: Record<string, { x: number; y: number }>,
   ) => void;
 }) {
+  const [selectionMode,setSelectionMode]=useState(false);
+  const [menu, setMenu] = useState<{
+      node?: Node;
+      x: number;
+      y: number;
+    } | null>(null),
+    [rectangle, setRectangle] = useState<{
+      start: { x: number; y: number };
+      end: { x: number; y: number };
+    } | null>(null);
+  const boxDrag = useRef<typeof rectangle>(null),
+    suppressClick = useRef(false),
+    lastClick = useRef({ id: "", time: 0 });
+  const projected = useMemo(
+    () => (schema ? graph : groupedGraph(graph, groups, expandedGroups)),
+    [graph, groups, expandedGroups, schema],
+  );
   const container = useRef<HTMLDivElement>(null);
   const api = useRef<ForceGraphMethods<Node, Link> | undefined>(undefined);
   const dragged = useRef(false);
@@ -145,15 +197,45 @@ export function GraphCanvas({
       }
     }
     const next = graphData(
-      graph,
+      projected,
       layout === "force"
         ? (positions.current[positionScope] ?? {})
-        : layoutPositions(graph, layout),
+        : layoutPositions(projected, layout),
       previous,
     );
+    for (const group of next.nodes as Node[]) {
+      if (!group.group) continue;
+      const members = group.group.members;
+      const old = members.map((id) => previous[id]).filter(Boolean);
+      const center =
+        previous[group.id] ||
+        (old.length
+          ? {
+              x: old.reduce((sum, p) => sum + p.x, 0) / old.length,
+              y: old.reduce((sum, p) => sum + p.y, 0) / old.length,
+            }
+          : { x: 100 * next.nodes.findIndex((n) => n.id === group.id), y: 0 });
+      Object.assign(group, center);
+      if (group.group.expanded) {
+        group.fx = center.x;
+        group.fy = center.y;
+        members.forEach((id, index) => {
+          const child = next.nodes.find((n) => n.id === id) as Node | undefined;
+          if (child) {
+            const offset = memberOffset(index, members.length);
+            Object.assign(child, {
+              x: center.x + offset.x,
+              y: center.y + offset.y,
+              fx: center.x + offset.x,
+              fy: center.y + offset.y,
+            });
+          }
+        });
+      }
+    }
     priorData.current = { scope: positionScope, nodes: next.nodes };
     return next;
-  }, [graph, positionScope, layout]);
+  }, [projected, positionScope, layout]);
   const nodeLabels = useMemo(
     () => [...new Set(graph.nodes.map((node) => node.label))].sort(),
     [graph],
@@ -213,8 +295,171 @@ export function GraphCanvas({
       );
     api.current?.d3ReheatSimulation();
   }, [data, layout, nodeDistance, sizeSignature]);
+  useEffect(() => {
+    let first = 0,
+      second = 0;
+    if (menu) {
+      api.current?.resumeAnimation();
+      first = requestAnimationFrame(() => {
+        second = requestAnimationFrame(() => api.current?.pauseAnimation());
+      });
+    } else api.current?.resumeAnimation();
+    return () => {
+      cancelAnimationFrame(first);
+      cancelAnimationFrame(second);
+      api.current?.resumeAnimation();
+    };
+  }, [menu]);
+  function persistPins() {
+    const pins = { ...positions.current[positionScope] };
+    onPositionsChange?.(pins);
+    try {
+      localStorage.setItem(
+        `graph-layout:${positionScope}`,
+        JSON.stringify(pins),
+      );
+    } catch {}
+  }
+  function pin(node: Node) {
+    const pins = (positions.current[positionScope] ||= {});
+    if (pins[node.id]) {
+      delete pins[node.id];
+      node.fx = undefined;
+      node.fy = undefined;
+    } else {
+      node.fx = node.x || 0;
+      node.fy = node.y || 0;
+      pins[node.id] = { x: node.fx, y: node.fy };
+    }
+    persistPins();
+    setMenu(null);
+    api.current?.d3ReheatSimulation();
+  }
+  function clearStage() {
+    if (suppressClick.current) {
+      suppressClick.current = false;
+      return;
+    }
+    setMenu(null);
+    onClear?.();
+  }
+  function openMenu(node: Node | undefined, event: MouseEvent) {
+    event.preventDefault();
+    if (schema) return;
+    if (node) {
+      dragged.current = true;
+      onMultiSelect?.(node.group?.members || [node.id]);
+      onContextSelect?.(node.group ? null : node);
+      api.current?.centerAt(node.x || 0, node.y || 0, 0);
+      setMenu({ node, x: size.width / 2, y: size.height / 2 });
+    } else {
+      const r = container.current!.getBoundingClientRect();
+      setMenu({
+        x: Math.min(size.width - 260, Math.max(8, event.clientX - r.left)),
+        y: Math.min(size.height - 160, Math.max(8, event.clientY - r.top)),
+      });
+    }
+  }
+  function startBox(event: React.PointerEvent<HTMLDivElement>) {
+    if (
+      schema ||
+      !(event.ctrlKey||selectionMode) ||
+      event.button !== 0 ||
+      (event.target instanceof Element &&
+        event.target.closest('button,[role="menu"]'))
+    )
+      return;
+    const r = event.currentTarget.getBoundingClientRect(),
+      p = { x: event.clientX - r.left, y: event.clientY - r.top };
+    event.preventDefault();
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    api.current?.pauseAnimation();
+    boxDrag.current = { start: p, end: p };
+    setRectangle(boxDrag.current);
+  }
+  function moveBox(event: React.PointerEvent<HTMLDivElement>) {
+    if (!boxDrag.current) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const r = event.currentTarget.getBoundingClientRect();
+    boxDrag.current = {
+      ...boxDrag.current,
+      end: { x: event.clientX - r.left, y: event.clientY - r.top },
+    };
+    setRectangle(boxDrag.current);
+  }
+  function endBox(event: React.PointerEvent<HTMLDivElement>) {
+    const box = boxDrag.current;
+    if (!box) return;
+    event.preventDefault();
+    event.stopPropagation();
+    boxDrag.current = null;
+    setRectangle(null);
+    api.current?.resumeAnimation();
+    if (event.currentTarget.hasPointerCapture(event.pointerId))
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    suppressClick.current = true;setSelectionMode(false);
+    if (Math.hypot(box.start.x - box.end.x, box.start.y - box.end.y) < 3) {
+      onClear?.();
+      return;
+    }
+    const rect = {
+        left: Math.min(box.start.x, box.end.x),
+        right: Math.max(box.start.x, box.end.x),
+        top: Math.min(box.start.y, box.end.y),
+        bottom: Math.max(box.start.y, box.end.y),
+      },
+      ids = new Set(selectedIds);
+    const screen = (n: Node) =>
+      api.current!.graph2ScreenCoords(n.x || 0, n.y || 0);
+    for (const n of data.nodes as Node[]) {
+      if (inRect(screen(n), rect))
+        (n.group?.members || [n.id]).forEach((id) => ids.add(id));
+    }
+    for (const l of data.links) {
+      const a =
+          typeof l.source === "object"
+            ? (l.source as Node)
+            : (data.nodes.find((n) => n.id === l.source) as Node),
+        b =
+          typeof l.target === "object"
+            ? (l.target as Node)
+            : (data.nodes.find((n) => n.id === l.target) as Node);
+      if (
+        a &&
+        b &&
+        curveInRect(
+          screen(a),
+          screen(b),
+          (l as Link).__controlPoints?.map((v, i) =>
+            i % 2 === 0
+              ? api.current!.graph2ScreenCoords(v, 0).x
+              : api.current!.graph2ScreenCoords(0, v).y,
+          ),
+          rect,
+        )
+      )
+        ((l.entity as ViewEntity).memberEdges || [l.entity.id]).forEach((id) =>
+          ids.add(id),
+        );
+    }
+    onMultiSelect?.([...ids]);
+  }
   return (
-    <div className="graph-canvas" ref={container}>
+    <div
+      className="graph-canvas"
+      ref={container}
+      onContextMenu={(e) => e.preventDefault()}
+      onPointerDownCapture={startBox}
+      onPointerMoveCapture={moveBox}
+      onPointerUpCapture={endBox}
+      onPointerCancel={() => {
+        boxDrag.current = null;
+        setRectangle(null);
+        api.current?.resumeAnimation();
+      }}
+    >
       {size.width > 0 && size.height > 0 && (
         <ForceGraph<Node, Link>
           ref={api}
@@ -230,7 +475,14 @@ export function GraphCanvas({
                 : `${n.label}: ${n.schemaCount.toLocaleString()} nodes`
               : entityName(n, source)
           }
-          nodeVal={(n) => typeStyle(source, n.label).size ** 2}
+          nodeVal={(n) =>
+            (n.group?.expanded
+              ? groupRadius(n.group.members.length)
+              : typeStyle(source, n.label).size) ** 2
+          }
+          onNodeRightClick={openMenu}
+          onBackgroundRightClick={(event) => openMenu(undefined, event)}
+          onBackgroundClick={clearStage}
           linkLabel={(l) =>
             schema
               ? l.entity.schemaCount === undefined
@@ -239,9 +491,23 @@ export function GraphCanvas({
               : l.entity.label
           }
           linkColor={(l) =>
-            selected === l.entity.id ? colors.selected : colors.link
+            selected === l.entity.id ||
+            selectedIds.includes(l.entity.id) ||
+            (l.entity as ViewEntity).memberEdges?.some((id) =>
+              selectedIds.includes(id),
+            )
+              ? colors.selected
+              : colors.link
           }
-          linkWidth={(l) => (selected === l.entity.id ? 2.5 : 1.2)}
+          linkWidth={(l) =>
+            selected === l.entity.id ||
+            selectedIds.includes(l.entity.id) ||
+            (l.entity as ViewEntity).memberEdges?.some((id) =>
+              selectedIds.includes(id),
+            )
+              ? 2.5
+              : 1.2
+          }
           linkDirectionalArrowLength={5}
           linkDirectionalArrowRelPos={0.85}
           linkCurvature={(l) =>
@@ -270,10 +536,45 @@ export function GraphCanvas({
             if (!dragged.current) api.current?.zoomToFit(0, 70);
             initiallyFitted.current = true;
           }}
-          onNodeDrag={() => {
+          onNodeDrag={(node) => {
             dragged.current = true;
+            if (node.group?.expanded)
+              node.group.members.forEach((id, index) => {
+                const child = data.nodes.find((n) => n.id === id);
+                if (child) {
+                  const offset = memberOffset(
+                    index,
+                    node.group!.members.length,
+                  );
+                  Object.assign(child, {
+                    x: (node.x || 0) + offset.x,
+                    y: (node.y || 0) + offset.y,
+                    fx: (node.x || 0) + offset.x,
+                    fy: (node.y || 0) + offset.y,
+                  });
+                }
+              });
           }}
           onNodeClick={(n, event) => {
+            if (suppressClick.current) {
+              suppressClick.current = false;
+              return;
+            }
+            setMenu(null);
+            const now = performance.now(),
+              double =
+                lastClick.current.id === n.id &&
+                now - lastClick.current.time < 350;
+            lastClick.current = { id: double ? "" : n.id, time: now };
+            if (n.group) {
+              if (double) onToggleGroup?.(n.group.id);
+              else onMultiSelect?.(n.group.members);
+              return;
+            }
+            if (double && !schema) {
+              onExpand?.(n);
+              return;
+            }
             if (event.ctrlKey || event.metaKey || event.shiftKey)
               onMultiSelect?.(
                 selectedIds.includes(n.id)
@@ -286,6 +587,15 @@ export function GraphCanvas({
             }
           }}
           onLinkClick={(l, event) => {
+            if (suppressClick.current) {
+              suppressClick.current = false;
+              return;
+            }
+            setMenu(null);
+            if ((l.entity as ViewEntity).memberEdges) {
+              onMultiSelect?.((l.entity as ViewEntity).memberEdges!);
+              return;
+            }
             if (event.ctrlKey || event.metaKey || event.shiftKey)
               onMultiSelect?.(
                 selectedIds.includes(l.entity.id)
@@ -318,13 +628,26 @@ export function GraphCanvas({
             const style = typeStyle(styleRef.current, n.label);
             const x = n.x ?? 0,
               y = n.y ?? 0,
-              r = style.size;
+              r = n.group?.expanded
+                ? groupRadius(n.group.members.length)
+                : style.size;
             ctx.save();
             ctx.beginPath();
             ctx.arc(x, y, r, 0, Math.PI * 2);
-            ctx.fillStyle = style.color;
+            ctx.fillStyle = n.group?.expanded
+              ? style.color + "22"
+              : style.color;
             ctx.fill();
-            if (selected === n.id) {
+            if (n.group?.expanded) {
+              ctx.strokeStyle = style.color;
+              ctx.lineWidth = 2 / scale;
+              ctx.stroke();
+            }
+            if (
+              selected === n.id ||
+              selectedIds.includes(n.id) ||
+              n.group?.members.every((id) => selectedIds.includes(id))
+            ) {
               ctx.strokeStyle = colors.selected;
               ctx.lineWidth = 2 / scale;
               ctx.stroke();
@@ -341,7 +664,8 @@ export function GraphCanvas({
                 key,
                 new Path2D(Array.isArray(path) ? path.join(" ") : path),
               );
-            const factor = (r * 1.13) / Math.max(w, h);
+            const factor =
+              ((n.group?.expanded ? 12 : r) * 1.13) / Math.max(w, h);
             ctx.translate(x - (w * factor) / 2, y - (h * factor) / 2);
             ctx.scale(factor, factor);
             ctx.fillStyle = "#101319";
@@ -352,7 +676,11 @@ export function GraphCanvas({
               ctx.font = `${Math.max(3, 11 / scale)}px Inter, system-ui`;
               ctx.textAlign = "center";
               ctx.fillStyle = selected === n.id ? colors.selected : colors.text;
-              const label = schema ? n.label : entityName(n, source);
+              const label = schema
+                ? n.label
+                : n.group
+                  ? String(n.key)
+                  : entityName(n, source);
               const visible =
                 label.length > 28 ? label.slice(0, 27) + "…" : label;
               const labelY = y + r + 13 / scale;
@@ -378,11 +706,22 @@ export function GraphCanvas({
                 cells.every((key) => !labelCells.current.has(key))
               ) {
                 ctx.fillText(visible, x, labelY);
+                if (!schema && style.subtitleTemplate && !n.group) {
+                  ctx.font = `${10 / scale}px system-ui`;
+                  ctx.fillText(
+                    displayLabel(style.subtitleTemplate, n.properties).slice(
+                      0,
+                      48,
+                    ),
+                    x,
+                    labelY + 13 / scale,
+                  );
+                }
                 cells.forEach((key) => labelCells.current.add(key));
               }
               ctx.restore();
             }
-            if (schema)
+            if (schema || n.group)
               countBadge(ctx, n.schemaCount, x + r * 0.72, y - r * 0.72, scale);
           }}
           nodePointerAreaPaint={(n, color, ctx) => {
@@ -391,7 +730,9 @@ export function GraphCanvas({
             ctx.arc(
               n.x ?? 0,
               n.y ?? 0,
-              typeStyle(source, n.label).size + 3,
+              (n.group?.expanded
+                ? groupRadius(n.group.members.length)
+                : typeStyle(source, n.label).size) + 3,
               0,
               2 * Math.PI,
             );
@@ -429,10 +770,101 @@ export function GraphCanvas({
           }}
         />
       )}
+      {rectangle && (
+        <div
+          className="graph-selection-rectangle"
+          style={{
+            left: Math.min(rectangle.start.x, rectangle.end.x),
+            top: Math.min(rectangle.start.y, rectangle.end.y),
+            width: Math.abs(rectangle.start.x - rectangle.end.x),
+            height: Math.abs(rectangle.start.y - rectangle.end.y),
+          }}
+        />
+      )}
+      {menu && (
+        <NodeActions
+          x={menu.x}
+          y={menu.y}
+          title={menu.node?.label || "Stage"}
+          stage={!menu.node}
+          onClose={() => setMenu(null)}
+          queries={savedQueries.filter((q) =>
+            menu.node
+              ? !menu.node.group && q.nodeType === menu.node.label
+              : !q.nodeType,
+          )}
+          onQuery={(q) => {
+            onSavedQuery?.(q, menu.node);
+            setMenu(null);
+          }}
+          actions={
+            menu.node
+              ? [
+                  {
+                    id: "expand",
+                    label: menu.node.group
+                      ? menu.node.group.expanded
+                        ? "Collapse"
+                        : "Expand"
+                      : expandedNodes.includes(menu.node.id)
+                        ? "Collapse"
+                        : "Expand",
+                    symbol: "↔",
+                    run: () => {
+                      const n = menu.node!;
+                      if (n.group) onToggleGroup?.(n.group.id);
+                      else onExpand?.(n);
+                      setMenu(null);
+                    },
+                  },
+                  {
+                    id: "links",
+                    label: "Reveal links",
+                    symbol: "⌁",
+                    disabled: !!menu.node.group,
+                    run: () => {
+                      onExpand?.(menu.node!, true);
+                      setMenu(null);
+                    },
+                  },
+                  {
+                    id: "pin",
+                    label: positions.current[positionScope]?.[menu.node.id]
+                      ? "Unpin"
+                      : "Pin",
+                    symbol: "⌖",
+                    run: () => pin(menu.node!),
+                  },
+                  {
+                    id: "hide",
+                    label: "Dismiss",
+                    symbol: "−",
+                    run: () => {
+                      onHide?.(menu.node!.group?.members || [menu.node!.id]);
+                      setMenu(null);
+                    },
+                  },
+                  {
+                    id: "undo",
+                    label: "Undo",
+                    symbol: "↶",
+                    disabled: !canUndo,
+                    run: () => {
+                      onUndo?.();
+                      setMenu(null);
+                    },
+                  },
+                ]
+              : []
+          }
+        />
+      )}
       <div className="canvas-controls">
+        {!schema&&<button title="Rectangle selection (Ctrl + drag)" aria-label="Select with rectangle" aria-pressed={selectionMode} onClick={()=>{setMenu(null);setSelectionMode(v=>!v);}}><FontAwesomeIcon icon={faVectorSquare}/></button>}
         {!schema && (
           <button
-            title="Release pinned positions"
+            title="Release all pinned positions"
+            aria-label="Release all pins"
             onClick={() => {
               for (const n of data.nodes) {
                 n.fx = undefined;
@@ -444,7 +876,7 @@ export function GraphCanvas({
               api.current?.d3ReheatSimulation();
             }}
           >
-            Release pins
+            <FontAwesomeIcon icon={faUnlock} />
           </button>
         )}
         <details className="layout-picker">

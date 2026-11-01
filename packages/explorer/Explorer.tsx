@@ -55,6 +55,17 @@ import { graphScope, layouts } from "./layouts";
 import { entityName, iconFor, icons, palette, typeStyle } from "./appearance";
 import { GraphCanvas } from "./GraphCanvas";
 import { QueryEditor } from "./QueryEditor";
+import { QueryPrompt } from "./QueryPrompt";
+import { DisplayLabels, VisualPanel } from "./VisualPanel";
+import {
+  checkVisual,
+  emptyVisual,
+  collapseAdded,
+  projectionRules,
+  type ExpansionAdded,
+  type VisualSettings,
+} from "./graph-interactions";
+import { formFields, checkedParameters } from "./saved-query-forms";
 import { SavedQueries } from "./SavedQueries";
 import { AdvancedExpand } from "./AdvancedExpand";
 import { EtlConnections } from "./EtlConnections";
@@ -134,6 +145,22 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
   const [typeFilter, setTypeFilter] = useState(""),
     [drafts, setDrafts] = useState<Record<string, Appearance>>({});
   const [hiddenTypes, setHiddenTypes] = useState<string[]>([]);
+  const [expandedGroups, setExpandedGroups] = useState<string[]>([]),
+    [expansions, setExpansions] = useState<Record<string, ExpansionAdded>>({}),
+    [visualValues, setVisualValues] = useState<
+      Record<string, Record<string, Value>>
+    >({}),
+    [parameterQuery, setParameterQuery] = useState<{
+      saved: SavedQuery;
+      node?: Entity;
+    } | null>(null),
+    [editorFullscreen, setEditorFullscreen] = useState(false),
+    [createQueryOnOpen, setCreateQueryOnOpen] = useState(false);
+  const visualRequest = useRef<string | null>(null),
+    visualCancelled = useRef(false);
+  useEffect(() => {
+    setVisualValues({});
+  }, [graph, source?.sourceId]);
   const [localWork, setLocalWork] = useState<LocalWork>(emptyLocalWork),
     [localPanel, setLocalPanel] = useState<string | null>(null),
     [graphSearch, setGraphSearch] = useState(""),
@@ -155,6 +182,8 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
     rules: PropertyRule[];
     selectedIds: string[];
     positions: Record<string, { x: number; y: number }>;
+    expandedGroups: string[];
+    expansions: Record<string, ExpansionAdded>;
   };
   const [explorePast, setExplorePast] = useState<ExplorationState[]>([]),
     [exploreFuture, setExploreFuture] = useState<ExplorationState[]>([]);
@@ -164,7 +193,13 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
   const visibleGraph = useMemo(
     () =>
       filterGraph(
-        graph,
+        {
+          ...graph,
+          nodes: graph.nodes.map((n) => ({
+            ...n,
+            properties: { ...n.properties, ...visualValues[n.id] },
+          })),
+        },
         hiddenTypes,
         settings.nodeLimit,
         graphSearch,
@@ -173,6 +208,7 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
       ),
     [
       graph,
+      visualValues,
       hiddenTypes,
       settings.nodeLimit,
       graphSearch,
@@ -316,6 +352,9 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
     setExplorePast([]);
     setExploreFuture([]);
     setPropertyRules([]);
+    setExpandedGroups([]);
+    setExpansions({});
+    setParameterQuery(null);
     setLocalWork(local);
     localWorkRef.current = local;
     setLocalPanel(null);
@@ -387,6 +426,7 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
               queryParameters,
               layouts: projectLayouts,
               workbench: localWorkRef.current,
+              visual: sourceRef.current?.workspace.visual,
             }
           : {}),
       });
@@ -521,9 +561,203 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
     setQueryDefinition(saved.query, saved.parameters);
     setSavedQueriesOpen(false);
   }
-  function runSavedQuery(saved: SavedQuery) {
-    loadSavedQuery(saved);
-    void run({ query: saved.query, parameters: saved.parameters });
+  function runSavedQuery(saved: SavedQuery, node?: Entity) {
+    if (Object.keys(formFields(saved)).length) {
+      setParameterQuery({ saved, node });
+      setSavedQueriesOpen(false);
+      return;
+    }
+    executeSavedQuery(
+      saved,
+      checkedParameters(saved, saved.parameters, node),
+      node,
+    );
+  }
+  function executeSavedQuery(
+    saved: SavedQuery,
+    parameters: QueryParameters,
+    node?: Entity,
+  ) {
+    if (node && saved.nodeType && parameters.nodeKey) {
+      const m = sourceRef.current?.mapping?.nodes.find(
+          (n) => n.label === node.label,
+        ),
+        type = sourceRef.current?.tables
+          .find((t) => t.name === m?.table)
+          ?.fields.find((f) => f.name === m?.key)?.dataType;
+      parameters.nodeKey = {
+        type: type && /^(U?Int)/.test(type) ? "integer" : "string",
+        value: String(node.key),
+      };
+    }
+    setQueryDefinition(saved.query, parameters);
+    setParameterQuery(null);
+    setSavedQueriesOpen(false);
+    void run({
+      query: saved.query,
+      parameters,
+      savedQueryId: saved.id,
+      contextEntityId: node?.id,
+    });
+  }
+  function undoView() {
+    if (!explorePast.length) return;
+    setExploreFuture((f) => [explorationState(), ...f].slice(0, 10));
+    setExplorePast((p) => p.slice(0, -1));
+    applyExploration(explorePast[explorePast.length - 1]);
+  }
+  function updateVisual(visual: VisualSettings) {
+    const current = sourceRef.current;
+    if (!current) return;
+    try {
+      checkVisual(current, visual);
+    } catch (e) {
+      setError(String(e));
+      return;
+    }
+    rememberExploration();
+    const next = { ...current, workspace: { ...current.workspace, visual } };
+    sourceRef.current = next;
+    setSource(next);
+    setExpandedGroups([]);
+    setVisualValues({});
+    if (current.project) scheduleSave("visual", "preferences", { visual });
+  }
+  async function applyVisual() {
+    const current = sourceRef.current;
+    if (!current || running || busy) return;
+    const ticket = generation.current,
+      values: Record<string, Record<string, Value>> = {};
+    visualCancelled.current = false;
+    setBusy("Computing visual properties");
+    setError("");
+    try {
+      await flushSaves();
+      const rules = projectionRules(effective || current);
+      for (const rule of rules) {
+        const nodes = graphRef.current.nodes.filter(
+          (n) => n.label === rule.label,
+        );
+        for (let offset = 0; offset < nodes.length; offset += 60) {
+          if (visualCancelled.current)
+            throw new Error("Visual calculation cancelled");
+          const batch = nodes.slice(offset, offset + 60);
+          const compiled = await request<CompiledExpansion>("visual-compile", {
+            label: rule.label,
+            entityIds: batch.map((n) => n.id),
+            expression: rule.expression,
+          });
+          const id = crypto.randomUUID();
+          visualRequest.current = id;
+          const result = await request<QueryResult>("query", {
+            ...compiled,
+            purpose: "preview",
+            requestId: id,
+          });
+          if (ticket !== generation.current) return;
+          const byKey = new Map(
+            batch.map((n) => [JSON.stringify(n.key), n.id]),
+          );
+          for (const row of result.rows) {
+            const id = byKey.get(JSON.stringify(row.key));
+            if (id) values[id] = { ...values[id], [rule.name]: row.value };
+          }
+        }
+      }
+      if (ticket === generation.current) setVisualValues(values);
+    } catch (e) {
+      if (ticket === generation.current) setError(String(e));
+    } finally {
+      visualRequest.current = null;
+      if (ticket === generation.current) setBusy("");
+    }
+  }
+  function cancelVisual() {
+    visualCancelled.current = true;
+    if (visualRequest.current)
+      void request("cancel", { requestId: visualRequest.current });
+  }
+  async function expandNode(entity: Entity, reveal = false) {
+    if (running || busy) return;
+    if (expansions[entity.id] && !reveal) {
+      rememberExploration();
+      const next = collapseAdded(
+        graphRef.current,
+        expansions[entity.id],
+        Object.entries(expansions)
+          .filter(([id]) => id !== entity.id)
+          .map(([, v]) => v),
+      );
+      setGraph(next);
+      graphRef.current = next;
+      setExpansions((current) => {
+        const next = { ...current };
+        delete next[entity.id];
+        return next;
+      });
+      return;
+    }
+    const ticket = generation.current;
+    setBusy("Reading neighboring records");
+    setError("");
+    try {
+      const compiled = await request<CompiledExpansion>("neighbor-compile", {
+        label: entity.label,
+        entityId: entity.id,
+      });
+      const incoming = await previewExpansion(compiled);
+      if (ticket !== generation.current) return;
+      rememberExploration();
+      const before = graphRef.current,
+        next = mergeGraph(before, incoming.graph, settings.nodeLimit);
+      const addition = {
+        nodes: next.nodes
+          .filter((n) => !before.nodes.some((x) => x.id === n.id))
+          .map((n) => n.id),
+        edges: next.edges
+          .filter((n) => !before.edges.some((x) => x.id === n.id))
+          .map((n) => n.id),
+      };
+      setExpansions((current) => ({
+        ...current,
+        [entity.id]: {
+          nodes: [
+            ...new Set([
+              ...(current[entity.id]?.nodes || []),
+              ...addition.nodes,
+            ]),
+          ],
+          edges: [
+            ...new Set([
+              ...(current[entity.id]?.edges || []),
+              ...addition.edges,
+            ]),
+          ],
+        },
+      }));
+      setGraph(next);
+      graphRef.current = next;
+      setExpandedGraph(true);
+      if (reveal) {
+        const ids = new Set(
+          incoming.graph.nodes
+            .map((n) => n.id)
+            .concat(incoming.graph.edges.map((e) => e.id)),
+        );
+        setHiddenIds((v) => v.filter((id) => !ids.has(id)));
+        setHiddenTypes([]);
+        setGraphSearch("");
+        setPropertyRules([]);
+      }
+      if (incoming.truncated || next.truncated)
+        setError(
+          "Neighbor results are bounded by 100 paths and the configured graph budget; additional relationships may exist.",
+        );
+    } catch (e) {
+      if (ticket === generation.current) setError(String(e));
+    } finally {
+      if (ticket === generation.current) setBusy("");
+    }
   }
   function updateSavedQueries(queries: SavedQuery[]) {
     setSavedQueriesDraft(queries);
@@ -572,6 +806,8 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
       rules: structuredClone(propertyRules),
       selectedIds: [...selectedIds],
       positions: structuredClone(restoredPositions),
+      expandedGroups: [...expandedGroups],
+      expansions: structuredClone(expansions),
     };
   }
   function rememberExploration() {
@@ -587,6 +823,8 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
     setPropertyRules(state.rules);
     setSelectedIds(state.selectedIds);
     setRestoredPositions(state.positions);
+    setExpandedGroups(state.expandedGroups);
+    setExpansions(state.expansions);
     setExpandedGraph(true);
   }
   function updateLocalWork(next: LocalWork) {
@@ -722,6 +960,8 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
       if (ticket !== generation.current) return;
       rememberExploration();
       setGraph(value);
+      setExpansions({});
+      setExpandedGroups([]);
       autoExplore.current = false;
       setResult(null);
       setExpandedGraph(false);
@@ -733,7 +973,12 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
       if (ticket === generation.current) setBusy("");
     }
   }
-  async function run(definition?: CompiledExpansion) {
+  async function run(
+    definition?: CompiledExpansion & {
+      savedQueryId?: string;
+      contextEntityId?: string;
+    },
+  ) {
     if (running || busy || !sourceRef.current?.mapping) return;
     autoExplore.current = false;
     const ticket = generation.current,
@@ -752,8 +997,12 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
         query: executed.query,
         parameters: executed.parameters,
         requestId: id,
+        savedQueryId: definition?.savedQueryId,
+        contextEntityId: definition?.contextEntityId,
       });
       if (ticket !== generation.current) return;
+      setExpansions({});
+      setExpandedGroups([]);
       recordQuery("complete", executed as CompiledExpansion, {
         elapsedMs: value.elapsedMs,
         totalRows: value.totalRows,
@@ -787,7 +1036,13 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
       if (ticket === generation.current)
         setSelection((current) =>
           current?.kind === "entity" && current.entity.id === value.id
-            ? { kind: "entity", entity: value }
+            ? {
+                kind: "entity",
+                entity: {
+                  ...value,
+                  properties: { ...value.properties, ...entity.properties },
+                },
+              }
             : current,
         );
     } catch (e) {
@@ -858,7 +1113,12 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
                 (edge) => edge.label === selection.label,
               )?.table
             : undefined;
-  const demo = sources?.sources.find((s) => s.name === "demo");
+  const demo =
+    sources?.sources.find(
+      (s) =>
+        s.name.includes("interaction-demo") ||
+        s.name.startsWith("Interaction demo"),
+    ) || sources?.sources.find((s) => s.name === "demo");
   const nodeTypes =
     source?.mapping?.nodes.filter((n) =>
       n.label.toLowerCase().includes(typeFilter.toLowerCase()),
@@ -1084,6 +1344,7 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
                 <summary>Local tools</summary>
                 <div>
                   {[
+                    ["visual", "Grouping & virtual properties"],
                     ["readiness", "Check data access"],
                     ["queries", "Query sessions"],
                     ["views", "Kept explorations"],
@@ -1098,7 +1359,17 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
                     <button
                       key={mode}
                       aria-label={label}
-                      onClick={() => setLocalPanel(mode)}
+                      onClick={async (event) => {
+                        event.currentTarget
+                          .closest("details")
+                          ?.removeAttribute("open");
+                        try {
+                          await flushSaves();
+                          setLocalPanel(mode);
+                        } catch (e) {
+                          setError(String(e));
+                        }
+                      }}
                     >
                       {label}
                     </button>
@@ -1391,7 +1662,38 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
                   selected={selectedId}
                   onSelect={selectEntity}
                   selectedIds={selectedIds}
-                  onMultiSelect={setSelectedIds}
+                  onMultiSelect={(ids) => {
+                    setSelectedIds(ids);
+                    if (!ids.includes(selectedId || "")) setSelection(null);
+                  }}
+                  onContextSelect={(entity) =>
+                    setSelection(entity ? { kind: "entity", entity } : null)
+                  }
+                  onClear={() => {
+                    setSelectedIds([]);
+                    setSelection(null);
+                    setExpandedGroups([]);
+                  }}
+                  onExpand={(entity, reveal) => void expandNode(entity, reveal)}
+                  expandedNodes={Object.keys(expansions)}
+                  onHide={(ids) => {
+                    rememberExploration();
+                    setHiddenIds((v) => [...new Set([...v, ...ids])]);
+                    setSelectedIds([]);
+                    setSelection(null);
+                  }}
+                  onUndo={undoView}
+                  canUndo={!!explorePast.length}
+                  groups={source.workspace.visual?.groups || []}
+                  expandedGroups={expandedGroups}
+                  onToggleGroup={(id) => {
+                    rememberExploration();
+                    setExpandedGroups((v) =>
+                      v.includes(id) ? v.filter((x) => x !== id) : [...v, id],
+                    );
+                  }}
+                  onSavedQuery={runSavedQuery}
+                  savedQueries={savedQueriesDraft}
                   restoredPositions={restoredPositions}
                   onPositionsChange={(positions) => {
                     rememberExploration();
@@ -1568,7 +1870,7 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
         </div>
         {source?.mapping && (
           <section
-            className={`query-dock ${queryOpen ? "" : "collapsed"}`}
+            className={`query-dock ${queryOpen ? "" : "collapsed"} ${editorFullscreen ? "editor-fullscreen" : ""}`}
             style={queryOpen ? { height: queryHeight } : undefined}
             aria-label="Cypher workspace"
           >
@@ -1731,6 +2033,21 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
                 value={query}
                 onChange={changeQuery}
                 onRun={() => void run()}
+                onSave={() => {
+                  setCreateQueryOnOpen(true);
+                  setSavedQueriesOpen(true);
+                }}
+                onHistory={() => setLocalPanel("queries")}
+                onFullscreen={() => {
+                  setQueryOpen(true);
+                  setEditorFullscreen((v) => !v);
+                }}
+                onFormat={() =>
+                  setQueryDefinition(
+                    formatQuery(queryRef.current),
+                    queryParametersRef.current,
+                  )
+                }
                 mapping={source?.mapping ?? null}
                 tables={source?.tables ?? []}
               />
@@ -1765,6 +2082,7 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
           title={
             (
               {
+                visual: "Grouping & virtual properties",
                 readiness: "Data access check",
                 changes: "Publication change review",
                 queries: "Query sessions",
@@ -1777,26 +2095,38 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
           className="local-tools-modal"
           onClose={() => setLocalPanel(null)}
         >
-          <LocalTools
-            key={`${source.sessionId}:${localPanel}`}
-            mode={localPanel}
-            source={source}
-            provider={provider}
-            work={localWork}
-            onWork={updateLocalWork}
-            query={query}
-            parameters={queryParameters}
-            graph={visibleGraph}
-            onQuery={setQueryDefinition}
-            onView={restoreView}
-            onRefresh={async (expectedPublicationId) => {
-              await projectAction("etl-refresh", { expectedPublicationId });
-            }}
-            viewSnapshot={keepView}
-            selectedEntity={
-              selection?.kind === "entity" ? selection.entity : null
-            }
-          />
+          {localPanel === "visual" ? (
+            <VisualPanel
+              source={effective!}
+              error={error}
+              appliedCount={Object.keys(visualValues).length}
+              onChange={updateVisual}
+              onApply={() => void applyVisual()}
+              busy={!!busy || !!running}
+              onCancel={cancelVisual}
+            />
+          ) : (
+            <LocalTools
+              key={`${source.sessionId}:${localPanel}`}
+              mode={localPanel}
+              source={source}
+              provider={provider}
+              work={localWork}
+              onWork={updateLocalWork}
+              query={query}
+              parameters={queryParameters}
+              graph={visibleGraph}
+              onQuery={setQueryDefinition}
+              onView={restoreView}
+              onRefresh={async (expectedPublicationId) => {
+                await projectAction("etl-refresh", { expectedPublicationId });
+              }}
+              viewSnapshot={keepView}
+              selectedEntity={
+                selection?.kind === "entity" ? selection.entity : null
+              }
+            />
+          )}
         </Modal>
       )}
       {settingsOpen && (
@@ -1865,16 +2195,42 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
           />
         </Modal>
       )}
+      {parameterQuery && (
+        <Modal
+          title={
+            parameterQuery.saved.prompt?.title || parameterQuery.saved.name
+          }
+          onClose={() => setParameterQuery(null)}
+        >
+          <QueryPrompt
+            saved={parameterQuery.saved}
+            node={parameterQuery.node}
+            onCancel={() => setParameterQuery(null)}
+            onRun={(values) =>
+              executeSavedQuery(
+                parameterQuery.saved,
+                values,
+                parameterQuery.node,
+              )
+            }
+          />
+        </Modal>
+      )}
       {savedQueriesOpen && source?.mapping && (
         <Modal
           title="Saved queries"
           className="query-panel"
-          onClose={() => setSavedQueriesOpen(false)}
+          onClose={() => {
+            setSavedQueriesOpen(false);
+            setCreateQueryOnOpen(false);
+          }}
         >
           <SavedQueries
             queries={savedQueriesDraft}
             currentQuery={query}
             currentParameters={queryParameters}
+            createOnOpen={createQueryOnOpen}
+            nodeTypes={source.mapping.nodes.map((n) => n.label)}
             hasProject={!!source.project}
             onChange={updateSavedQueries}
             onLoad={loadSavedQuery}
@@ -1883,7 +2239,10 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
               setSavedQueriesOpen(false);
               setProjectsOpen(true);
             }}
-            onClose={() => setSavedQueriesOpen(false)}
+            onClose={() => {
+              setSavedQueriesOpen(false);
+              setCreateQueryOnOpen(false);
+            }}
           />
         </Modal>
       )}
@@ -2775,6 +3134,7 @@ function TypeInspector({
               <option key={f.name}>{f.name}</option>
             ))}
         </select>
+        <DisplayLabels key={node.label} style={style} onChange={onChange} />
         <div className="save-row">
           <span role="status">{saveStatus || "Saved automatically"}</span>
           <button onClick={onReset}>Reset type</button>
@@ -2826,7 +3186,11 @@ function EntityInspector({
             <div className="property-key">
               <strong>{key}</strong>
               <code>
-                {fields.find((f) => f.name === key)?.dataType ?? "Value"}
+                {source.workspace.visual?.properties.some(
+                  (p) => p.label === entity.label && p.name === key,
+                )
+                  ? "Virtual value"
+                  : (fields.find((f) => f.name === key)?.dataType ?? "Value")}
               </code>
               <Copy value={value} />
             </div>

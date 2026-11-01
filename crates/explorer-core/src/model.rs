@@ -58,6 +58,10 @@ pub struct Appearance {
     pub color: String,
     pub size: u32,
     pub display: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_template: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtitle_template: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -79,6 +83,8 @@ pub struct Workspace {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workbench: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visual: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub etl_link: Option<crate::etl::EtlLink>,
 }
 
@@ -99,6 +105,10 @@ pub struct SavedQuery {
     pub name: String,
     pub query: String,
     pub parameters: BTreeMap<String, QueryParameter>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<Value>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

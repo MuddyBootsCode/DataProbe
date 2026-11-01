@@ -38,7 +38,7 @@ fn check_value(data_type: &str, parameter: &QueryParameter) -> Result<()> {
     Ok(())
 }
 
-fn anchor_parameter(
+pub(crate) fn anchor_parameter(
     source: &Source,
     label: &str,
     entity_id: &str,

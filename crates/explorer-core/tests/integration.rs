@@ -968,3 +968,105 @@ async fn local_work_survives_project_export_and_readiness_keeps_versions() -> an
         .all(|t| t["version"] == 1));
     Ok(())
 }
+
+#[tokio::test]
+async fn interaction_demo_executes_virtuals_neighbor_reads_and_checked_saved_queries(
+) -> anyhow::Result<()> {
+    use explorer_core::visual;
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().canonicalize()?;
+    let data = root.join("interaction-demo");
+    fixture::interaction_demo(&data).await?;
+    let config = root.join("config");
+    let source = source::open(&root, &data, &config).await?;
+    assert_eq!(source.tables.len(), 4);
+    assert_eq!(source.workspace.saved_queries.len(), 5);
+    assert!(source.workspace.visual.is_some());
+    let snapshot = source::snapshot(&source).await?;
+    assert_eq!(
+        (snapshot.graph.nodes.len(), snapshot.graph.edges.len()),
+        (14, 16)
+    );
+    let people: Vec<_> = snapshot
+        .graph
+        .nodes
+        .iter()
+        .filter(|n| n.label == "Person")
+        .collect();
+    let compiled = visual::compile(
+        &source,
+        &json!({"op":"visual-compile","label":"Person","entityIds":people.iter().map(|n|&n.id).collect::<Vec<_>>(),"expression":"CASE WHEN n.age < 30 THEN 'Under 30' ELSE '30 and over' END"}),
+    )?;
+    let result = query::execute(QueryInput {
+        source: source.clone(),
+        query: compiled["query"].as_str().unwrap().into(),
+        request_id: "virtual".into(),
+        node_limit: 500,
+        parameters: serde_json::from_value(compiled["parameters"].clone())?,
+    })
+    .await?;
+    assert_eq!(result.rows.len(), 6);
+    assert!(result.rows.iter().any(|r| r["value"] == "Under 30"));
+    for expr in ["toString(n.age)", "toUpper(n.name)"] {
+        let compiled = visual::compile(
+            &source,
+            &json!({"op":"visual-compile","label":"Person","entityIds":[people[0].id],"expression":expr}),
+        )?;
+        let result = query::execute(QueryInput {
+            source: source.clone(),
+            query: compiled["query"].as_str().unwrap().into(),
+            request_id: "display".into(),
+            node_limit: 500,
+            parameters: serde_json::from_value(compiled["parameters"].clone())?,
+        })
+        .await?;
+        assert_eq!(result.rows.len(), 1);
+        assert!(result.rows[0]["value"].is_string());
+    }
+    let compiled = visual::compile(
+        &source,
+        &json!({"op":"neighbor-compile","label":"Person","entityId":people[0].id}),
+    )?;
+    let result = query::execute(QueryInput {
+        source: source.clone(),
+        query: compiled["query"].as_str().unwrap().into(),
+        request_id: "neighbors".into(),
+        node_limit: 500,
+        parameters: serde_json::from_value(compiled["parameters"].clone())?,
+    })
+    .await?;
+    assert!(!result.graph.edges.is_empty());
+    let mut request = json!({"parameters":{"minAge":{"type":"integer","value":"-1"},"maxAge":{"type":"integer","value":"65"}}});
+    assert!(visual::prepare_saved(&source, "people-age", &mut request).is_err());
+    request["parameters"]["minAge"]["value"] = json!(18.to_string());
+    visual::prepare_saved(&source, "people-age", &mut request)?;
+    let result = query::execute(QueryInput {
+        source: source.clone(),
+        query: request["query"].as_str().unwrap().into(),
+        request_id: "saved".into(),
+        node_limit: 500,
+        parameters: serde_json::from_value(request["parameters"].clone())?,
+    })
+    .await?;
+    assert_eq!(result.graph.nodes.len(), 6);
+    let mut bound = json!({"parameters":{},"contextEntityId":people[0].id});
+    visual::prepare_saved(&source, "selected-person", &mut bound)?;
+    assert_eq!(
+        bound["parameters"]["nodeKey"]["value"],
+        people[0].key.as_str().unwrap()
+    );
+    let mut wrong = json!({"parameters":{},"contextEntityId":snapshot.graph.nodes.iter().find(|n|n.label=="Vehicle").unwrap().id});
+    assert!(visual::prepare_saved(&source, "selected-person", &mut wrong).is_err());
+    for table in &source.tables {
+        assert_eq!(
+            lance::Dataset::open(&table.path).await?.version().version,
+            1
+        );
+    }
+    fixture::interaction_demo(&data).await?;
+    assert_eq!(
+        source::open(&root, &data, &config).await?.tables[0].version,
+        1
+    );
+    Ok(())
+}

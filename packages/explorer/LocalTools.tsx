@@ -1,3 +1,4 @@
+import { checkedParameters, formFields } from "./saved-query-forms";
 import { useEffect, useRef, useState } from "react";
 import type {
   Graph,
@@ -91,6 +92,7 @@ export function LocalTools({
   const [result, setResult] = useState<any>(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
+    [historyTerm, setHistoryTerm] = useState(""),
     [name, setName] = useState(""),
     [selected, setSelected] = useState(""),
     [panelKind, setPanelKind] = useState<
@@ -144,7 +146,9 @@ export function LocalTools({
     }
   }
   const sheet = work.sheets.find((s) => s.id === selected),
-    savedQueries = source.workspace.savedQueries || [];
+    savedQueries = (source.workspace.savedQueries || []).filter(
+      (q) => !q.nodeType,
+    );
   const html = sheet ? sheetHtml(sheet, sheetResults, source) : "";
   async function exportText(filename: string, contents: string, mime: string) {
     try {
@@ -391,6 +395,13 @@ export function LocalTools({
             </div>
           ))}
           <h3>Recent executions</h3>
+          <input
+            autoFocus
+            aria-label="Search query history"
+            placeholder="Search query history"
+            value={historyTerm}
+            onChange={(e) => setHistoryTerm(e.target.value)}
+          />
           <button onClick={() => update({ ...work, history: [] })}>
             Clear local execution history
           </button>
@@ -398,23 +409,29 @@ export function LocalTools({
             History retains definitions and diagnostics, not result rows.
             Loading does not execute a query.
           </p>
-          {work.history.map((h) => (
-            <details key={h.id}>
-              <summary>
-                {h.time} · {h.status} · {h.elapsedMs ?? "—"} ms ·{" "}
-                {h.totalRows ?? "—"} retained rows
-              </summary>
-              <p>{h.scope}</p>
-              <p>
-                Publication: {h.publicationId || "Standalone pinned tables"}
-              </p>
-              <pre>{h.query}</pre>
-              {h.error && <p>{h.error}</p>}
-              <button onClick={() => onQuery(h.query, h.parameters)}>
-                Load execution definition
-              </button>
-            </details>
-          ))}
+          {work.history
+            .filter((h) =>
+              h.query
+                .toLocaleLowerCase()
+                .includes(historyTerm.toLocaleLowerCase()),
+            )
+            .map((h) => (
+              <details key={h.id}>
+                <summary>
+                  {h.time} · {h.status} · {h.elapsedMs ?? "—"} ms ·{" "}
+                  {h.totalRows ?? "—"} retained rows
+                </summary>
+                <p>{h.scope}</p>
+                <p>
+                  Publication: {h.publicationId || "Standalone pinned tables"}
+                </p>
+                <pre>{h.query}</pre>
+                {h.error && <p>{h.error}</p>}
+                <button onClick={() => onQuery(h.query, h.parameters)}>
+                  Load execution definition
+                </button>
+              </details>
+            ))}
           <p>
             Execution plan/operator metrics are unavailable in the current query
             engine interface; elapsed time and retained counts are measured.
@@ -621,8 +638,22 @@ export function LocalTools({
                               ],
                               parameters: {
                                 ...s.parameters,
-                                ...(savedQueries.find((q) => q.id === queryId)
-                                  ?.parameters || {}),
+                                ...Object.fromEntries(
+                                  Object.entries(
+                                    formFields(
+                                      savedQueries.find(
+                                        (q) => q.id === queryId,
+                                      )!,
+                                    ),
+                                  ).map(([key, s]) => [
+                                    key,
+                                    savedQueries.find((q) => q.id === queryId)!
+                                      .parameters[key] || {
+                                      type: s.type,
+                                      value: "",
+                                    },
+                                  ]),
+                                ),
                               },
                             }
                           : s,
@@ -718,14 +749,10 @@ export function LocalTools({
                         active.current = id;
                         const execution = {
                           query: q.query,
-                          parameters: {
+                          parameters: checkedParameters(q, {
                             ...q.parameters,
-                            ...Object.fromEntries(
-                              Object.entries(sheet.parameters).filter(
-                                ([key]) => key in q.parameters,
-                              ),
-                            ),
-                          },
+                            ...sheet.parameters,
+                          }),
                           startedAt: new Date().toISOString(),
                           sourceId: source.sourceId,
                           publicationId: publicationId(source),
@@ -738,6 +765,7 @@ export function LocalTools({
                           requestId: id,
                           query: execution.query,
                           parameters: execution.parameters,
+                          savedQueryId: q.id,
                         });
                         next[panel.id] = { ...response, execution };
                       }

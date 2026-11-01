@@ -8,9 +8,16 @@ import {
   faTrash,
   faXmark,
 } from "@fortawesome/free-solid-svg-icons";
+import {
+  validateFormDefinition,
+  formFields,
+  parameterNames,
+} from "./saved-query-forms";
 import type { QueryParameters, SavedQuery } from "./types";
 
 interface Props {
+  createOnOpen?: boolean;
+  nodeTypes: string[];
   hasProject: boolean;
   queries: SavedQuery[];
   currentQuery: string;
@@ -24,6 +31,8 @@ interface Props {
 
 /** A project-owned query library with a small inline editor and explicit Run action. */
 export function SavedQueries({
+  createOnOpen = false,
+  nodeTypes,
   hasProject,
   queries,
   currentQuery,
@@ -34,7 +43,16 @@ export function SavedQueries({
   onCreateProject,
   onClose,
 }: Props) {
-  const [editing, setEditing] = useState<SavedQuery | null>(null);
+  const [editing, setEditing] = useState<SavedQuery | null>(() =>
+    createOnOpen
+      ? {
+          id: crypto.randomUUID(),
+          name: "",
+          query: currentQuery,
+          parameters: { ...currentParameters },
+        }
+      : null,
+  );
   const [deleting, setDeleting] = useState<string | null>(null);
   const [error, setError] = useState("");
 
@@ -60,7 +78,35 @@ export function SavedQueries({
       setError("Choose a different name for this project.");
       return;
     }
-    const next = { ...editing, name, query };
+    if (/\.\s*\$[A-Za-z_]/.test(query)) {
+      setError(
+        "Use a.name = $name for a value parameter. Property names cannot use dot-dollar syntax.",
+      );
+      return;
+    }
+    try {
+      validateFormDefinition(editing);
+    } catch (e) {
+      setError(String(e));
+      return;
+    }
+    const fields = formFields(editing);
+    for (const spec of Object.values(fields)) {
+      if (
+        spec.minLength !== undefined &&
+        spec.maxLength !== undefined &&
+        spec.minLength > spec.maxLength
+      ) {
+        setError("Minimum length must not exceed maximum length");
+        return;
+      }
+    }
+    const next = {
+      ...editing,
+      name,
+      query,
+      prompt: { title: editing.prompt?.title || name, fields },
+    };
     onChange(
       queries.some((item) => item.id === editing.id)
         ? queries.map((item) => (item.id === editing.id ? next : item))
@@ -138,12 +184,164 @@ export function SavedQueries({
                   }
                 />
               </label>
-              {Object.keys(editing.parameters).length > 0 && (
-                <p className="small muted">
-                  {Object.keys(editing.parameters).length} bound filter values
-                  retained
-                </p>
-              )}
+              <label>
+                Query availability
+                <select
+                  value={editing.nodeType || ""}
+                  onChange={(e) =>
+                    setEditing({ ...editing, nodeType: e.target.value || null })
+                  }
+                >
+                  <option value="">Global · stage menu</option>
+                  {nodeTypes.map((label) => (
+                    <option key={label}>{label}</option>
+                  ))}
+                </select>
+              </label>
+              <p>
+                Use <code>MATCH (a:Person) WHERE a.name = $name RETURN a</code>.
+                Node-type queries can bind <code>$nodeKey</code> to the clicked
+                node's exact key.
+              </p>
+              <label>
+                Parameter dialog title
+                <input
+                  value={editing.prompt?.title || editing.name}
+                  onChange={(e) =>
+                    setEditing({
+                      ...editing,
+                      prompt: {
+                        title: e.target.value,
+                        fields: formFields(editing),
+                      },
+                    })
+                  }
+                />
+              </label>
+              {Object.entries(formFields(editing)).map(([name, spec]) => {
+                const update = (patch: Partial<typeof spec>) =>
+                  setEditing({
+                    ...editing,
+                    prompt: {
+                      title: editing.prompt?.title || editing.name,
+                      fields: {
+                        ...formFields(editing),
+                        [name]: { ...spec, ...patch },
+                      },
+                    },
+                  });
+                return (
+                  <fieldset className="parameter-spec" key={name}>
+                    <legend>${name}</legend>
+                    <label>
+                      Field label
+                      <input
+                        value={spec.title}
+                        onChange={(e) => update({ title: e.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Value type
+                      <select
+                        value={spec.type}
+                        onChange={(e) => {
+                          const type = e.target.value as typeof spec.type;
+                          update({
+                            type,
+                            min: undefined,
+                            max: undefined,
+                            minLength: undefined,
+                            maxLength: undefined,
+                          });
+                        }}
+                      >
+                        <option value="string">String</option>
+                        <option value="integer">Integer</option>
+                        <option value="number">Number</option>
+                        <option value="boolean">Boolean</option>
+                        <option value="null">Null</option>
+                      </select>
+                    </label>
+                    {spec.type === "string" ? (
+                      <>
+                        <label>
+                          Minimum length
+                          <input
+                            type="number"
+                            min="0"
+                            max="16384"
+                            value={spec.minLength ?? ""}
+                            onChange={(e) =>
+                              update({
+                                minLength:
+                                  e.target.value === ""
+                                    ? undefined
+                                    : Number(e.target.value),
+                              })
+                            }
+                          />
+                        </label>
+                        <label>
+                          Maximum length
+                          <input
+                            type="number"
+                            min="0"
+                            max="16384"
+                            value={spec.maxLength ?? ""}
+                            onChange={(e) =>
+                              update({
+                                maxLength:
+                                  e.target.value === ""
+                                    ? undefined
+                                    : Number(e.target.value),
+                              })
+                            }
+                          />
+                        </label>
+                      </>
+                    ) : ["integer", "number"].includes(spec.type) ? (
+                      <>
+                        <label>
+                          Minimum
+                          <input
+                            value={spec.min ?? ""}
+                            onChange={(e) =>
+                              update({ min: e.target.value || undefined })
+                            }
+                          />
+                        </label>
+                        <label>
+                          Maximum
+                          <input
+                            value={spec.max ?? ""}
+                            onChange={(e) =>
+                              update({ max: e.target.value || undefined })
+                            }
+                          />
+                        </label>
+                      </>
+                    ) : null}
+                    <label>
+                      Default value
+                      <input
+                        value={editing.parameters[name]?.value || ""}
+                        onChange={(e) =>
+                          setEditing({
+                            ...editing,
+                            parameters: {
+                              ...editing.parameters,
+                              [name]: {
+                                type: spec.type,
+                                value: e.target.value,
+                              },
+                            },
+                          })
+                        }
+                      />
+                    </label>
+                  </fieldset>
+                );
+              })}
               {error && (
                 <p className="error" role="alert">
                   {error}
@@ -169,6 +367,9 @@ export function SavedQueries({
               <div className="saved-query-row" key={item.id}>
                 <div className="saved-query-main">
                   <strong>{item.name}</strong>
+                  <small>
+                    {item.nodeType ? `${item.nodeType} nodes` : "Global"}
+                  </small>
                   <code title={item.query}>
                     {item.query.replace(/\s+/g, " ")}
                   </code>

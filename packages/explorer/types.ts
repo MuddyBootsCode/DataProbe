@@ -39,8 +39,11 @@ export interface Appearance {
   color: string;
   size: number;
   display: string | null;
+  displayTemplate?: string | null;
+  subtitleTemplate?: string | null;
 }
 export interface Workspace {
+  visual?: import("./graph-interactions").VisualSettings;
   workbench?: import("./local-work").LocalWork;
   revision: number;
   mapping: Mapping | null;
@@ -66,7 +69,17 @@ export interface QueryParameter {
   value: string;
 }
 export type QueryParameters = Record<string, QueryParameter>;
+export interface ParameterSpec {
+  title: string;
+  type: QueryParameter["type"];
+  min?: string;
+  max?: string;
+  minLength?: number;
+  maxLength?: number;
+}
 export interface SavedQuery {
+  nodeType?: string | null;
+  prompt?: { title: string; fields: Record<string, ParameterSpec> } | null;
   id: string;
   name: string;
   query: string;

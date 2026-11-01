@@ -1,0 +1,159 @@
+import type {
+  Entity,
+  ParameterSpec,
+  QueryParameters,
+  SavedQuery,
+} from "./types";
+/** Scan parameter references without mistaking strings, quoted names or comments for input fields. */
+export function parameterNames(query: string): string[] {
+  const names = new Set<string>();
+  let quote = "",
+    comment = "";
+  for (let i = 0; i < query.length; i++) {
+    const c = query[i],
+      n = query[i + 1];
+    if (comment) {
+      if (comment === "line" && c === "\n") comment = "";
+      else if (comment === "block" && c === "*" && n === "/") {
+        comment = "";
+        i++;
+      }
+      continue;
+    }
+    if (quote) {
+      if (c === "\\") {
+        i++;
+        continue;
+      }
+      if (c === quote) {
+        if (n === quote) i++;
+        else quote = "";
+      }
+      continue;
+    }
+    if (c === "/" && n === "/") {
+      comment = "line";
+      i++;
+      continue;
+    }
+    if (c === "/" && n === "*") {
+      comment = "block";
+      i++;
+      continue;
+    }
+    if ("'\"`".includes(c)) {
+      quote = c;
+      continue;
+    }
+    if (c === "$") {
+      const m = query.slice(i + 1).match(/^[A-Za-z_][A-Za-z0-9_]*/);
+      if (m) {
+        names.add(m[0]);
+        i += m[0].length;
+      }
+    }
+  }
+  return [...names];
+}
+export function formFields(saved: SavedQuery): Record<string, ParameterSpec> {
+  return Object.fromEntries(
+    parameterNames(saved.query)
+      .filter((n) => !(n === "nodeKey" && saved.nodeType))
+      .map((name) => [
+        name,
+        saved.prompt?.fields[name] || {
+          title: name,
+          type: saved.parameters[name]?.type || "string",
+        },
+      ]),
+  );
+}
+export function checkedParameters(
+  saved: SavedQuery,
+  values: QueryParameters,
+  node?: Entity | null,
+): QueryParameters {
+  const result: QueryParameters = Object.create(null);
+  for (const [name, spec] of Object.entries(formFields(saved))) {
+    const value = values[name]?.value ?? saved.parameters[name]?.value ?? "";
+    if (new TextEncoder().encode(value).length > 16384)
+      throw new Error(`${spec.title}: value exceeds 16 KiB`);
+    if (spec.type === "string") {
+      const length = Array.from(value).length;
+      if (length < (spec.minLength ?? 0) || length > (spec.maxLength ?? 16384))
+        throw new Error(
+          `${spec.title}: use ${spec.minLength ?? 0}–${spec.maxLength ?? 16384} characters`,
+        );
+    } else if (spec.type === "integer") {
+      if (!/^-?\d+$/.test(value))
+        throw new Error(`${spec.title}: enter a whole number`);
+      const n = BigInt(value);
+      if (
+        n < -9223372036854775808n ||
+        n > 9223372036854775807n ||
+        (spec.min !== undefined && n < BigInt(spec.min)) ||
+        (spec.max !== undefined && n > BigInt(spec.max))
+      )
+        throw new Error(`${spec.title}: value is outside the allowed range`);
+    } else if (spec.type === "number") {
+      const n = Number(value);
+      if (
+        !value.trim() ||
+        !Number.isFinite(n) ||
+        (spec.min !== undefined && n < Number(spec.min)) ||
+        (spec.max !== undefined && n > Number(spec.max))
+      )
+        throw new Error(
+          `${spec.title}: enter a number within the allowed range`,
+        );
+    }
+    result[name] = { type: spec.type, value };
+  }
+  if (saved.nodeType && parameterNames(saved.query).includes("nodeKey")) {
+    if (!node || node.label !== saved.nodeType)
+      throw new Error(`Run this query from a ${saved.nodeType} node`);
+    result.nodeKey = {
+      type:
+        typeof node.key === "string" && /^-?\d+$/.test(node.key)
+          ? "integer"
+          : "string",
+      value: String(node.key),
+    };
+  }
+  return result;
+}
+
+/** Authoring errors stay in the editor instead of becoming a failed background save. */
+export function validateFormDefinition(saved: SavedQuery) {
+  for (const [name, s] of Object.entries(formFields(saved))) {
+    if (s.type === "integer" || s.type === "number") {
+      const read = (v: string) => {
+        if (s.type === "integer") {
+          if (!/^-?\d+$/.test(v))
+            throw new Error(`${name}: bounds must be integers`);
+          const n = BigInt(v);
+          if (n < -9223372036854775808n || n > 9223372036854775807n)
+            throw new Error(`${name}: integer bound exceeds 64 bits`);
+          return n;
+        }
+        const n = Number(v);
+        if (!v.trim() || !Number.isFinite(n))
+          throw new Error(`${name}: bounds must be finite numbers`);
+        return n;
+      };
+      const lo = s.min === undefined ? undefined : read(s.min),
+        hi = s.max === undefined ? undefined : read(s.max);
+      if (lo !== undefined && hi !== undefined && lo > hi)
+        throw new Error(`${name}: minimum exceeds maximum`);
+    }
+    for (const n of [s.minLength, s.maxLength])
+      if (n !== undefined && (!Number.isInteger(n) || n < 0 || n > 16384))
+        throw new Error(`${name}: length limit must be 0–16384`);
+    if (
+      s.minLength !== undefined &&
+      s.maxLength !== undefined &&
+      s.minLength > s.maxLength
+    )
+      throw new Error(`${name}: minimum length exceeds maximum`);
+  }
+}

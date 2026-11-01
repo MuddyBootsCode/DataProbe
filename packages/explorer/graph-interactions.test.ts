@@ -1,0 +1,107 @@
+import { expect, it } from "vitest";
+import {
+  groupedGraph,
+  segmentInRect,
+  collapseAdded,
+  memberOffset,
+  groupRadius,
+} from "./graph-interactions";
+const node = (id: string, make: string) => ({
+  id,
+  label: "Vehicle",
+  key: id,
+  table: "vehicles",
+  source: null,
+  target: null,
+  properties: { make },
+});
+const edge = (id: string, source: string, target: string) => ({
+  id,
+  label: "LINK",
+  key: id,
+  table: "links",
+  source,
+  target,
+  properties: {},
+});
+it("projects groups without changing source identities and restores exact expanded relationships", () => {
+  const original = {
+    nodes: [node("1", "Toyota"), node("2", "Toyota"), node("3", "Ford")],
+    edges: [edge("a", "1", "3"), edge("b", "2", "3"), edge("inside", "1", "2")],
+    truncated: false,
+  };
+  const rules = [
+    { id: "r", label: "Vehicle", property: "make", value: "Toyota" },
+  ];
+  const grouped = groupedGraph(original, rules, []);
+  expect(grouped.nodes).toHaveLength(2);
+  expect(grouped.edges).toHaveLength(1);
+  expect(grouped.edges[0].properties.count).toBe(2);
+  expect(original.nodes).toHaveLength(3);
+  expect(groupedGraph(original, rules, ["r"]).edges).toEqual(original.edges);
+  expect(groupedGraph(original, rules, ["r"]).nodes).toHaveLength(4);
+});
+it("selects crossing relationships and confines expanded members inside the group", () => {
+  expect(
+    segmentInRect(
+      { x: -10, y: 5 },
+      { x: 20, y: 5 },
+      { left: 0, top: 0, right: 10, bottom: 10 },
+    ),
+  ).toBe(true);
+  expect(
+    segmentInRect(
+      { x: -10, y: -5 },
+      { x: 20, y: -5 },
+      { left: 0, top: 0, right: 10, bottom: 10 },
+    ),
+  ).toBe(false);
+  for (let i = 0; i < 100; i++) {
+    const p = memberOffset(i, 100);
+    expect(Math.hypot(p.x, p.y)).toBeLessThan(groupRadius(100));
+  }
+});
+it("collapse protects records used by other expansions", () => {
+  const g = {
+    nodes: [node("a", "x"), node("b", "x"), node("c", "x")],
+    edges: [edge("ab", "a", "b"), edge("bc", "b", "c")],
+    truncated: false,
+  };
+  expect(
+    collapseAdded(g, { nodes: ["b"], edges: ["ab"] }, [
+      { nodes: ["c"], edges: ["bc"] },
+    ]).nodes,
+  ).toHaveLength(3);
+});
+
+import { displayLabel } from "./appearance";
+it("composes primary and secondary labels without executing text", () => {
+  expect(
+    displayLabel("{make} {model} · {name|trim|upper}", {
+      make: "Toyota",
+      model: "Prius",
+      name: " zoë ",
+    }),
+  ).toBe("Toyota Prius · ZOË");
+  expect(displayLabel("{absent}", {})).toBe("");
+  expect(displayLabel("literal <script>", {})).toBe("literal <script>");
+});
+
+import { curveInRect } from "./graph-interactions";
+it("box selection follows curved rather than straight links", () => {
+  expect(
+    curveInRect({ x: 0, y: 0 }, { x: 100, y: 0 }, [50, 100], {
+      left: 45,
+      right: 55,
+      top: 45,
+      bottom: 55,
+    }),
+  ).toBe(true);
+  expect(
+    segmentInRect(
+      { x: 0, y: 0 },
+      { x: 100, y: 0 },
+      { left: 45, right: 55, top: 45, bottom: 55 },
+    ),
+  ).toBe(false);
+});

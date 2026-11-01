@@ -70,6 +70,11 @@ export function entityName(
   entity: Pick<Entity, "label" | "key" | "properties">,
   source: Source,
 ): string {
+  const template = typeStyle(source, entity.label).displayTemplate;
+  if (template) {
+    const caption = displayLabel(template, entity.properties);
+    if (caption.trim()) return caption;
+  }
   const display = typeStyle(source, entity.label).display;
   const value = display ? entity.properties[display] : null;
   return value === null || value === undefined || typeof value === "object"
@@ -81,4 +86,31 @@ export function iconFor(name: string) {
   return (
     legacyIcons[name as keyof typeof legacyIcons] ?? icons[name] ?? faCircle
   );
+}
+
+/** Field templates compose captions without JavaScript evaluation or modifying source properties. */
+export function displayLabel(
+  template: string,
+  properties: Record<string, unknown>,
+): string {
+  return template
+    .slice(0, 2000)
+    .replace(/\{([^{}]+)\}/g, (_, field: string) => {
+      const [name, ...filters] = field.split("|").map((s) => s.trim());
+      let value: any = properties;
+      for (const part of name.split("."))
+        value = value && typeof value === "object" ? value[part] : undefined;
+      let result =
+        value == null
+          ? ""
+          : typeof value === "object"
+            ? JSON.stringify(value)
+            : String(value);
+      for (const filter of filters) {
+        if (filter === "upper") result = result.toLocaleUpperCase();
+        else if (filter === "lower") result = result.toLocaleLowerCase();
+        else if (filter === "trim") result = result.trim();
+      }
+      return result;
+    });
 }

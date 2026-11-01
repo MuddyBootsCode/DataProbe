@@ -7,6 +7,8 @@ import {
 } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
 import { cypher } from "@codemirror/legacy-modes/mode/cypher";
+import { Prec } from "@codemirror/state";
+import { acceptCompletion } from "@codemirror/autocomplete";
 import { basicSetup } from "codemirror";
 import type { Mapping, Table } from "./types";
 import { schemaCompletions } from "./query-completion";
@@ -16,19 +18,47 @@ export function QueryEditor({
   value,
   onChange,
   onRun,
+  onSave,
+  onHistory,
+  onFullscreen,
+  onFormat,
   mapping = null,
   tables = [],
 }: {
   value: string;
   onChange: (value: string) => void;
   onRun: () => void;
+  onSave?: () => void;
+  onHistory?: () => void;
+  onFullscreen?: () => void;
+  onFormat?: () => void;
   mapping?: Mapping | null;
   tables?: Table[];
 }) {
   const host = useRef<HTMLDivElement>(null),
     view = useRef<EditorView | null>(null),
-    callbacks = useRef({ onChange, onRun, value, mapping, tables });
-  callbacks.current = { onChange, onRun, value, mapping, tables };
+    callbacks = useRef({
+      onChange,
+      onRun,
+      onSave,
+      onHistory,
+      onFullscreen,
+      onFormat,
+      value,
+      mapping,
+      tables,
+    });
+  callbacks.current = {
+    onChange,
+    onRun,
+    onSave,
+    onHistory,
+    onFullscreen,
+    onFormat,
+    value,
+    mapping,
+    tables,
+  };
   useEffect(() => {
     if (!host.current) return;
     const language = StreamLanguage.define(cypher);
@@ -62,15 +92,53 @@ export function QueryEditor({
             { tag: tags.comment, color: "var(--muted)" },
           ]),
         ),
-        keymap.of([
-          {
-            key: "Mod-Enter",
-            run: () => {
-              callbacks.current.onRun();
-              return true;
+        Prec.highest(
+          keymap.of([
+            { key: "Tab", run: acceptCompletion },
+            {
+              key: "Mod-s",
+              run: () => {
+                callbacks.current.onSave?.();
+                return true;
+              },
             },
-          },
-        ]),
+            {
+              key: "Mod-r",
+              run: () => {
+                callbacks.current.onHistory?.();
+                return true;
+              },
+            },
+            {
+              key: "Mod-e",
+              run: () => {
+                callbacks.current.onFullscreen?.();
+                return true;
+              },
+            },
+            {
+              key: "Alt-Shift-f",
+              run: () => {
+                callbacks.current.onFormat?.();
+                return true;
+              },
+            },
+            {
+              key: "Ctrl-Shift-f",
+              run: () => {
+                callbacks.current.onFormat?.();
+                return true;
+              },
+            },
+            {
+              key: "Mod-Enter",
+              run: () => {
+                callbacks.current.onRun();
+                return true;
+              },
+            },
+          ]),
+        ),
         EditorView.updateListener.of((update) => {
           if (
             update.docChanged &&

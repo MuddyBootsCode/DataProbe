@@ -26,6 +26,7 @@ async fn main() -> anyhow::Result<()> {
         PathBuf::from(std::env::var("GRAPH_EXPLORER_ROOT").unwrap_or(".runtime/data".into()));
     if std::env::args().any(|a| a == "--generate-demo") {
         explorer_core::fixture::generate(&root.join("demo")).await?;
+        explorer_core::fixture::interaction_demo(&root.join("interaction-demo")).await?;
         println!("Demo ready: {}", root.join("demo").display());
         return Ok(());
     }

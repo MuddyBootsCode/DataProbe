@@ -68,6 +68,11 @@ pub(crate) async fn open_with_workspace(
         workspace
     } else if workspace_path.exists() {
         read_json(&workspace_path)?
+    } else if path.join("hdc-demo-workspace.json").is_file() {
+        let seeded: Workspace =
+            read_json(&contained(root, &path.join("hdc-demo-workspace.json"))?)?;
+        crate::service::validate_preferences(&seeded)?;
+        seeded
     } else {
         Workspace::default()
     };

@@ -52,6 +52,15 @@ impl Service {
             self.cancel_all().await;
         }
         match op {
+            "neighbor-compile" | "visual-compile" => {
+                let guard = self.session.lock().await;
+                let source = &guard.as_ref().context("Open a source first")?.source;
+                ensure!(
+                    request["sessionId"].as_str() == Some(&source.session_id),
+                    "Source session changed"
+                );
+                crate::visual::compile(source, &request)
+            }
             "source-readiness" => {
                 if let Some(path) = request["path"].as_str() {
                     return inspection::readiness(&self.root, &self.config, path).await;
@@ -396,6 +405,7 @@ impl Service {
                                 | "savedQueries"
                                 | "layouts"
                                 | "workbench"
+                                | "visual"
                         )),
                     "Unknown project setting"
                 );
@@ -535,6 +545,13 @@ impl Service {
                         entries.push(json!({"name":"demo","path":path}));
                     }
                 }
+                let interaction = self.config.join("interaction-demo");
+                if std::env::var_os("GRAPH_EXPLORER_ROOT").is_none()
+                    && self.config.canonicalize()?.starts_with(&self.root)
+                {
+                    crate::fixture::interaction_demo(&interaction).await?;
+                    entries.push(json!({"name":"Interaction demo · people and vehicles","path":interaction.canonicalize()?}));
+                }
                 for e in std::fs::read_dir(&self.root)? {
                     let e = e?;
                     if e.path().is_dir() && !e.file_name().to_string_lossy().starts_with('.') {
@@ -621,6 +638,9 @@ impl Service {
                         if let Some(value) = request.get("savedQueries") {
                             workspace.saved_queries = serde_json::from_value(value.clone())?;
                         }
+                        if let Some(value) = request.get("visual") {
+                            workspace.visual = Some(value.clone());
+                        }
                         if let Some(workbench) = request.get("workbench") {
                             workspace.workbench = Some(workbench.clone());
                         }
@@ -662,6 +682,9 @@ impl Service {
                             workspace.appearance = serde_json::from_value(appearance.clone())?;
                             validate_appearance_for_source(&workspace, &session.source)?;
                         }
+                        if let Some(value) = request.get("visual") {
+                            workspace.visual = Some(value.clone());
+                        }
                         if let Some(workbench) = request.get("workbench") {
                             workspace.workbench = Some(workbench.clone());
                         }
@@ -677,6 +700,7 @@ impl Service {
                                 serde_json::from_value(saved_queries.clone())?;
                         }
                         validate_preferences(&workspace)?;
+                        crate::visual::validate_source(&workspace, &session.source)?;
                         session.source.workspace = self.save_workspace(
                             &session.source,
                             &workspace,
@@ -818,6 +842,11 @@ impl Service {
             .as_str()
             .context("Missing request ID")?
             .to_string();
+        let mut prepared = request.clone();
+        if let Some(id) = request["savedQueryId"].as_str() {
+            crate::visual::prepare_saved(&source, id, &mut prepared)?;
+        }
+        let request = &prepared;
         let query = request["query"]
             .as_str()
             .context("Missing Cypher query")?
@@ -999,7 +1028,10 @@ fn project_name(request: &Value) -> Result<String> {
     Ok(name.into())
 }
 
-fn validate_preferences(workspace: &Workspace) -> Result<()> {
+pub(crate) fn validate_preferences(workspace: &Workspace) -> Result<()> {
+    if let Some(visual) = &workspace.visual {
+        crate::visual::validate(visual)?;
+    }
     if let Some(workbench) = &workspace.workbench {
         inspection::validate_workbench(workbench)?;
     }
@@ -1039,6 +1071,7 @@ fn validate_preferences(workspace: &Workspace) -> Result<()> {
             "Saved query text must contain 1–16384 bytes"
         );
         query::typed_parameters(&saved.parameters)?;
+        crate::visual::validate_saved(saved)?;
     }
     ensure!(
         workspace.layouts.iter().all(|(view, layout)| matches!(
@@ -1103,6 +1136,15 @@ fn validate_appearance_for_source(workspace: &Workspace, source: &Source) -> Res
 }
 
 fn validate_appearance(style: &Appearance) -> Result<()> {
+    for template in [&style.display_template, &style.subtitle_template]
+        .into_iter()
+        .flatten()
+    {
+        ensure!(
+            template.len() <= 2000,
+            "Display template exceeds 2000 bytes"
+        );
+    }
     static ICONS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     let names = ICONS.get_or_init(|| {
         serde_json::from_str(include_str!("free-icons.json"))
