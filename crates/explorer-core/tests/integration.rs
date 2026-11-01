@@ -1049,6 +1049,20 @@ async fn interaction_demo_executes_virtuals_neighbor_reads_and_checked_saved_que
     })
     .await?;
     assert_eq!(result.graph.nodes.len(), 6);
+    let mut text = json!({"parameters":{"name":{"type":"string","value":"Zoë"}}});
+    visual::prepare_saved(&source, "people-name", &mut text)?;
+    let result = query::execute(QueryInput {
+        source: source.clone(),
+        query: text["query"].as_str().unwrap().into(),
+        request_id: "saved-substring".into(),
+        node_limit: 500,
+        parameters: serde_json::from_value(text["parameters"].clone())?,
+    })
+    .await?;
+    assert_eq!(result.graph.nodes.len(), 1);
+    assert_eq!(result.graph.nodes[0].properties["name"], "Zoë Park");
+    text["parameters"]["name"]["value"] = json!("");
+    assert!(visual::prepare_saved(&source, "people-name", &mut text).is_err());
     let mut bound = json!({"parameters":{},"contextEntityId":people[0].id});
     visual::prepare_saved(&source, "selected-person", &mut bound)?;
     assert_eq!(

@@ -148,6 +148,11 @@ expanded-group dragging: members remain contained after release and when manual
 pins are cleared. Repeated dragging and pin release were checked in that actual
 bundle; all 44 frontend tests and the packaged self-test pass. Native rendering and radial actions
 were inspected in the app; its executable passes the real packaged `--self-test`.
+The saved-query editor now exposes parameter instructions through an info icon
+beside the dialog title. Its help popup supports click/keyboard opening and
+closes before the editor on Escape. The fresh interaction demo uses the supported
+bound substring expression; the local bundle was rebuilt for this update.
+
 The local bundle also includes the user's preserved navigation changes, which
 remain outside the interaction commits.
 

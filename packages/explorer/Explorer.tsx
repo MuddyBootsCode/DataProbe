@@ -3549,6 +3549,14 @@ function Modal({
       className={`modal ${className ?? ""}`}
       onCancel={(event) => {
         event.preventDefault();
+        const help = ref.current?.querySelector<HTMLDetailsElement>(
+          ".parameter-help[open]",
+        );
+        if (help) {
+          help.open = false;
+          help.querySelector("summary")?.focus();
+          return;
+        }
         onClose();
       }}
     >

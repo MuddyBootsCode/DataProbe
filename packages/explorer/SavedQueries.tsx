@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
+  faCircleInfo,
   faFolderPlus,
   faPlay,
   faPlus,
@@ -198,14 +199,46 @@ export function SavedQueries({
                   ))}
                 </select>
               </label>
-              <p>
-                Use <code>MATCH (a:Person) WHERE a.name = $name RETURN a</code>.
-                Node-type queries can bind <code>$nodeKey</code> to the clicked
-                node's exact key.
-              </p>
-              <label>
-                Parameter dialog title
+              <div className="parameter-title-field">
+                <div className="parameter-help-heading">
+                  <label htmlFor="saved-query-prompt-title">
+                    Parameter dialog title
+                  </label>
+                  <details className="parameter-help">
+                    <summary
+                      aria-label="Parameter instructions"
+                      title="Parameter instructions"
+                    >
+                      <FontAwesomeIcon icon={faCircleInfo} />
+                    </summary>
+                    <div role="note" aria-label="Using query parameters">
+                      <strong>Using query parameters</strong>
+                      <p>
+                        Write a value parameter such as{" "}
+                        <code>a.name = $name</code>. Enter its value without
+                        quotes in the run dialog.
+                      </p>
+                      <p>
+                        For a non-empty substring parameter, use{" "}
+                        <code>size(split(a.name, $name)) &gt; 1</code> and set
+                        minimum length to 1. The current engine accepts literal
+                        text after <code>CONTAINS</code>, but not a parameter.
+                      </p>
+                      <p>
+                        The dialog title and field labels describe the prompt. A
+                        default value is actual query input, not placeholder
+                        text. String lengths and numeric bounds validate entries
+                        before running.
+                      </p>
+                      <p>
+                        Node-type queries can use <code>$nodeKey</code> to bind
+                        the clicked node's exact key.
+                      </p>
+                    </div>
+                  </details>
+                </div>
                 <input
+                  id="saved-query-prompt-title"
                   value={editing.prompt?.title || editing.name}
                   onChange={(e) =>
                     setEditing({
@@ -217,7 +250,7 @@ export function SavedQueries({
                     })
                   }
                 />
-              </label>
+              </div>
               {Object.entries(formFields(editing)).map(([name, spec]) => {
                 const update = (patch: Partial<typeof spec>) =>
                   setEditing({

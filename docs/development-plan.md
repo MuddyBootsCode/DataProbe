@@ -51,6 +51,19 @@ group drags and Release all pins through the rebuilt Desktop shortcut. See the
 changed; Rust/HTTP suites were not rerun for this UI fix. Physical Windows/Linux
 checks remain unqualified, and no push or remote build was performed.
 
+Parameter-help follow-up: the saved-query editor's parameter guidance is now
+behind an accessible info icon, with Escape closing help before the editor. The
+pinned parser accepts a string literal after CONTAINS, not a parameter. The
+shipped name-search demo therefore uses `size(split(a.name, $name)) > 1` with a
+minimum input length of one; a real-Lance regression executes a Unicode search
+and rejects empty input. All 44 frontend tests, the focused real-Lance test,
+production/native builds and the packaged self-test pass. An isolated read-only
+query comparison confirmed that a bound substring expression and its literal
+control return the same three rows from the research demo; source checksums and
+the evaluated project's saved definition were preserved. The info popup was
+checked in the actual macOS app. No engine dependency update, push or remote
+build was performed. Physical Windows/Linux help interaction remains unverified.
+
 ## Implemented scope and remaining qualification
 
 The shared React explorer runs through both a native Tauri provider and a real Rust HTTP provider in Chrome. Source metadata, mapping validation, bounded connected samples, Cypher graph/table results, selected-entity properties, exact keys, atomic appearance persistence and source isolation are implemented. Schema inspection is itself a graph using the same canvas. Both canvases expose Force, Tree, Sequence and Chord layouts beside fit/zoom controls. Table exploration has an explicit Back to graph action. The searchable icon catalog contains all 1,422 icons in the pinned Font Awesome Free Solid package, initially revealing 24 choices. Source selection opens the schema automatically, with black/off-white live-count badges on types and relations. A left-panel Settings cog persists light/dark mode and a graph node limit of 1–5,000 (default 500) across both local hosts. Table rows show meaningful path summaries or nested-value previews with one row-details action; nested property values are readable without disclosure trees.

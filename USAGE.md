@@ -260,6 +260,22 @@ RETURN a, r, b
 LIMIT 50
 ```
 
+Use the **Parameter instructions** info icon beside **Parameter dialog title**
+for syntax, prompt settings and node-context guidance. Click it or focus it and
+press Enter/Space; click again or press Escape to close the help.
+
+In the current engine, `CONTAINS`, `STARTS WITH` and `ENDS WITH` operator syntax
+accepts literal text rather than a bound parameter. For a non-empty substring
+parameter, use the supported expression below and set its minimum length to 1:
+
+```cypher
+WHERE size(split(a.name, $name)) > 1
+```
+
+Enter `Ada` as a value, without quotes. **Default value** is real input; text such
+as `Enter Name` is searched literally, rather than serving as a placeholder.
+Query Builder generates supported bound expressions for text matching.
+
 Edit the dialog title, each parameter's label, type and default, numeric minimum/
 maximum or string minimum/maximum length. String lengths count Unicode code
 points. Integers retain exact signed 64-bit values; numbers must be finite.

@@ -30,7 +30,10 @@ across node types. The demo also includes Unicode and an exact Int64 external ID
    exact key. On a Vehicle, the corresponding query is **Owners of this vehicle**.
 4. Right-click the stage. **People in an age range** opens **Choose an age range**
    with integer bounds 0–120; 30–65 returns three people. A minimum of 130 is
-   rejected. **People by name** demonstrates string length constraints.
+   rejected. **People by name** demonstrates string length constraints and uses
+   `size(split(a.name, $name)) > 1`, the supported bound substring expression.
+   Parameter syntax and prompt guidance are behind the saved-query editor's
+   **Parameter instructions** info icon.
 5. Run the stage query **All demo connections** to reload the complete graph.
    Open **Local tools → Grouping & virtual properties** and refresh. All six people
    acquire a runtime `age_bin`: Under 30 (3), 30 to 59 (2), 60 and over (1).
