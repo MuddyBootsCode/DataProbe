@@ -16,7 +16,7 @@ import { NodeActions } from "./NodeActions";
 import {
   groupedGraph,
   groupRadius,
-  memberOffset,
+  positionGroupMembers,
   inRect,
   curveInRect,
   type GroupRule,
@@ -176,6 +176,7 @@ export function GraphCanvas({
         node.fy = p.y;
       }
     }
+    positionGroupMembers(data.nodes);
     api.current?.d3ReheatSimulation();
   }, [restoredPositions, positionScope]);
 
@@ -235,20 +236,9 @@ export function GraphCanvas({
           Object.assign(other, { x, y });
           if (other.fx !== undefined) Object.assign(other, { fx: x, fy: y });
         }
-        members.forEach((id, index) => {
-          const child = next.nodes.find((n) => n.id === id) as Node | undefined;
-          if (child) {
-            const offset = memberOffset(index, members.length);
-            Object.assign(child, {
-              x: center.x + offset.x,
-              y: center.y + offset.y,
-              fx: center.x + offset.x,
-              fy: center.y + offset.y,
-            });
-          }
-        });
       }
     }
+    positionGroupMembers(next.nodes);
     priorData.current = { scope: positionScope, nodes: next.nodes };
     return next;
   }, [projected, positionScope, layout]);
@@ -545,6 +535,7 @@ export function GraphCanvas({
           cooldownTicks={layout !== "force" ? 0 : reduced ? 0 : 100}
           onRenderFramePre={() => labelCells.current.clear()}
           onEngineTick={() => {
+            positionGroupMembers(data.nodes);
             if (
               !dragged.current &&
               !initiallyFitted.current &&
@@ -560,22 +551,7 @@ export function GraphCanvas({
           }}
           onNodeDrag={(node) => {
             dragged.current = true;
-            if (node.group?.expanded)
-              node.group.members.forEach((id, index) => {
-                const child = data.nodes.find((n) => n.id === id);
-                if (child) {
-                  const offset = memberOffset(
-                    index,
-                    node.group!.members.length,
-                  );
-                  Object.assign(child, {
-                    x: (node.x || 0) + offset.x,
-                    y: (node.y || 0) + offset.y,
-                    fx: (node.x || 0) + offset.x,
-                    fy: (node.y || 0) + offset.y,
-                  });
-                }
-              });
+            if (node.group?.expanded) positionGroupMembers(data.nodes);
           }}
           onNodeClick={(n, event) => {
             if (suppressClick.current) {
@@ -630,6 +606,7 @@ export function GraphCanvas({
             }
           }}
           onNodeDragEnd={(n) => {
+            positionGroupMembers(data.nodes);
             if (n.x !== undefined && n.y !== undefined) {
               n.fx = n.x;
               n.fy = n.y;
@@ -907,6 +884,7 @@ export function GraphCanvas({
                 n.fx = undefined;
                 n.fy = undefined;
               }
+              positionGroupMembers(data.nodes);
               positions.current[positionScope] = {};
               onPositionsChange?.({});
               localStorage.removeItem(`graph-layout:${positionScope}`);

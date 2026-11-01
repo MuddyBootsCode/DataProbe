@@ -98,9 +98,33 @@ export function groupRadius(count: number) {
   return Math.max(110, Math.sqrt(count) * 42);
 }
 export function memberOffset(index: number, count: number) {
+  // Leave room for the maximum supported node radius (24) and its border.
   const angle = index * 2.399963229728653,
-    radius = Math.sqrt((index + 0.5) / count) * (groupRadius(count) - 22);
+    radius = Math.sqrt((index + 0.5) / count) * (groupRadius(count) - 26);
   return { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius };
+}
+type PositionedGroupNode = Pick<ViewEntity, "id" | "group"> & {
+  x?: number;
+  y?: number;
+  fx?: number | null;
+  fy?: number | null;
+};
+/** Expanded membership is a layout constraint, independent of user-saved pins. */
+export function positionGroupMembers(nodes: PositionedGroupNode[]) {
+  const groups = nodes.filter((n) => n.group?.expanded);
+  if (!groups.length) return;
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  for (const group of groups) {
+    const members = group.group!.members;
+    members.forEach((id, index) => {
+      const child = byId.get(id);
+      if (!child) return;
+      const offset = memberOffset(index, members.length),
+        x = (group.x ?? 0) + offset.x,
+        y = (group.y ?? 0) + offset.y;
+      Object.assign(child, { x, y, fx: x, fy: y });
+    });
+  }
 }
 export interface Rect {
   left: number;

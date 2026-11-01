@@ -22,6 +22,8 @@ across node types. The demo also includes Unicode and an exact Int64 external ID
    (both orientations), deduplicating into 14 nodes and 16 relationships.
 2. Four Toyota vehicles appear as one type icon with badge **4**. Double-click to
    expand its translucent container; inspect or right-click a child vehicle.
+   Drag empty container fill and release it: all four vehicles stay inside.
+   Repeat the drag and try **Release all pins** to verify containment remains.
    Double-click container fill or click the stage to collapse it. Zoom as needed.
 3. Right-click a Person. Use Pin, Expand/Collapse, Dismiss and Undo; the ring remains
    centered on that node. **Saved queries → This person's connections** binds its

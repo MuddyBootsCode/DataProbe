@@ -107,7 +107,9 @@ GRAPH_EXPLORER_ROOT=/absolute/path/to/data just start web
 ## Canvas interactions and demo
 
 Right-click a node for the circular action menu; right-click the stage for global
-saved queries. Double-click toggles neighbor expansion or a visual group. Use
+saved queries. Double-click toggles neighbor expansion or a visual group. Dragging
+an expanded group keeps its members contained after release, including when
+manual pins are released. Use
 Ctrl-drag (or the rectangle tool) to select nodes and relationships, and click the
 stage to clear selection. Pins, dismissal, grouping and virtual values change the
 view only; they never edit Lance records.

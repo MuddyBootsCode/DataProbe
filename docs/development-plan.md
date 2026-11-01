@@ -38,6 +38,19 @@ Desktop shortcut. Browser/native interaction checks and remaining platform limit
 are recorded in [qualification evidence](evidence/graph-interaction-qualification.json).
 No remote build or push was performed for this delivery.
 
+Expanded-group drag follow-up: restoring saved pins had cleared member layout
+anchors on mouse release, allowing the force simulation to detach them. Expanded
+membership now stays constrained during pin restoration, dragging and simulation
+ticks; normal nodes and collapsed groups retain their usual behavior. Two
+regressions cover repeated releases, moving unpinned groups and collapsed members,
+and the existing dense-group check now includes the maximum node radius. All 44
+frontend tests, production/native builds and the packaged self-test pass. Native
+UI verification reproduced the old failure, then checked repeated four-member
+group drags and Release all pins through the rebuilt Desktop shortcut. See the
+[released-group screenshot](evidence/group-drag-after.png). No backend logic was
+changed; Rust/HTTP suites were not rerun for this UI fix. Physical Windows/Linux
+checks remain unqualified, and no push or remote build was performed.
+
 ## Implemented scope and remaining qualification
 
 The shared React explorer runs through both a native Tauri provider and a real Rust HTTP provider in Chrome. Source metadata, mapping validation, bounded connected samples, Cypher graph/table results, selected-entity properties, exact keys, atomic appearance persistence and source isolation are implemented. Schema inspection is itself a graph using the same canvas. Both canvases expose Force, Tree, Sequence and Chord layouts beside fit/zoom controls. Table exploration has an explicit Back to graph action. The searchable icon catalog contains all 1,422 icons in the pinned Font Awesome Free Solid package, initially revealing 24 choices. Source selection opens the schema automatically, with black/off-white live-count badges on types and relations. A left-panel Settings cog persists light/dark mode and a graph node limit of 1–5,000 (default 500) across both local hosts. Table rows show meaningful path summaries or nested-value previews with one row-details action; nested property values are readable without disclosure trees.

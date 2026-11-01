@@ -201,7 +201,10 @@ Open **Local tools → Grouping & virtual properties**. Choose a mapped node typ
 a property and a value (for example `Vehicle.make` = `Toyota`), then add the group.
 A group has its type's icon and a badge counting matching **loaded** instances.
 Double-click it to expose instance nodes inside a translucent container. Children
-remain selectable, inspectable and eligible for their own context menus.
+remain selectable, inspectable and eligible for their own context menus. Drag
+empty container fill to move the group with its members. Containment remains
+active after release and when using **Release all pins**; member positions inside
+an expanded group are managed by its layout.
 Double-click empty container fill or click the stage to collapse. Overlapping
 rules assign a node to the first matching group. Up to ten definitions are saved
 with the project; no source rows or relationships are rewritten.

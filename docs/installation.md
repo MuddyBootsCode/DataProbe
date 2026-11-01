@@ -143,7 +143,10 @@ saved queries. See the [demo walkthrough](../examples/interaction-demo/README.md
 
 The actual Desktop symlink resolves to this checkout's bundle:
 `target/debug/bundle/macos/HDC Graph Explorer.app`. The old process was quit and
-the new bundle opened through that shortcut. Native rendering and radial actions
+the new bundle opened through that shortcut. A follow-up local rebuild fixes
+expanded-group dragging: members remain contained after release and when manual
+pins are cleared. Repeated dragging and pin release were checked in that actual
+bundle; all 44 frontend tests and the packaged self-test pass. Native rendering and radial actions
 were inspected in the app; its executable passes the real packaged `--self-test`.
 The local bundle also includes the user's preserved navigation changes, which
 remain outside the interaction commits.

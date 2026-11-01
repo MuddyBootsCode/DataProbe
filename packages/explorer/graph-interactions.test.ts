@@ -5,6 +5,7 @@ import {
   collapseAdded,
   memberOffset,
   groupRadius,
+  positionGroupMembers,
 } from "./graph-interactions";
 const node = (id: string, make: string) => ({
   id,
@@ -58,7 +59,7 @@ it("selects crossing relationships and confines expanded members inside the grou
   ).toBe(false);
   for (let i = 0; i < 100; i++) {
     const p = memberOffset(i, 100);
-    expect(Math.hypot(p.x, p.y)).toBeLessThan(groupRadius(100));
+    expect(Math.hypot(p.x, p.y) + 24).toBeLessThan(groupRadius(100));
   }
 });
 it("collapse protects records used by other expansions", () => {
@@ -104,4 +105,79 @@ it("box selection follows curved rather than straight links", () => {
       { left: 45, right: 55, top: 45, bottom: 55 },
     ),
   ).toBe(false);
+});
+
+it("keeps expanded members inside after drag release restores only the group's saved pin", () => {
+  const members = Array.from({ length: 4 }, (_, i) => ({
+    ...node(`child-${i}`, "Toyota"),
+    x: 0,
+    y: 0,
+    fx: undefined as number | undefined,
+    fy: undefined as number | undefined,
+  }));
+  const group = {
+    ...node("group", "Toyota"),
+    x: 0,
+    y: 0,
+    fx: undefined as number | undefined,
+    fy: undefined as number | undefined,
+    group: { id: "rule", members: members.map((n) => n.id), expanded: true },
+  };
+  const other = { ...node("other", "Ford"), x: 900, y: 800, fx: 900, fy: 800 };
+  const nodes = [group, ...members, other];
+  for (const [x, y] of [
+    [350, -200],
+    [-150, 400],
+    [0, 0],
+  ]) {
+    Object.assign(group, { x, y });
+    positionGroupMembers(nodes);
+    // Releasing the drag restores the manual parent pin, clearing child anchors.
+    for (const child of members)
+      Object.assign(child, { fx: undefined, fy: undefined });
+    Object.assign(group, { fx: x, fy: y });
+    positionGroupMembers(nodes);
+    for (const child of members) {
+      expect(Math.hypot(child.x - x, child.y - y) + 24).toBeLessThan(
+        groupRadius(4),
+      );
+      expect(child.fx).toBe(child.x);
+      expect(child.fy).toBe(child.y);
+    }
+  }
+  expect(other).toMatchObject({ x: 900, y: 800, fx: 900, fy: 800 });
+  expect(members[0].properties).toEqual({ make: "Toyota" });
+});
+
+it("follows a moving unpinned group and leaves collapsed members alone", () => {
+  const child = {
+    ...node("child", "Toyota"),
+    x: 1000,
+    y: 1000,
+    fx: undefined as number | undefined,
+    fy: undefined as number | undefined,
+  };
+  const group = {
+    ...node("group", "Toyota"),
+    x: 0,
+    y: 0,
+    group: { id: "rule", members: [child.id], expanded: true },
+  };
+  for (let tick = 0; tick < 50; tick++) {
+    group.x += 12;
+    group.y -= 8;
+    child.fx = child.fy = undefined;
+    child.x += 500;
+    child.y += 500;
+    positionGroupMembers([group, child]);
+    expect(Math.hypot(child.x - group.x, child.y - group.y) + 24).toBeLessThan(
+      groupRadius(1),
+    );
+    expect(child.fx).toBe(child.x);
+  }
+  group.group.expanded = false;
+  const last = { ...child };
+  group.x += 1000;
+  positionGroupMembers([group, child]);
+  expect(child).toEqual(last);
 });
