@@ -6,7 +6,7 @@ edition = "2021"
 [dependencies]
 anyhow.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["arbitrary_precision"] }
 tokio.workspace = true
 lance-csr = { git = "https://github.com/hyperdimensionalcomputingai/lance-csr", rev = "49db9f7fcfffb959bd54825123672ab1e791382f" }
 lance = "=13.0.0"

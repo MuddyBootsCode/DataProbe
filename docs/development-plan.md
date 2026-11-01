@@ -51,18 +51,10 @@ group drags and Release all pins through the rebuilt Desktop shortcut. See the
 changed; Rust/HTTP suites were not rerun for this UI fix. Physical Windows/Linux
 checks remain unqualified, and no push or remote build was performed.
 
-Parameter-help follow-up: the saved-query editor's parameter guidance is now
-behind an accessible info icon, with Escape closing help before the editor. The
-pinned parser accepts a string literal after CONTAINS, not a parameter. The
-shipped name-search demo therefore uses `size(split(a.name, $name)) > 1` with a
-minimum input length of one; a real-Lance regression executes a Unicode search
-and rejects empty input. All 44 frontend tests, the focused real-Lance test,
-production/native builds and the packaged self-test pass. An isolated read-only
-query comparison confirmed that a bound substring expression and its literal
-control return the same three rows from the research demo; source checksums and
-the evaluated project's saved definition were preserved. The info popup was
-checked in the actual macOS app. No engine dependency update, push or remote
-build was performed. Physical Windows/Linux help interaction remains unverified.
+Parameter follow-up: ordinary bound CONTAINS, STARTS WITH and ENDS WITH use
+engine expressions. Shared typed inputs cover booleans, exact JSON lists/maps and
+nullable values; the parameter info icon documents the syntax and constraints.
+The local engine revision is qualified separately before publication and pinning.
 
 ## Implemented scope and remaining qualification
 

@@ -194,11 +194,16 @@ def main():
             assert rpc({'op': 'project-open', 'id': project_id})[0] == 400
             assert rpc({'op': 'open', 'path': str(root / 'data/demo')})[0] == 200
             status, interaction = rpc({'op': 'open', 'path': str(root / 'data/interaction-demo')})
-            assert status == 200 and len(interaction['workspace']['savedQueries']) == 5, interaction
+            assert status == 200 and len(interaction['workspace']['savedQueries']) == 8, interaction
             sid = interaction['sessionId']
             status, full = query('MATCH path = (a)-[]-(b) RETURN path LIMIT 50', 'interaction-all')
             assert status == 200 and full['totalRows'] == 32, full
             assert len(full['graph']['nodes']) == 14 and len(full['graph']['edges']) == 16
+            for saved_id, expected in [('people-optional', 2), ('people-ids', 1), ('people-map', 1)]:
+                saved = next(q for q in interaction['workspace']['savedQueries'] if q['id'] == saved_id)
+                status, result = query('RETURN 0', 'parameter-demo-' + saved_id,
+                                       savedQueryId=saved_id, parameters=saved['parameters'])
+                assert status == 200 and result['totalRows'] == expected, (saved_id, result)
             person = next(n for n in full['graph']['nodes'] if n['label'] == 'Person')
             vehicle = next(n for n in full['graph']['nodes'] if n['label'] == 'Vehicle')
             status, compiled = rpc({'op': 'neighbor-compile', 'sessionId': sid,

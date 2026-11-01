@@ -105,3 +105,18 @@ it("exports the independent shared handoff fixture with exact keys", () => {
     editHandoff({ workspace: {} } as any, entity, "record"),
   ).toThrow();
 });
+
+it("retains exact JSON parameters in portable query tabs", () => {
+  const work = emptyLocalWork();
+  const ids = "[9007199254740993]";
+  work.tabs.push({
+    id: "a1979167-3b72-4fe0-95d9-6a6ee5882471",
+    name: "IDs",
+    query: "MATCH (n:Person) WHERE n.id IN $ids RETURN n",
+    parameters: { ids: { type: "json", value: ids } },
+  });
+  expect(
+    readLocalWork(JSON.parse(JSON.stringify(work))).tabs[0].parameters.ids
+      .value,
+  ).toBe(ids);
+});

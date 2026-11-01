@@ -24,9 +24,14 @@ pub fn typed_parameters(
         values.len() <= 64,
         "At most 64 query parameters are supported"
     );
+    let mut names = HashSet::new();
     values
         .iter()
         .map(|(name, parameter)| {
+            ensure!(
+                names.insert(name.to_lowercase()),
+                "Parameter names cannot differ only by case"
+            );
             ensure!(
                 !name.is_empty()
                     && name.len() <= 80
@@ -55,6 +60,7 @@ pub fn typed_parameters(
                         .context("Invalid numeric parameter")?,
                 ),
                 "string" => Value::from(parameter.value.clone()),
+                "json" => json_parameter(&parameter.value)?,
                 "boolean" if parameter.value == "true" => Value::Bool(true),
                 "boolean" if parameter.value == "false" => Value::Bool(false),
                 "null" if parameter.value.is_empty() => Value::Null,
@@ -63,6 +69,42 @@ pub fn typed_parameters(
             Ok((name.to_lowercase(), value))
         })
         .collect()
+}
+
+/// Parse container values in Rust so integer identifiers never round through JavaScript.
+pub fn json_parameter(text: &str) -> Result<Value> {
+    let value: Value = serde_json::from_str(text).context("Enter a JSON list or object")?;
+    ensure!(
+        value.is_array() || value.is_object(),
+        "JSON parameters must be a list or object"
+    );
+    fn check(value: &Value, depth: usize, remaining: &mut usize) -> Result<()> {
+        ensure!(
+            depth <= 32 && *remaining > 0,
+            "JSON parameter exceeds 32 levels or 1024 values"
+        );
+        *remaining -= 1;
+        match value {
+            Value::Number(n) => ensure!(
+                n.as_i64().is_some() || (n.is_f64() && n.as_f64().is_some_and(f64::is_finite)),
+                "JSON integers must fit signed 64 bits; numbers must be finite"
+            ),
+            Value::Array(items) => {
+                for item in items {
+                    check(item, depth + 1, remaining)?;
+                }
+            }
+            Value::Object(items) => {
+                for item in items.values() {
+                    check(item, depth + 1, remaining)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+    check(&value, 0, &mut 1024)?;
+    Ok(value)
 }
 
 /// Parse the complete statement before executing the engine's read-only language.

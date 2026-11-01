@@ -291,10 +291,9 @@ pub fn compile(source: &Source, pattern: ExpansionPattern) -> Result<CompiledExp
                 let name = format!("filter_{index}");
                 parameters.insert(name.clone(), value.clone());
                 conditions.push(match symbol {
-                    "startsWith" => format!("left({reference}, size(${name})) = ${name}"),
-                    "endsWith" => format!("right({reference}, size(${name})) = ${name}"),
-                    "contains" if value.value.is_empty() => format!("{reference} IS NOT NULL"),
-                    "contains" => format!("size(split({reference}, ${name})) > 1"),
+                    "startsWith" => format!("{reference} STARTS WITH ${name}"),
+                    "endsWith" => format!("{reference} ENDS WITH ${name}"),
+                    "contains" => format!("{reference} CONTAINS ${name}"),
                     _ => format!("{reference} {symbol} ${name}"),
                 });
             }

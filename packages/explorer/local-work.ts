@@ -84,7 +84,9 @@ function parameters(v: any): boolean {
       ([k, p]: [string, any]) =>
         /^[A-Za-z_][A-Za-z0-9_]*$/.test(k) &&
         p &&
-        ["integer", "number", "string", "boolean", "null"].includes(p.type) &&
+        ["integer", "number", "string", "boolean", "null", "json"].includes(
+          p.type,
+        ) &&
         text(p.value),
     )
   );

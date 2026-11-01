@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ParameterValueInput } from "./ParameterValueInput";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   faCircleInfo,
@@ -13,6 +14,7 @@ import {
   validateFormDefinition,
   formFields,
   parameterNames,
+  checkedParameters,
 } from "./saved-query-forms";
 import type { QueryParameters, SavedQuery } from "./types";
 
@@ -102,8 +104,30 @@ export function SavedQueries({
         return;
       }
     }
+    const parameters: QueryParameters = {};
+    try {
+      for (const [key, spec] of Object.entries(fields)) {
+        if (!editing.parameters[key]) continue;
+        const single = {
+          ...editing,
+          nodeType: null,
+          query: `RETURN $${key}`,
+          prompt: {
+            title: editing.prompt?.title || name,
+            fields: { [key]: spec },
+          },
+        };
+        parameters[key] = checkedParameters(single, {
+          [key]: editing.parameters[key],
+        })[key];
+      }
+    } catch (e) {
+      setError(String(e));
+      return;
+    }
     const next = {
       ...editing,
+      parameters,
       name,
       query,
       prompt: { title: editing.prompt?.title || name, fields },
@@ -219,10 +243,18 @@ export function SavedQueries({
                         quotes in the run dialog.
                       </p>
                       <p>
-                        For a non-empty substring parameter, use{" "}
-                        <code>size(split(a.name, $name)) &gt; 1</code> and set
-                        minimum length to 1. The current engine accepts literal
-                        text after <code>CONTAINS</code>, but not a parameter.
+                        Text searches accept <code>a.name CONTAINS $name</code>,{" "}
+                        <code>STARTS WITH</code> and <code>ENDS WITH</code>.
+                        Values are literal text, including percent signs and
+                        underscores.
+                      </p>
+                      <p>
+                        Use Integer for IDs, ranges, SKIP and LIMIT; Boolean for
+                        true/false; and List / object (JSON) for{" "}
+                        <code>a.id IN $ids</code> or <code>$filters.name</code>.
+                        Enter dates as strings with <code>date($day)</code>.
+                        Enable optional null values for filters such as{" "}
+                        <code>$name IS NULL OR a.name = $name</code>.
                       </p>
                       <p>
                         The dialog title and field labels describe the prompt. A
@@ -252,9 +284,16 @@ export function SavedQueries({
                 />
               </div>
               {Object.entries(formFields(editing)).map(([name, spec]) => {
-                const update = (patch: Partial<typeof spec>) =>
+                const update = (patch: Partial<typeof spec>) => {
+                  const parameters = { ...editing.parameters };
+                  if (patch.type && patch.type !== spec.type) {
+                    delete parameters[name];
+                    if (patch.type === "null")
+                      parameters[name] = { type: "null", value: "" };
+                  }
                   setEditing({
                     ...editing,
+                    parameters,
                     prompt: {
                       title: editing.prompt?.title || editing.name,
                       fields: {
@@ -263,6 +302,7 @@ export function SavedQueries({
                       },
                     },
                   });
+                };
                 return (
                   <fieldset className="parameter-spec" key={name}>
                     <legend>${name}</legend>
@@ -293,8 +333,21 @@ export function SavedQueries({
                         <option value="number">Number</option>
                         <option value="boolean">Boolean</option>
                         <option value="null">Null</option>
+                        <option value="json">List / object (JSON)</option>
                       </select>
                     </label>
+                    {spec.type !== "null" && (
+                      <label className="parameter-nullable">
+                        <input
+                          type="checkbox"
+                          checked={!!spec.allowNull}
+                          onChange={(e) =>
+                            update({ allowNull: e.target.checked })
+                          }
+                        />{" "}
+                        Allow no value (null)
+                      </label>
+                    )}
                     {spec.type === "string" ? (
                       <>
                         <label>
@@ -354,22 +407,45 @@ export function SavedQueries({
                         </label>
                       </>
                     ) : null}
+                    {spec.allowNull && spec.type !== "null" && (
+                      <label className="parameter-nullable">
+                        <input
+                          type="checkbox"
+                          checked={editing.parameters[name]?.type === "null"}
+                          onChange={(e) => {
+                            const parameters = { ...editing.parameters };
+                            if (e.target.checked)
+                              parameters[name] = { type: "null", value: "" };
+                            else delete parameters[name];
+                            setEditing({ ...editing, parameters });
+                          }}
+                        />{" "}
+                        Default to no value (null)
+                      </label>
+                    )}
                     <label>
                       Default value
-                      <input
-                        value={editing.parameters[name]?.value || ""}
-                        onChange={(e) =>
-                          setEditing({
-                            ...editing,
-                            parameters: {
-                              ...editing.parameters,
-                              [name]: {
-                                type: spec.type,
-                                value: e.target.value,
-                              },
-                            },
-                          })
-                        }
+                      <ParameterValueInput
+                        label={`${name} default value`}
+                        parameter={{
+                          type:
+                            spec.allowNull &&
+                            editing.parameters[name]?.type === "null"
+                              ? "null"
+                              : spec.type,
+                          value: editing.parameters[name]?.value || "",
+                        }}
+                        onChange={(value) => {
+                          const parameters = { ...editing.parameters };
+                          if (
+                            value === "" &&
+                            spec.type !== "string" &&
+                            spec.type !== "null"
+                          )
+                            delete parameters[name];
+                          else parameters[name] = { type: spec.type, value };
+                          setEditing({ ...editing, parameters });
+                        }}
                       />
                     </label>
                   </fieldset>

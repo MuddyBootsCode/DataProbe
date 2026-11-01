@@ -1,3 +1,4 @@
+use anyhow::Context;
 use explorer_core::{fixture, model::*, query, source, Service};
 use serde_json::json;
 use std::collections::HashSet;
@@ -980,7 +981,7 @@ async fn interaction_demo_executes_virtuals_neighbor_reads_and_checked_saved_que
     let config = root.join("config");
     let source = source::open(&root, &data, &config).await?;
     assert_eq!(source.tables.len(), 4);
-    assert_eq!(source.workspace.saved_queries.len(), 5);
+    assert_eq!(source.workspace.saved_queries.len(), 8);
     assert!(source.workspace.visual.is_some());
     let snapshot = source::snapshot(&source).await?;
     assert_eq!(
@@ -1134,5 +1135,157 @@ async fn named_graph_styles_are_durable_validated_and_keep_the_builtin() -> anyh
             .len(),
         2
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn common_parameter_queries_use_real_lance_without_query_rewriting() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().canonicalize()?;
+    let data = root.join("interaction-demo");
+    fixture::interaction_demo(&data).await?;
+    let source = source::open(&root, &data, &root.join("config")).await?;
+    let cases = [
+        (
+            "MATCH (p:Person) WHERE p.name CONTAINS $name RETURN p",
+            json!({"name":{"type":"string","value":"Avery"}}),
+            1,
+        ),
+        (
+            "MATCH (p:Person) WHERE p.name STARTS WITH $name RETURN p",
+            json!({"name":{"type":"string","value":"Zoë"}}),
+            1,
+        ),
+        (
+            "MATCH (p:Person) WHERE p.name ENDS WITH $name RETURN p",
+            json!({"name":{"type":"string","value":"Chen"}}),
+            1,
+        ),
+        (
+            "MATCH (p:Person) WHERE toLower(p.name) CONTAINS toLower($name) RETURN p",
+            json!({"name":{"type":"string","value":"AVERY"}}),
+            1,
+        ),
+        (
+            "MATCH (p:Person) WHERE p.name CONTAINS $name RETURN p",
+            json!({"name":{"type":"string","value":""}}),
+            6,
+        ),
+        (
+            "MATCH (p:Person) WHERE p.age >= $min AND p.age <= $max RETURN p",
+            json!({"min":{"type":"integer","value":"30"},"max":{"type":"integer","value":"60"}}),
+            2,
+        ),
+        (
+            "MATCH (p:Person) WHERE $enabled = true AND p.age >= $min RETURN p",
+            json!({"enabled":{"type":"boolean","value":"true"},"min":{"type":"integer","value":"30"}}),
+            3,
+        ),
+        (
+            "MATCH (p:Person) WHERE $enabled = true RETURN p",
+            json!({"enabled":{"type":"boolean","value":"false"}}),
+            0,
+        ),
+        (
+            "MATCH (p:Person) WHERE $name IS NULL OR p.name = $name RETURN p",
+            json!({"name":{"type":"null","value":""}}),
+            6,
+        ),
+        (
+            "MATCH (p:Person) WHERE $name IS NULL OR p.name = $name RETURN p",
+            json!({"name":{"type":"string","value":"Avery Chen"}}),
+            1,
+        ),
+        (
+            "MATCH (p:Person) WHERE p.external_id IN $ids RETURN p",
+            json!({"ids":{"type":"json","value":"[9007199254740993]"}}),
+            1,
+        ),
+        (
+            "MATCH (p:Person) WHERE p.id IN $ids RETURN p",
+            json!({"ids":{"type":"json","value":"[]"}}),
+            0,
+        ),
+        (
+            "MATCH (p:Person) WHERE p.name = $filters.name RETURN p",
+            json!({"filters":{"type":"json","value":"{\"name\":\"Zoë Park\"}"}}),
+            1,
+        ),
+        (
+            "MATCH (p:Person {id:$id}) RETURN p",
+            json!({"id":{"type":"integer","value":"2"}}),
+            1,
+        ),
+        (
+            "MATCH (p:Person) RETURN p ORDER BY p.id SKIP $skip LIMIT $take",
+            json!({"skip":{"type":"integer","value":"1"},"take":{"type":"integer","value":"2"}}),
+            2,
+        ),
+    ];
+    for (index, (text, parameters, expected)) in cases.into_iter().enumerate() {
+        let result = query::execute(QueryInput {
+            source: source.clone(),
+            query: text.into(),
+            request_id: format!("parameter-case-{index}"),
+            node_limit: 500,
+            parameters: serde_json::from_value(parameters)?,
+        })
+        .await
+        .with_context(|| format!("Parameter case {index}: {text}"))?;
+        assert_eq!(result.graph.nodes.len(), expected, "{text}");
+    }
+    let result = query::execute(QueryInput {
+        source: source.clone(),
+        query: "RETURN toString(date($day)) AS day".into(),
+        request_id: "date-parameter".into(),
+        node_limit: 500,
+        parameters: serde_json::from_value(json!({"day":{"type":"string","value":"2026-11-01"}}))?,
+    })
+    .await?;
+    assert_eq!(result.rows[0]["day"], "2026-11-01");
+    for value in ["-1", "0.5"] {
+        assert!(query::execute(QueryInput {
+            source: source.clone(),
+            query: "MATCH (p:Person) RETURN p LIMIT $take".into(),
+            request_id: "invalid-limit".into(),
+            node_limit: 500,
+            parameters: serde_json::from_value(
+                json!({"take":{"type":if value=="0.5"{"number"}else{"integer"},"value":value}})
+            )?,
+        })
+        .await
+        .is_err());
+    }
+    let parameters = query::typed_parameters(&serde_json::from_value(
+        json!({"ids":{"type":"json","value":"[9007199254740993]"}}),
+    )?)?;
+    assert_eq!(parameters["ids"][0].as_i64(), Some(9007199254740993));
+    for bad in [
+        "[9223372036854775808]",
+        "[-9223372036854775809]",
+        "true",
+        "{broken}",
+    ] {
+        assert!(query::json_parameter(bad).is_err(), "{bad}");
+    }
+    assert!(query::json_parameter(&format!("[{}]", "0,".repeat(1024) + "0")).is_err());
+    assert!(query::json_parameter(&("[".repeat(34) + "0" + &"]".repeat(34))).is_err());
+    let mut workspace = source.workspace.clone();
+    workspace.saved_queries.push(serde_json::from_value(json!({"id":"optional-name","name":"Optional name","query":"MATCH (p:Person) WHERE $name IS NULL OR p.name=$name RETURN p","parameters":{},"prompt":{"title":"Optional name","fields":{"name":{"title":"Name","type":"string","allowNull":true,"minLength":1}}}}))?);
+    let mut nullable = source.clone();
+    nullable.workspace = workspace;
+    let mut request = json!({"parameters":{"name":{"type":"null","value":""}}});
+    explorer_core::visual::prepare_saved(&nullable, "optional-name", &mut request)?;
+    assert_eq!(request["parameters"]["name"]["type"], "null");
+    assert!(query::typed_parameters(&serde_json::from_value(
+        json!({"name":{"type":"string","value":"one"},"Name":{"type":"string","value":"two"}})
+    )?)
+    .is_err());
+    for table in source.tables {
+        assert_eq!(
+            lance::Dataset::open(&table.path).await?.version().version,
+            1
+        );
+    }
     Ok(())
 }

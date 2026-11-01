@@ -67,3 +67,55 @@ it("rejects invalid authoring bounds before save", () => {
   };
   expect(() => validateFormDefinition(s)).toThrow("64 bits");
 });
+
+it("retains exact JSON text and supports explicit nullable and boolean parameters", () => {
+  const saved: any = {
+    query: "RETURN $ids, $name, $enabled",
+    parameters: {},
+    prompt: {
+      title: "Filter",
+      fields: {
+        ids: { title: "IDs", type: "json" },
+        name: { title: "Name", type: "string", allowNull: true, minLength: 1 },
+        enabled: { title: "Enabled", type: "boolean" },
+      },
+    },
+  };
+  const values: any = {
+    ids: { type: "json", value: "[9007199254740993]" },
+    name: { type: "null", value: "" },
+    enabled: { type: "boolean", value: "false" },
+  };
+  const result = checkedParameters(saved, values);
+  expect(result.ids.value).toBe("[9007199254740993]");
+  expect(result.name).toEqual({ type: "null", value: "" });
+  expect(result.enabled.value).toBe("false");
+  expect(() =>
+    checkedParameters(saved, {
+      ...values,
+      enabled: { type: "boolean", value: "yes" },
+    }),
+  ).toThrow("true or false");
+  expect(() =>
+    checkedParameters(saved, {
+      ...values,
+      ids: { type: "json", value: "true" },
+    }),
+  ).toThrow("list or object");
+  expect(() =>
+    checkedParameters(saved, {
+      ...values,
+      ids: { type: "json", value: "[broken]" },
+    }),
+  ).toThrow("JSON");
+  saved.prompt.fields.name.allowNull = false;
+  expect(() => checkedParameters(saved, values)).toThrow("null is not allowed");
+});
+it("rejects parameter names differing only by case", () => {
+  expect(() =>
+    validateFormDefinition({
+      query: "RETURN $name, $Name",
+      parameters: {},
+    } as any),
+  ).toThrow("case");
+});

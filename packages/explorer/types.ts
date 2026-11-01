@@ -65,11 +65,12 @@ export interface Workspace {
   };
 }
 export interface QueryParameter {
-  type: "integer" | "number" | "string" | "boolean" | "null";
+  type: "integer" | "number" | "string" | "boolean" | "null" | "json";
   value: string;
 }
 export type QueryParameters = Record<string, QueryParameter>;
 export interface ParameterSpec {
+  allowNull?: boolean;
   title: string;
   type: QueryParameter["type"];
   min?: string;

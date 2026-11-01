@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ParameterValueInput } from "./ParameterValueInput";
 import type { Entity, QueryParameters, SavedQuery } from "./types";
 import { checkedParameters, formFields } from "./saved-query-forms";
 /** The same form is used by library and canvas actions; backend constraints are checked again on Run. */
@@ -18,7 +19,13 @@ export function QueryPrompt({
       Object.fromEntries(
         Object.entries(fields).map(([name, s]) => [
           name,
-          { type: s.type, value: saved.parameters[name]?.value ?? "" },
+          {
+            type:
+              s.allowNull && saved.parameters[name]?.type === "null"
+                ? "null"
+                : s.type,
+            value: saved.parameters[name]?.value ?? "",
+          },
         ]),
       ),
     ),
@@ -42,29 +49,44 @@ export function QueryPrompt({
         </p>
       )}
       {Object.entries(fields).map(([name, s]) => (
-        <label key={name}>
-          {s.title || name}
+        <div className="query-parameter-field" key={name}>
+          <span>{s.title || name}</span>
           <small>
             ${name} · {s.type}
           </small>
-          <input
+          {s.allowNull && (
+            <label className="parameter-nullable">
+              <input
+                type="checkbox"
+                aria-label={`No value for ${s.title || name}`}
+                checked={values[name]?.type === "null"}
+                onChange={(e) =>
+                  setValues({
+                    ...values,
+                    [name]: {
+                      type: e.target.checked ? "null" : s.type,
+                      value: "",
+                    },
+                  })
+                }
+              />{" "}
+              No value (null)
+            </label>
+          )}
+          <ParameterValueInput
             autoFocus={name === Object.keys(fields)[0]}
+            label={s.title || name}
+            parameter={values[name]}
             required={
-              s.type === "string" ? (s.minLength ?? 0) > 0 : s.type !== "null"
+              s.type === "string"
+                ? (s.minLength ?? 0) > 0
+                : s.type !== "null" && values[name]?.type !== "null"
             }
-            type={s.type === "number" ? "number" : "text"}
-            inputMode={s.type === "integer" ? "numeric" : undefined}
             min={s.min}
             max={s.max}
-            minLength={s.minLength}
-            maxLength={s.maxLength}
-            step="any"
-            value={values[name]?.value || ""}
-            onChange={(e) =>
-              setValues({
-                ...values,
-                [name]: { type: s.type, value: e.target.value },
-              })
+            disabled={values[name]?.type === "null"}
+            onChange={(value) =>
+              setValues({ ...values, [name]: { type: s.type, value } })
             }
           />
           {(s.min !== undefined || s.max !== undefined) && (
@@ -72,7 +94,7 @@ export function QueryPrompt({
               Allowed: {s.min ?? "no minimum"} to {s.max ?? "no maximum"}
             </small>
           )}
-        </label>
+        </div>
       ))}
       {error && <p role="alert">{error}</p>}
       <div className="dialog-actions">

@@ -5,6 +5,7 @@ import {
   faArrowRotateRight,
   faCheck,
   faChevronDown,
+  faChevronLeft,
   faChevronRight,
   faCode,
   faDiagramProject,
@@ -57,6 +58,7 @@ import { GraphCanvas } from "./GraphCanvas";
 import { GraphStyles } from "./GraphStyles";
 import { QueryEditor } from "./QueryEditor";
 import { QueryPrompt } from "./QueryPrompt";
+import { ParameterValueInput } from "./ParameterValueInput";
 import { DisplayLabels, VisualPanel } from "./VisualPanel";
 import {
   checkVisual,
@@ -112,6 +114,9 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
       nodeLimit: 500,
       nodeDistance: 30,
     }),
+    [navCollapsed, setNavCollapsed] = useState(
+      () => window.matchMedia("(max-width: 820px)").matches,
+    ),
     [settingsOpen, setSettingsOpen] = useState(false),
     [settingsReady, setSettingsReady] = useState(false);
   const [source, setSource] = useState<Source | null>(null),
@@ -253,6 +258,12 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
   );
   const request = async <T,>(op: string, extra: Record<string, unknown> = {}) =>
     provider.rpc<T>({ op, sessionId: sourceRef.current?.sessionId, ...extra });
+  useEffect(() => {
+    const compact = window.matchMedia("(max-width: 820px)");
+    const resizeNavigation = () => setNavCollapsed(compact.matches);
+    compact.addEventListener("change", resizeNavigation);
+    return () => compact.removeEventListener("change", resizeNavigation);
+  }, []);
   useEffect(() => {
     document.documentElement.dataset.theme = settings.theme;
   }, [settings.theme]);
@@ -1143,7 +1154,7 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
           }
         : undefined;
   return (
-    <div className="app-shell">
+    <div className={`app-shell${navCollapsed ? " nav-collapsed" : ""}`}>
       <header className="topbar">
         <div className="brand">
           <div className="brand-mark">
@@ -1168,7 +1179,11 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
           <FontAwesomeIcon icon={faFolderOpen} /> Open source
         </button>
       </header>
-      <aside className="sidebar">
+      <aside
+        className="sidebar"
+        id="workspace-navigation"
+        aria-label="Navigation"
+      >
         <button
           className="nav-item project-button"
           title={
@@ -1208,25 +1223,32 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
         <nav aria-label="Workspace views">
           <button
             title="Explore graph"
+            aria-label="Explore graph"
             className={view === "graph" ? "nav-item active" : "nav-item"}
             onClick={openExplore}
           >
-            <FontAwesomeIcon icon={faCircleNodes} /> Explore graph
+            <FontAwesomeIcon icon={faCircleNodes} />
+            <span className="nav-text">Explore graph</span>
           </button>
           <button
             title="Schema"
+            aria-label="Schema"
             className={view === "schema" ? "nav-item active" : "nav-item"}
             onClick={() => setView("schema")}
           >
-            <FontAwesomeIcon icon={faDiagramProject} /> Schema{" "}
+            <FontAwesomeIcon icon={faDiagramProject} />
+            <span className="nav-text">Schema</span>
             {source?.mapping && <span>{source.mapping.nodes.length}</span>}
           </button>
           {result && (
             <button
+              title="Query results"
+              aria-label="Query results"
               className={view === "table" ? "nav-item active" : "nav-item"}
               onClick={() => setView("table")}
             >
-              <FontAwesomeIcon icon={faTable} /> Query results{" "}
+              <FontAwesomeIcon icon={faTable} />
+              <span className="nav-text">Query results</span>
               <span>{result.totalRows}</span>
             </button>
           )}
@@ -1308,7 +1330,23 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
           disabled={!settingsReady}
           onClick={() => setSettingsOpen(true)}
         >
-          <FontAwesomeIcon icon={faGear} /> Settings
+          <FontAwesomeIcon icon={faGear} />
+          <span className="nav-text">Settings</span>
+        </button>
+        <button
+          className="nav-item collapse-button"
+          title={navCollapsed ? "Expand navigation" : "Collapse navigation"}
+          aria-label={
+            navCollapsed ? "Expand navigation" : "Collapse navigation"
+          }
+          aria-expanded={!navCollapsed}
+          aria-controls="workspace-navigation"
+          onClick={() => setNavCollapsed((collapsed) => !collapsed)}
+        >
+          <FontAwesomeIcon
+            icon={navCollapsed ? faChevronRight : faChevronLeft}
+          />
+          <span className="nav-text">Collapse</span>
         </button>
       </aside>
       <main className="main-workspace">
@@ -1970,37 +2008,16 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
                           <span>
                             ${name} · {parameter.type}
                           </span>
-                          {parameter.type === "boolean" ? (
-                            <select
-                              value={parameter.value}
-                              onChange={(event) =>
-                                setQueryDefinition(queryRef.current, {
-                                  ...queryParametersRef.current,
-                                  [name]: {
-                                    ...parameter,
-                                    value: event.target.value,
-                                  },
-                                })
-                              }
-                            >
-                              <option value="true">true</option>
-                              <option value="false">false</option>
-                            </select>
-                          ) : (
-                            <input
-                              value={parameter.value}
-                              disabled={parameter.type === "null"}
-                              onChange={(event) =>
-                                setQueryDefinition(queryRef.current, {
-                                  ...queryParametersRef.current,
-                                  [name]: {
-                                    ...parameter,
-                                    value: event.target.value,
-                                  },
-                                })
-                              }
-                            />
-                          )}
+                          <ParameterValueInput
+                            label={`${name} binding`}
+                            parameter={parameter}
+                            onChange={(value) =>
+                              setQueryDefinition(queryRef.current, {
+                                ...queryParametersRef.current,
+                                [name]: { ...parameter, value },
+                              })
+                            }
+                          />
                         </label>
                       ),
                     )}

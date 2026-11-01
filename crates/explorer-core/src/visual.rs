@@ -93,9 +93,13 @@ pub fn validate_saved(saved: &SavedQuery) -> Result<()> {
             ensure!(
                 matches!(
                     field["type"].as_str(),
-                    Some("string" | "integer" | "number" | "boolean" | "null")
+                    Some("string" | "integer" | "number" | "boolean" | "null" | "json")
                 ),
                 "Invalid parameter type"
+            );
+            ensure!(
+                field.get("allowNull").is_none_or(Value::is_boolean),
+                "Optional null setting must be boolean"
             );
             for bound in ["min", "max"] {
                 if let Some(v) = field.get(bound) {
@@ -188,6 +192,9 @@ pub fn prepare_saved(source: &Source, id: &str, request: &mut Value) -> Result<(
     if let Some(prompt) = &saved.prompt {
         for (name, spec) in prompt["fields"].as_object().context("Invalid form")? {
             let p = params.get(name).with_context(|| format!("Enter {name}"))?;
+            if p.kind == "null" && p.value.is_empty() && spec["allowNull"] == true {
+                continue;
+            }
             ensure!(
                 Some(p.kind.as_str()) == spec["type"].as_str(),
                 "Parameter type changed"
@@ -262,26 +269,6 @@ pub fn compile(source: &Source, request: &Value) -> Result<Value> {
         json!({"query":format!("MATCH (n:{label}) WHERE n.{} IN [{}] RETURN n.{} AS key, ({expr}) AS value LIMIT 60",node.key,names.join(","),node.key),"parameters":params}),
     )
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn scalar_rules_and_bounds_fail_closed() {
-        assert!(expression("CASE WHEN n.age < 30 THEN 'Young' ELSE 'Older' END").is_ok());
-        assert!(expression("n.name) AS value MATCH (m) RETURN (m").is_err());
-        assert!(check_bounds(
-            &json!({"type":"integer","min":"9007199254740993"}),
-            Some("9007199254740992")
-        )
-        .is_err());
-        assert!(check_bounds(
-            &json!({"type":"integer","min":"9007199254740993"}),
-            Some("9007199254740993")
-        )
-        .is_ok());
-    }
-}
-
 /// Virtual names must not shadow physical columns, including stable keys.
 pub fn validate_source(workspace: &Workspace, source: &Source) -> Result<()> {
     if let Some(visual) = &workspace.visual {
@@ -313,4 +300,24 @@ pub fn validate_source(workspace: &Workspace, source: &Source) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn scalar_rules_and_bounds_fail_closed() {
+        assert!(expression("CASE WHEN n.age < 30 THEN 'Young' ELSE 'Older' END").is_ok());
+        assert!(expression("n.name) AS value MATCH (m) RETURN (m").is_err());
+        assert!(check_bounds(
+            &json!({"type":"integer","min":"9007199254740993"}),
+            Some("9007199254740992")
+        )
+        .is_err());
+        assert!(check_bounds(
+            &json!({"type":"integer","min":"9007199254740993"}),
+            Some("9007199254740993")
+        )
+        .is_ok());
+    }
 }

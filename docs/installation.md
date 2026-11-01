@@ -150,14 +150,42 @@ bundle; all 44 frontend tests and the packaged self-test pass. Native rendering 
 were inspected in the app; its executable passes the real packaged `--self-test`.
 The saved-query editor now exposes parameter instructions through an info icon
 beside the dialog title. Its help popup supports click/keyboard opening and
-closes before the editor on Escape. The fresh interaction demo uses the supported
-bound substring expression; the local bundle was rebuilt for this update.
+closes before the editor on Escape. The interaction demo includes normal bound text predicates, exact JSON IDs/maps,
+nullable values, booleans and pagination. See the parameter qualification record
+for the engine revision used by the local bundle.
+
+On November 1, the local parameter build was qualified with the unchanged
+TestQuery and a fresh eight-query interaction demo. It supports ordinary bound
+text predicates, JSON lists/maps with exact Int64 values, nullable fields,
+booleans and pagination. The Desktop shortcut was reopened and native runs
+returned the expected results. The [qualification record](evidence/query-parameter-qualification.json)
+lists the tests and platform boundaries.
+
+This local bundle uses unpublished engine changes in
+`.runtime/lance-csr-parameters` (branch `codex/cypher-parameter-predicates`, based
+on the existing pinned revision). The temporary Cargo configuration
+`.runtime/parameter-engine-cargo.toml` explicitly patches the engine during
+local qualification; it is not a portable dependency change. Publishing that
+engine revision and updating Explorer's Git pin requires separate approval.
+Until then, ordinary `just start`/Cargo builds use the earlier engine and do
+not reproduce the parameter fix. To rebuild this qualified local source tree:
+
+```sh
+npm run build
+cargo --config .runtime/parameter-engine-cargo.toml build -p graph-explorer-desktop --features custom-protocol
+npm run desktop:bundle -- --debug --bundles app
+```
+
+Keep the same engine worktree and temporary Cargo configuration when using these
+commands. The installed bundle itself has no runtime dependency on that worktree.
 
 The local bundle also includes the user's preserved navigation changes, which
 remain outside the interaction commits.
 
-This delivery is local only: no remote builds, pushes, installer publication or
-signing changes were requested or performed. The prior
+The desktop build qualification above was local. The application source is now
+being committed and backed up to its feature branch at the operator's request;
+this does not publish installers, change signing, create a PR or start a remote
+build. The engine publication/pin boundary described above remains explicit. The prior
 [GitHub installer attempt](https://github.com/hyperdimensionalcomputingai/tauri-graph-ui/actions/runs/41249163370)
 failed before build steps because of GitHub billing/spending restrictions. It is
 historical, not a qualification result for this revision. Physical Windows,

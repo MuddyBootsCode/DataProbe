@@ -75,7 +75,14 @@ export function checkedParameters(
 ): QueryParameters {
   const result: QueryParameters = Object.create(null);
   for (const [name, spec] of Object.entries(formFields(saved))) {
-    const value = values[name]?.value ?? saved.parameters[name]?.value ?? "";
+    const current = values[name] ?? saved.parameters[name];
+    const value = current?.value ?? "";
+    if (current?.type === "null" && spec.type !== "null" && !spec.allowNull)
+      throw new Error(`${spec.title}: null is not allowed`);
+    if (spec.allowNull && current?.type === "null") {
+      result[name] = { type: "null", value: "" };
+      continue;
+    }
     if (new TextEncoder().encode(value).length > 16384)
       throw new Error(`${spec.title}: value exceeds 16 KiB`);
     if (spec.type === "string") {
@@ -107,6 +114,20 @@ export function checkedParameters(
           `${spec.title}: enter a number within the allowed range`,
         );
     }
+    if (spec.type === "boolean" && !["true", "false"].includes(value))
+      throw new Error(`${spec.title}: choose true or false`);
+    if (spec.type === "null" && value !== "")
+      throw new Error(`${spec.title}: null has no text value`);
+    if (spec.type === "json") {
+      let parsed;
+      try {
+        parsed = JSON.parse(value);
+      } catch {
+        throw new Error(`${spec.title}: enter a JSON list or object`);
+      }
+      if (!parsed || typeof parsed !== "object")
+        throw new Error(`${spec.title}: enter a JSON list or object`);
+    }
     result[name] = { type: spec.type, value };
   }
   if (saved.nodeType && parameterNames(saved.query).includes("nodeKey")) {
@@ -125,6 +146,9 @@ export function checkedParameters(
 
 /** Authoring errors stay in the editor instead of becoming a failed background save. */
 export function validateFormDefinition(saved: SavedQuery) {
+  const names = parameterNames(saved.query).map((n) => n.toLowerCase());
+  if (new Set(names).size !== names.length)
+    throw new Error("Parameter names cannot differ only by case");
   for (const [name, s] of Object.entries(formFields(saved))) {
     if (s.type === "integer" || s.type === "number") {
       const read = (v: string) => {

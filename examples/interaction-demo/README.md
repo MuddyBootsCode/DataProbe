@@ -31,7 +31,10 @@ across node types. The demo also includes Unicode and an exact Int64 external ID
 4. Right-click the stage. **People in an age range** opens **Choose an age range**
    with integer bounds 0–120; 30–65 returns three people. A minimum of 130 is
    rejected. **People by name** demonstrates string length constraints and uses
-   `size(split(a.name, $name)) > 1`, the supported bound substring expression.
+   `a.name CONTAINS $name`. **Optional name and age page** demonstrates null,
+   boolean, numeric filtering and bound pagination (default two people).
+   **People by external IDs** uses an exact JSON integer list; **Person from a
+   filter map** uses a JSON object. The latter two each return one person.
    Parameter syntax and prompt guidance are behind the saved-query editor's
    **Parameter instructions** info icon.
 5. Run the stage query **All demo connections** to reload the complete graph.
@@ -54,7 +57,8 @@ across node types. The demo also includes Unicode and an exact Int64 external ID
 9. In the Cypher editor type a partial mapped label or property; Tab accepts the
    highlighted suggestion. Try Cmd/Ctrl+E, Cmd/Ctrl+R and Cmd/Ctrl+S.
 
-The five seeded saved queries cover global numeric/string forms and type-bound
+The eight seeded saved queries cover global numeric/string/JSON forms, optional
+null values, booleans, pagination and type-bound
 Person/Vehicle actions. The seeded workspace is generated only inside this demo
 folder. Repeated startup preserves generated tables and application preferences;
 use a fresh `GRAPH_EXPLORER_ROOT` and `GRAPH_EXPLORER_CONFIG` to replay from scratch.

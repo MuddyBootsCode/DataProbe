@@ -117,7 +117,7 @@ view only; they never edit Lance records.
 **Local tools → Grouping & virtual properties** configures property-based groups
 and bounded Cypher projections. Appearance supports primary/subtitle field
 expressions such as `{make} {model}` and `{city|upper}`. Saved queries can be global
-or scoped to a node type, with typed parameter dialogs and validation. Parameter
+or scoped to a node type, with typed parameter dialogs and validation. Text predicates accept ordinary bound values (`CONTAINS $name`); prompts support exact Int64 integers, JSON lists/maps, booleans and optional null values. Parameter
 guidance is available through the info icon beside the dialog title. Tab accepts
 the highlighted editor completion. See the [interaction walkthrough](examples/interaction-demo/README.md)
 and [keyboard shortcuts](USAGE.md#keyboard-shortcuts).

@@ -25,6 +25,12 @@ several minutes. `GRAPH_EXPLORER_PORT` selects another browser port; stop the
 checkout's runtime before changing its configuration. Desktop and browser share
 the same explorer UI and can share a workspace directory.
 
+Use **Collapse** below Settings to reduce the navigation panel to an icon rail.
+Hover over an icon for its name; use **Expand navigation** to restore the panel.
+Narrow windows start collapsed. Changing the window across the compact breakpoint
+adjusts navigation automatically; you can expand or collapse it at either size.
+The choice lasts for the current window and does not change projects or data.
+
 ## Explore the demo or open your own data
 
 Choose **Explore demo** to open the deterministic local Lance example, or
@@ -264,17 +270,35 @@ Use the **Parameter instructions** info icon beside **Parameter dialog title**
 for syntax, prompt settings and node-context guidance. Click it or focus it and
 press Enter/Space; click again or press Escape to close the help.
 
-In the current engine, `CONTAINS`, `STARTS WITH` and `ENDS WITH` operator syntax
-accepts literal text rather than a bound parameter. For a non-empty substring
-parameter, use the supported expression below and set its minimum length to 1:
+Use ordinary text predicates with bound values:
 
 ```cypher
-WHERE size(split(a.name, $name)) > 1
+WHERE a.name CONTAINS $name
+WHERE a.name STARTS WITH $prefix
+WHERE a.name ENDS WITH $suffix
 ```
 
-Enter `Ada` as a value, without quotes. **Default value** is real input; text such
-as `Enter Name` is searched literally, rather than serving as a placeholder.
-Query Builder generates supported bound expressions for text matching.
+Matching is case-sensitive; use `toLower(a.name) CONTAINS toLower($name)` when
+needed. Empty text matches all non-null strings. `%`, `_` and backslashes are
+literal characters. A null/non-string operand does not match. For an optional
+filter, enable **Allow no value (null)** and use:
+
+```cypher
+WHERE ($name IS NULL OR a.name CONTAINS $name)
+```
+
+Enter `Ada` without quotes. **Default value** is real input; `Enter Name` is
+searched literally. Query Builder generates the same normal operator syntax.
+Boolean inputs offer true/false. **JSON list / object** accepts `[1, 2]` for
+`a.id IN $ids` or `{"name":"Ada"}` for `a.name = $filters.name`. JSON remains
+text until Rust parses it, retaining exact Int64 IDs above JavaScript's safe
+range. Lists/maps are limited to 32 levels, 1,024 values and 16 KiB per binding;
+integers must fit signed 64-bit. Mixed lists follow the engine's Arrow coercion.
+Bind dates as strings through `date($day)` or `datetime($instant)`. Numeric
+ranges, inline keys such as `(a:Person {id: $id})`, and `SKIP $skip LIMIT $take`
+are supported. Pagination requires nonnegative integers. Parameter names must
+be unique ignoring case. Labels and raw property identifiers remain structural
+query syntax; `a.$property` is not supported.
 
 Edit the dialog title, each parameter's label, type and default, numeric minimum/
 maximum or string minimum/maximum length. String lengths count Unicode code
