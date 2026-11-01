@@ -31,7 +31,7 @@ export function NodeActions({
     [showQueries, setShowQueries] = useState(stage);
   useEffect(() => {
     root.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
-  }, []);
+  }, [showQueries]);
   const all = [
     ...actions,
     {

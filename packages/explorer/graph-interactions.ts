@@ -95,7 +95,7 @@ export function groupedGraph(
   return { ...graph, nodes, edges: [...edges.values()] };
 }
 export function groupRadius(count: number) {
-  return Math.max(65, Math.sqrt(count) * 23);
+  return Math.max(110, Math.sqrt(count) * 42);
 }
 export function memberOffset(index: number, count: number) {
   const angle = index * 2.399963229728653,

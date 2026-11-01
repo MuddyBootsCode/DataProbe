@@ -434,6 +434,7 @@ impl Service {
                     );
                 }
                 validate_appearance_for_source(&workspace, &opened)?;
+                crate::visual::validate_source(&workspace, &opened)?;
                 let snapshot = if opened.mapping.is_some() {
                     Some(source::snapshot(&opened).await?)
                 } else {
@@ -477,6 +478,7 @@ impl Service {
                     Some(project.workspace),
                 )
                 .await?;
+                crate::visual::validate_source(&opened.workspace, &opened)?;
                 opened.project = Some(project.info);
                 self.cancel_all().await;
                 *self.session.lock().await = Some(Session {
@@ -522,6 +524,74 @@ impl Service {
                     }
                     Ok(Value::Null)
                 }
+            }
+            "graph-styles" => {
+                let mut styles = vec![serde_json::from_str::<GraphStyle>(include_str!(
+                    "hdc-style.json"
+                ))?];
+                let path = self.config.join("graph-styles.json");
+                if path.is_file() {
+                    styles.extend(source::read_json::<Vec<GraphStyle>>(&path)?);
+                }
+                Ok(json!(styles))
+            }
+            "graph-style-save" => {
+                let mut style: GraphStyle = serde_json::from_value(request["style"].clone())?;
+                ensure!(style.version == 1, "Unsupported graph style version");
+                uuid::Uuid::parse_str(&style.id)?;
+                style.name = style.name.trim().into();
+                ensure!(
+                    !style.name.is_empty()
+                        && style.name.chars().count() <= 80
+                        && !style.name.chars().any(char::is_control)
+                        && style.name.to_lowercase() != "hdc labs",
+                    "Use a style name of 1–80 characters; HDC Labs is built in"
+                );
+                ensure!(
+                    !style.palette.is_empty()
+                        && style.palette.len() <= 32
+                        && style.appearance.len() <= 256,
+                    "Graph style exceeds supported limits"
+                );
+                for color in &style.palette {
+                    validate_color(color)?;
+                }
+                for (label, appearance) in &style.appearance {
+                    ensure!(
+                        !label.is_empty()
+                            && label.len() <= 80
+                            && label.chars().enumerate().all(|(i, c)| c == '_'
+                                || c.is_ascii_alphabetic()
+                                || (i > 0 && c.is_ascii_digit())),
+                        "Invalid style node type"
+                    );
+                    validate_appearance(appearance)?;
+                }
+                ensure!(
+                    serde_json::to_vec(&style)?.len() <= 1_048_576,
+                    "Graph style exceeds 1 MiB"
+                );
+                let path = self.config.join("graph-styles.json");
+                let _lock = lock_file(&path)?;
+                let mut styles = if path.is_file() {
+                    source::read_json::<Vec<GraphStyle>>(&path)?
+                } else {
+                    vec![]
+                };
+                ensure!(
+                    styles.len() < 100,
+                    "At most 100 saved graph styles are supported"
+                );
+                ensure!(
+                    !styles
+                        .iter()
+                        .any(|s| s.id == style.id
+                            || s.name.to_lowercase() == style.name.to_lowercase()),
+                    "Style already exists; choose a new name to save a copy"
+                );
+                styles.push(style.clone());
+                write_json(&path, &styles)?;
+                Ok(json!(style))
             }
             "settings" => {
                 if let Some(value) = request.get("settings") {
@@ -646,6 +716,7 @@ impl Service {
                         }
                         workspace.layouts = serde_json::from_value(request["layouts"].clone())?;
                         validate_preferences(&workspace)?;
+                        crate::visual::validate_source(&workspace, &session.source)?;
                         let info = ProjectInfo {
                             id: uuid::Uuid::new_v4().to_string(),
                             name: project_name(&request)?,
@@ -1163,15 +1234,21 @@ fn validate_appearance(style: &Appearance) -> Result<()> {
                 .is_ok(),
         "Choose an available Font Awesome Free icon"
     );
-    ensure!(
-        style.color.len() == 7
-            && style.color.starts_with('#')
-            && style.color[1..].bytes().all(|b| b.is_ascii_hexdigit()),
-        "Use a color in #RRGGBB form"
-    );
+    validate_color(&style.color)?;
     ensure!(
         (5..=24).contains(&style.size),
         "Node radius must be between 5 and 24"
+    );
+    Ok(())
+}
+
+/// All canvas colors are opaque hex values, never CSS or executable content.
+fn validate_color(color: &str) -> Result<()> {
+    ensure!(
+        color.len() == 7
+            && color.starts_with('#')
+            && color[1..].bytes().all(|b| b.is_ascii_hexdigit()),
+        "Use a color in #RRGGBB form"
     );
     Ok(())
 }

@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "id": "hdc-labs",
+  "name": "HDC Labs",
+  "palette": [
+    "#CD6F3E",
+    "#A09DA6",
+    "#F2B088",
+    "#E2DFD8",
+    "#9C9BA8",
+    "#F9EBE2"
+  ],
+  "appearance": {}
+}

@@ -60,6 +60,16 @@ def main():
 
             assert rpc({'op': 'sources'}, credential='invalid')[0] == 403
             assert rpc({'op': 'sources'}, origin='https://other.example')[0] == 403
+            status, styles = rpc({'op': 'graph-styles'})
+            assert status == 200 and styles[0]['name'] == 'HDC Labs' and styles[0]['palette'][0] == '#CD6F3E', styles
+            import uuid
+            saved_style = dict(styles[0], id=str(uuid.uuid4()), name='HTTP saved style')
+            assert rpc({'op': 'graph-style-save', 'style': saved_style})[0] == 200
+            assert len(rpc({'op': 'graph-styles'})[1]) == 2
+            assert rpc({'op': 'graph-style-save', 'style': saved_style})[0] == 400
+            saved_style['id'] = str(uuid.uuid4())
+            saved_style['name'] = 'HDC Labs'
+            assert rpc({'op': 'graph-style-save', 'style': saved_style})[0] == 400
             assert rpc({'op': 'settings'})[1] == {'theme': 'dark', 'nodeLimit': 500, 'nodeDistance': 30}
             assert rpc({'op': 'settings', 'settings': {'theme': 'light', 'nodeLimit': 5001}})[0] == 400
             assert rpc({'op': 'open', 'path': str(root)})[0] == 400
@@ -183,8 +193,66 @@ def main():
             assert rpc({'op': 'projects'})[1] == []
             assert rpc({'op': 'project-open', 'id': project_id})[0] == 400
             assert rpc({'op': 'open', 'path': str(root / 'data/demo')})[0] == 200
+            status, interaction = rpc({'op': 'open', 'path': str(root / 'data/interaction-demo')})
+            assert status == 200 and len(interaction['workspace']['savedQueries']) == 5, interaction
+            sid = interaction['sessionId']
+            status, full = query('MATCH path = (a)-[]-(b) RETURN path LIMIT 50', 'interaction-all')
+            assert status == 200 and full['totalRows'] == 32, full
+            assert len(full['graph']['nodes']) == 14 and len(full['graph']['edges']) == 16
+            person = next(n for n in full['graph']['nodes'] if n['label'] == 'Person')
+            vehicle = next(n for n in full['graph']['nodes'] if n['label'] == 'Vehicle')
+            status, compiled = rpc({'op': 'neighbor-compile', 'sessionId': sid,
+                                    'label': 'Person', 'entityId': person['id']})
+            assert status == 200, compiled
+            status, expanded = query(compiled['query'], 'interaction-neighbor',
+                                     parameters=compiled['parameters'], purpose='preview')
+            assert status == 200 and expanded['graph']['edges'], expanded
+            assert rpc({'op': 'neighbor-compile', 'sessionId': sid,
+                        'label': 'Person', 'entityId': vehicle['id']})[0] == 400
+            status, compiled = rpc({'op': 'visual-compile', 'sessionId': sid, 'label': 'Person',
+                                    'entityIds': [person['id']], 'expression': 'toUpper(n.name)'})
+            assert status == 200, compiled
+            status, projected = query(compiled['query'], 'interaction-virtual',
+                                      parameters=compiled['parameters'], purpose='preview')
+            assert status == 200 and projected['rows'][0]['value'] == person['properties']['name'].upper(), projected
+            assert rpc({'op': 'visual-compile', 'sessionId': sid, 'label': 'Person',
+                        'entityIds': [person['id']], 'expression': '1) AS v MATCH (p) RETURN p //'})[0] == 400
+            status, result = query('RETURN 0', 'interaction-form', savedQueryId='people-age',
+                                   parameters={'minAge': {'type': 'integer', 'value': '30'},
+                                               'maxAge': {'type': 'integer', 'value': '65'}})
+            assert status == 200 and len(result['graph']['nodes']) == 3, result
+            assert query('RETURN 0', 'interaction-form-invalid', savedQueryId='people-age',
+                         parameters={'minAge': {'type': 'integer', 'value': '130'},
+                                     'maxAge': {'type': 'integer', 'value': '65'}})[0] == 400
+            status, bound = query('RETURN 0', 'interaction-context', savedQueryId='selected-person',
+                                  contextEntityId=person['id'], parameters={})
+            assert status == 200 and bound['graph']['edges'], bound
+            assert query('RETURN 0', 'interaction-context-invalid', savedQueryId='selected-person',
+                         contextEntityId=vehicle['id'], parameters={})[0] == 400
+            status, project = rpc({'op': 'project-create', 'sessionId': sid, 'name': 'Interaction project',
+                                   'settings': {'theme': 'dark', 'nodeLimit': 500, 'nodeDistance': 30},
+                                   'query': 'MATCH path = (a)-[]-(b) RETURN path LIMIT 50',
+                                   'layouts': {'schema': 'force', 'explore': 'force'}})
+            assert status == 200, project
+            sid = project['sessionId']
+            project_id = project['project']['id']
+            assert project['workspace']['visual'] == interaction['workspace']['visual']
+            visual = json.loads(json.dumps(project['workspace']['visual']))
+            visual['properties'][0]['name'] = 'age'
+            assert rpc({'op': 'preferences', 'sessionId': sid, 'revision': 0, 'visual': visual})[0] == 400
+            status, document = rpc({'op': 'project-export', 'id': project_id})
+            assert status == 200 and document['workspace']['visual']['groups'][0]['value'] == 'Toyota', document
+            assert document['workspace']['appearance']['Vehicle']['displayTemplate'] == '{make} {model}'
+            assert document['workspace']['savedQueries'][1]['nodeType'] == 'Person'
+            invalid = json.loads(json.dumps(document))
+            invalid['workspace']['visual']['properties'][0]['name'] = 'age'
+            assert rpc({'op': 'project-import', 'document': invalid})[0] == 400
+            status, imported = rpc({'op': 'project-import', 'document': document, 'name': 'Interaction copy'})
+            assert status == 200 and imported['workspace']['visual'] == document['workspace']['visual'], imported
+            assert rpc({'op': 'project-delete', 'id': imported['project']['id']})[0] == 200
+            assert rpc({'op': 'project-delete', 'id': project_id})[0] == 200
             assert inventory(root / 'data') == before, 'Browsing changed source files'
-            print('PASS: HTTP credentials/origin/path scope, project CRUD/import/export/saved queries, anonymous default LIMIT 50, typed exact parameters, schema expansion branches, isolated previews and retained paging, graph limits, read-only enforcement, worker cancellation, and unchanged source checksums.')
+            print('PASS: HTTP credentials/origin/path scope, project CRUD/import/export/saved queries, anonymous default LIMIT 50, typed exact parameters, schema expansion branches, isolated previews and retained paging, graph limits, read-only enforcement, worker cancellation, scoped query forms, exact node-context binding, virtual projections, visual metadata portability, named graph styles, and unchanged source checksums.')
         finally:
             process.terminate()
             process.wait(timeout=10)

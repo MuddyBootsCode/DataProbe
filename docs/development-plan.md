@@ -1,10 +1,33 @@
 # Tauri and Chrome graph explorer development plan
 
-Updated: October 30, 2026. Status: v0.1 implementation, project portability, and the visual Query Builder revision are on the implementation feature branch, with qualification limits below. Delivery owner: David Hughes. David authorized implementation on October 28; broader review by Ryan and Prashanth remains available through the internal tracking issue. Milestones below describe the development sequence, not delivery-date commitments.
+Updated: November 1, 2026. Status: v0.1 implementation, project portability, and the visual Query Builder revision are on the implementation feature branch, with qualification limits below. Delivery owner: David Hughes. David authorized implementation on October 28; broader review by Ryan and Prashanth remains available through the internal tracking issue. Milestones below describe the development sequence, not delivery-date commitments.
 
 Build one React graph exploration interface that runs inside Tauri and in Chrome. Both hosts use the same Rust application service and `lance-csr` engine. Users open a supported Lance source, understand its schema, explore a bounded graph, run read-only Cypher, and inspect results. Node-type appearance is configured in the schema view and reused throughout the explorer.
 
 Font Awesome Free is confirmed.
+
+## Current interaction delivery — November 1, 2026
+
+Implemented on `codex/graph-interaction-tools`: radial node actions, bounded real
+neighbor reads and view undo, node/relationship rectangle selection, stage clearing,
+visible pin release, Tab completion and editor shortcuts, scoped saved-query forms
+with Rust validation, loaded-record grouping, primary/subtitle templates and
+runtime Cypher virtual properties. HDC Labs ships as the default warm/neutral
+node palette; Settings supports named graph appearance presets stored atomically
+in the shared local workspace. The checked-in interaction demo generates real
+Lance tables and seeds all of these features; see its
+[walkthrough](../examples/interaction-demo/README.md). No older-project migration
+work was required. The separate Ingest application and its social ingestion inputs
+are unchanged by this Explorer interaction delivery.
+
+3D remains deferred: keep 2D as the default, and evaluate an optional open-source
+3D view only when task-based tests demonstrate a benefit against occlusion,
+accessibility and GPU costs. It does not require a separate commercial edition.
+Potential further local features include time/range filtering and compact graph
+summaries. Multi-user governance, centralized audit/permissions and managed shared
+analytics belong in separate Enterprise applications; no Enterprise gates or
+capabilities are added here. External database-product launchers are not part of
+this Lance-only application.
 
 ## Implemented scope and remaining qualification
 

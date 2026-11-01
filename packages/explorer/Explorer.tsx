@@ -54,6 +54,7 @@ import type { Layout } from "./layouts";
 import { graphScope, layouts } from "./layouts";
 import { entityName, iconFor, icons, palette, typeStyle } from "./appearance";
 import { GraphCanvas } from "./GraphCanvas";
+import { GraphStyles } from "./GraphStyles";
 import { QueryEditor } from "./QueryEditor";
 import { QueryPrompt } from "./QueryPrompt";
 import { DisplayLabels, VisualPanel } from "./VisualPanel";
@@ -2131,6 +2132,18 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
       )}
       {settingsOpen && (
         <SettingsDialog
+          graphStyles={
+            <GraphStyles
+              provider={provider}
+              source={effective}
+              onApply={async (appearance) => {
+                await flushSaves();
+                for (const [label, style] of Object.entries(appearance))
+                  changeStyle(label, style);
+                await flushSaves();
+              }}
+            />
+          }
           settings={settings}
           projectName={source?.project?.name}
           onExport={exportProject}
@@ -2679,6 +2692,7 @@ function ImportProjectDialog({
 
 /** Save application preferences explicitly, with native form bounds and inline feedback. */
 function SettingsDialog({
+  graphStyles,
   settings,
   projectName,
   onClose,
@@ -2687,6 +2701,7 @@ function SettingsDialog({
   onImport,
   onEtl,
 }: {
+  graphStyles: React.ReactNode;
   settings: Settings;
   projectName?: string;
   onClose: () => void;
@@ -2703,6 +2718,7 @@ function SettingsDialog({
   return (
     <Modal title="Settings" onClose={onClose}>
       <button onClick={onEtl}>HDC Ingest connections…</button>
+      {graphStyles}
       <form
         onSubmit={async (event) => {
           event.preventDefault();

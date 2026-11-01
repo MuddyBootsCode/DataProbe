@@ -1,3 +1,4 @@
+import hdcStyle from "../../crates/explorer-core/src/hdc-style.json";
 /** One type-style resolver serves the schema, graph, legend and inspectors. */
 import {
   faCircle,
@@ -41,16 +42,8 @@ export const icons: Record<string, IconDefinition> = Object.fromEntries(
     ]),
   ].map((name) => [name, allIcons[name]]),
 );
-export const palette = [
-  "#80b5ff",
-  "#b19bff",
-  "#64cdb3",
-  "#edb572",
-  "#ed93ac",
-  "#96c979",
-  "#75cbdc",
-  "#d8a6e5",
-];
+/** Bundled HDC Labs website warm/neutral tokens, shared with the native service. */
+export const palette = hdcStyle.palette;
 export function typeStyle(source: Source, label: string): Appearance {
   const index = Math.max(
     0,

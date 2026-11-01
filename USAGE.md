@@ -101,6 +101,35 @@ project. **Settings** controls Light/Dark theme, displayed node limit and Force
 layout distance. The layout control offers Force, Tree, Sequence and Chord in
 Schema and Explore. Sequence layout follows result order, not time.
 
+## Named graph styles
+
+Newly styled node types use **HDC Labs**, shipped with the app. Its palette follows
+the current HDC Labs website tokens: warm orange `#CD6F3E`, neutral `#A09DA6`, warm
+`#F2B088`, paper `#E2DFD8`, neutral `#9C9BA8` and pale warm `#F9EBE2`. Colors repeat
+for additional types; icons and names continue to distinguish them.
+
+Open **Settings → Graph styles**:
+
+1. Select **HDC Labs · built in** and click **Apply graph style** to restore its
+   palette on the current source/project. This keeps current icons, sizes and
+   label templates. It never changes source data.
+2. Customize types through **Schema → Appearance**. Enter a style name under
+   **Save current appearance as**, then click **Save named style**.
+3. In another source/project, select that saved name and click **Apply graph style**.
+   Matching type names reuse saved colors, icons, sizes and templates. Other types
+   use the saved palette while keeping their local appearance. A saved display
+   property absent from the target table falls back to that mapping's display
+   property; missing fields in templates render empty.
+
+Styles live in `graph-styles.json` in the platform workspace directory (or
+`GRAPH_EXPLORER_CONFIG`), shared by desktop and browser hosts pointing there.
+Names are case-insensitively unique, with up to 100 custom styles. Save a revised
+copy under a new name. **HDC Labs** remains available and cannot be overwritten.
+The currently applied appearance is saved with source/project configuration and
+included in project JSON exports. The reusable style library itself stays local;
+copy its workspace file to move the library to another workstation. Light/Dark
+mode is an independent interface setting.
+
 ## Explore and query
 
 Open **Explore graph** for a bounded graph view. Pan, zoom, fit and drag nodes;
@@ -144,6 +173,117 @@ Arrow-buffer budget. Queries retain at most 5,000 rows, page 100 rows at a time,
 and have a 10-second worker deadline. Partial graphs and ETL samples are labeled;
 these display/query limits are not a hard process-memory quota. See the
 [full limits](README.md#limits) before opening larger datasets.
+
+## Node action ring and selection
+
+Right-click an individual node to open its circular menu. **Expand** loads up to
+100 neighboring paths through the read-only query worker; **Collapse** removes
+records introduced by that expansion while preserving original/shared records.
+Double-click performs the same toggle. **Reveal links** restores hidden matching
+records and reads bounded direct connections; it does not promise every database
+relationship for large degrees. Normal display budgets still apply.
+
+**Pin / Unpin** holds a position. **Dismiss** removes a node and its incident
+relationships from this view only. **Undo** reverses the most recent view action;
+it is a window-level view history. Saved queries in a node menu belong to that
+node type. Arrow keys move through menu actions; Enter/Space activates and Escape
+closes. The global unlock icon releases all pinned positions.
+
+Hold **Ctrl** and drag a rectangle to select nodes and relationships crossing it.
+The rectangle button provides the same one-shot gesture without a modifier.
+Selection is additive; aggregated group connections select their original
+relationships. A normal click on the stage clears selection, closes the menu and
+collapses expanded groups. No action in this section deletes database data.
+
+## Grouping and virtual properties
+
+Open **Local tools → Grouping & virtual properties**. Choose a mapped node type,
+a property and a value (for example `Vehicle.make` = `Toyota`), then add the group.
+A group has its type's icon and a badge counting matching **loaded** instances.
+Double-click it to expose instance nodes inside a translucent container. Children
+remain selectable, inspectable and eligible for their own context menus.
+Double-click empty container fill or click the stage to collapse. Overlapping
+rules assign a node to the first matching group. Up to ten definitions are saved
+with the project; no source rows or relationships are rewritten.
+
+Create a **virtual property** by choosing a type, naming it and entering one
+scalar Cypher expression using `n` as the node. For example, on Person:
+
+```cypher
+CASE WHEN n.age < 30 THEN 'Under 30'
+     WHEN n.age < 60 THEN '30 to 59'
+     ELSE '60 and over' END
+```
+
+Click **Refresh visual properties on loaded nodes**. Successful values appear in
+the inspector as **Virtual value** and can drive grouping or label templates.
+Use `toUpper(n.name)` or `toString(n.age)` for other supported scalar examples.
+Evaluation uses the actual pinned engine in batches of at most 60 identities,
+with the existing worker deadline and Cancel support. Up to ten definitions are
+allowed. Names must not shadow physical columns; expressions cannot refer to
+other virtual properties. Unsupported expressions produce errors. Definitions
+persist, while calculated values are transient: refresh after loading a new
+sample or query. These values are neither stored columns nor queryable schema
+fields. Counts and queries still refer to physical source data.
+
+In **Schema → select a node type → Appearance**, primary and subtitle templates
+combine fields and literal text: `{make} {model}`, `{city} · {age}` or
+`{name|upper}`. `lower` and `trim` are also supported, including nested paths.
+These are safe field templates, without JavaScript evaluation. General string
+concatenation with `+` is not supported by the pinned Cypher engine; use templates
+for labels instead. An empty primary template falls back to the display property.
+
+## Scoped saved queries and parameter dialogs
+
+Create a named project, then open **Saved queries → New query** (or Cmd/Ctrl+S).
+Choose **Global / stage** or a node type. Global queries appear on stage
+right-click; type queries appear only on nodes of that type. Define values with
+normal bound parameters, for example:
+
+```cypher
+MATCH (a:Person)
+WHERE a.name = $name
+RETURN a
+```
+
+`a.$name` is not valid property syntax: the parameter supplies a value, not a
+property identifier. For a type-scoped query, `$nodeKey` is automatically bound
+to the selected node's exact typed key:
+
+```cypher
+MATCH (a:Person)-[r]-(b)
+WHERE a.id = $nodeKey
+RETURN a, r, b
+LIMIT 50
+```
+
+Edit the dialog title, each parameter's label, type and default, numeric minimum/
+maximum or string minimum/maximum length. String lengths count Unicode code
+points. Integers retain exact signed 64-bit values; numbers must be finite.
+Running a saved query opens its form and validates values again in Rust before
+execution. Queries without editable parameters run directly. Loading a query
+into the raw editor remains normal read-only querying; prompt rules are input
+validation, not authorization. Exported project JSON includes scope, prompt
+metadata, grouping, virtual definitions and appearance templates, without results.
+
+## Keyboard shortcuts
+
+The editor must have focus. **Mod** means Command on macOS and Ctrl elsewhere.
+
+| Shortcut | Action |
+| --- | --- |
+| Tab | Accept the highlighted completion; otherwise move focus normally |
+| Mod+Enter | Run query |
+| Mod+S | Open the saved-query authoring dialog |
+| Mod+E | Toggle the editor's expanded workspace view |
+| Mod+R | Search local query history |
+| Alt+Shift+F; Ctrl+Shift+F on Windows/Linux | Format query |
+| Mod+D | Select the next matching word |
+| Alt+Up / Down | Move a line |
+| Mod+Shift+K | Delete a line |
+| Mod+F | Open editor search/replace |
+| Alt+drag | Rectangular editor selection |
+| Escape | Close an open graph action menu |
 
 ## Discover and link an HDC Ingest project
 

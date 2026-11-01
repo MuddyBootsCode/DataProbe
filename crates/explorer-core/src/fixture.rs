@@ -345,7 +345,8 @@ pub async fn interaction_demo(path: &Path) -> Result<()> {
         path.join("graph-explorer.json"),
         serde_json::to_vec_pretty(&mapping)?,
     )?;
-    let workspace = serde_json::json!({"revision":0,"mapping":null,"appearance":{"Person":{"icon":"person","color":"#80b5ff","size":12,"display":"name","subtitleTemplate":"{city} · {age}"},"Vehicle":{"icon":"car","color":"#64cdb3","size":12,"display":"model","displayTemplate":"{make} {model}","subtitleTemplate":"{year}"}},"savedQueries":[
+    let hdc: serde_json::Value = serde_json::from_str(include_str!("hdc-style.json"))?;
+    let workspace = serde_json::json!({"revision":0,"mapping":null,"appearance":{"Person":{"icon":"person","color":hdc["palette"][0],"size":12,"display":"name","subtitleTemplate":"{city} · {age}"},"Vehicle":{"icon":"car","color":hdc["palette"][1],"size":12,"display":"model","displayTemplate":"{make} {model}","subtitleTemplate":"{year}"}},"savedQueries":[
  {"id":"people-age","name":"People in an age range","query":"MATCH (a:Person) WHERE a.age >= $minAge AND a.age <= $maxAge RETURN a LIMIT 50","parameters":{"minAge":{"type":"integer","value":"18"},"maxAge":{"type":"integer","value":"65"}},"prompt":{"title":"Choose an age range","fields":{"minAge":{"title":"Minimum age","type":"integer","min":"0","max":"120"},"maxAge":{"title":"Maximum age","type":"integer","min":"0","max":"120"}}}},
  {"id":"selected-person","name":"This person's connections","nodeType":"Person","query":"MATCH (a:Person)-[r]-(b) WHERE a.id = $nodeKey RETURN a,r,b LIMIT 50","parameters":{},"prompt":{"title":"Connections from selected person","fields":{}}},
  {"id":"selected-vehicle","name":"Owners of this vehicle","nodeType":"Vehicle","query":"MATCH (a:Person)-[r:OWNS]->(v:Vehicle) WHERE v.id = $nodeKey RETURN a,r,v LIMIT 50","parameters":{},"prompt":{"title":"Vehicle owners","fields":{}}},

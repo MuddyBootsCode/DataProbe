@@ -85,7 +85,7 @@ just build          # React and native/server debug binaries with embedded UI as
 just lint           # Frontend formatting + Rust clippy, when clippy is installed
 ```
 
-The first startup downloads locked npm/Cargo dependencies and compiles Lance/DataFusion; allow several minutes. It generates a deterministic synthetic research graph as **real Lance tables** under `.runtime/data/demo`, creates missing application workspace storage, builds the UI, starts the chosen host, and waits for readiness. Repeated startup preserves data/preferences and reuses dependencies. No credentials, models, LLM, Python Lance runtime, sibling repository or investigation service are required.
+The first startup downloads locked npm/Cargo dependencies and compiles Lance/DataFusion; allow several minutes. It generates deterministic synthetic research and interaction graphs as **real Lance tables** under `.runtime/data/demo` and `.runtime/data/interaction-demo`, creates missing application workspace storage, builds the UI, starts the chosen host, and waits for readiness. Repeated startup preserves data/preferences and reuses dependencies. No credentials, models, LLM, Python Lance runtime, sibling repository or investigation service are required.
 
 Logs are `.runtime/web.log` and `.runtime/desktop.log`. Browsing is read-only; appearance/mappings live outside the source directory in the [platform workspace directory](docs/installation.md#workspace-and-updates), shared by both local hosts. Drag positions are stored locally by source and pinned table versions. `just stop` preserves all of these files. An installed desktop app uses your home directory as its default source root; the startup commands use the repository's demo data root unless overridden.
 
@@ -103,6 +103,33 @@ GRAPH_EXPLORER_ROOT=/absolute/path/to/data just start web
 ```
 
 `GRAPH_EXPLORER_CONFIG` selects a different workspace directory; point both hosts at the same one to share appearance settings. `GRAPH_EXPLORER_PORT` changes the browser service port (default 3917). Restart with `just stop` before changing runtime configuration. `GRAPH_EXPLORER_NO_OPEN=1` suppresses Chrome launch for terminal-only checks.
+
+## Canvas interactions and demo
+
+Right-click a node for the circular action menu; right-click the stage for global
+saved queries. Double-click toggles neighbor expansion or a visual group. Use
+Ctrl-drag (or the rectangle tool) to select nodes and relationships, and click the
+stage to clear selection. Pins, dismissal, grouping and virtual values change the
+view only; they never edit Lance records.
+
+**Local tools → Grouping & virtual properties** configures property-based groups
+and bounded Cypher projections. Appearance supports primary/subtitle field
+expressions such as `{make} {model}` and `{city|upper}`. Saved queries can be global
+or scoped to a node type, with typed parameter dialogs and validation. Tab accepts
+the highlighted editor completion. See the [interaction walkthrough](examples/interaction-demo/README.md)
+and [keyboard shortcuts](USAGE.md#keyboard-shortcuts).
+
+New sources use the bundled **HDC Labs** graph style: warm orange and neutrals.
+**Settings → Graph styles** applies it or saves a named copy of the current colors,
+icons, sizes and primary/subtitle templates. Saved styles are reusable across
+projects in the same local workspace; Light/Dark interface mode stays separate.
+See [named styles](USAGE.md#named-graph-styles).
+
+The updated **Explore demo** uses checked-in synthetic people/vehicle records:
+14 nodes, 16 relationships, a Toyota group, an age-bin virtual property and five
+scoped/global saved queries. Startup generates real local Lance tables; it needs
+no external dataset or HDC Ingest service. The original research demo remains
+available through Open source.
 
 ## Supported sources and mapping
 

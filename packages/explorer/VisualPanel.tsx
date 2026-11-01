@@ -157,11 +157,6 @@ export function VisualPanel({
           visual.properties.length >= 10
         }
         onClick={() => {
-          if (
-            !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ||
-            name.startsWith("__hdc_")
-          )
-            return;
           onChange({
             ...visual,
             properties: [

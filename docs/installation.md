@@ -131,19 +131,27 @@ python3 scripts/desktop_release.py build --target aarch64-apple-darwin --mode dr
 The local release command does not launch Docker or modify the existing Desktop
 shortcut. Existing development `just start` and debug bundle commands remain available.
 
-## Local workbench build — 2026-10-31
+## Local interaction build — 2026-11-01
 
-The macOS Apple Silicon debug bundle was rebuilt on `codex/open-source-workbench`
-with query sessions, kept explorations, local output documents and explicit editing
-handoffs. Its packaged executable passes real Lance/source and native document-write
-self-tests. The Desktop symlink still resolves to this checkout's rebuilt bundle.
-The user's existing Query Builder session remains open; save it, quit and reopen
-through the Desktop icon to load the new UI. Local bundles include preserved local
-navigation edits that remain uncommitted and outside the feature branch commit.
+The Apple Silicon macOS debug bundle was rebuilt on
+`codex/graph-interaction-tools`. It includes circular node actions, rectangle
+selection, editor shortcuts, scoped query forms, loaded-record grouping,
+label/subtitle templates, runtime virtual properties and named graph styles.
+The built-in HDC Labs warm/neutral palette is the default for new node types. **Explore demo** opens
+the updated people/vehicle dataset, with seeded group, virtual definition and
+saved queries. See the [demo walkthrough](../examples/interaction-demo/README.md).
 
-The [GitHub installer attempt](https://github.com/hyperdimensionalcomputingai/tauri-graph-ui/actions/runs/41249163370)
-failed before build steps: GitHub reports failed recent payments or an exhausted
-spending limit. There are no new Windows/Linux/Intel installers or successful build
-records from that run. Existing successful-build documentation automation is unchanged.
-PDF printing was invoked but its system output could not be verified by automation;
-physical Windows/Linux and Intel desktop checks remain unverified.
+The actual Desktop symlink resolves to this checkout's bundle:
+`target/debug/bundle/macos/HDC Graph Explorer.app`. The old process was quit and
+the new bundle opened through that shortcut. Native rendering and radial actions
+were inspected in the app; its executable passes the real packaged `--self-test`.
+The local bundle also includes the user's preserved navigation changes, which
+remain outside the interaction commits.
+
+This delivery is local only: no remote builds, pushes, installer publication or
+signing changes were requested or performed. The prior
+[GitHub installer attempt](https://github.com/hyperdimensionalcomputingai/tauri-graph-ui/actions/runs/41249163370)
+failed before build steps because of GitHub billing/spending restrictions. It is
+historical, not a qualification result for this revision. Physical Windows,
+Linux and Intel macOS interaction remain unqualified. Existing successful-build
+documentation automation is unchanged.

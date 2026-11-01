@@ -1070,3 +1070,55 @@ async fn interaction_demo_executes_virtuals_neighbor_reads_and_checked_saved_que
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn named_graph_styles_are_durable_validated_and_keep_the_builtin() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().canonicalize()?;
+    let config = root.join("config");
+    let service = Service::new(root.clone(), config.clone())?;
+    let builtins = service.dispatch(json!({"op":"graph-styles"})).await?;
+    assert_eq!(builtins[0]["name"], "HDC Labs");
+    assert_eq!(builtins[0]["palette"][0], "#CD6F3E");
+    let mut style = builtins[0].clone();
+    style["id"] = json!(uuid::Uuid::new_v4().to_string());
+    style["name"] = json!("My graph style");
+    style["appearance"] = json!({"Person":{"icon":"person","color":"#CD6F3E","size":12,"display":"name","displayTemplate":"{name|upper}"}});
+    let saved = service
+        .dispatch(json!({"op":"graph-style-save","style":style}))
+        .await?;
+    assert_eq!(saved["name"], "My graph style");
+    let other = Service::new(root, config)?;
+    let restored = other.dispatch(json!({"op":"graph-styles"})).await?;
+    assert_eq!(restored.as_array().unwrap().len(), 2);
+    assert_eq!(
+        restored[1]["appearance"]["Person"]["displayTemplate"],
+        "{name|upper}"
+    );
+    assert!(other
+        .dispatch(json!({"op":"graph-style-save","style":style}))
+        .await
+        .is_err());
+    style["id"] = json!(uuid::Uuid::new_v4().to_string());
+    style["name"] = json!("hdc labs");
+    assert!(other
+        .dispatch(json!({"op":"graph-style-save","style":style}))
+        .await
+        .is_err());
+    style["name"] = json!("Invalid color");
+    style["palette"] = json!(["url(https://example.invalid)"]);
+    assert!(other
+        .dispatch(json!({"op":"graph-style-save","style":style}))
+        .await
+        .is_err());
+    assert_eq!(
+        other
+            .dispatch(json!({"op":"graph-styles"}))
+            .await?
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    Ok(())
+}

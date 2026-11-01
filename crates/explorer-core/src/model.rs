@@ -64,6 +64,17 @@ pub struct Appearance {
     pub subtitle_template: Option<String>,
 }
 
+/// A named graph appearance preset shared between local hosts and source projects.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GraphStyle {
+    pub version: u32,
+    pub id: String,
+    pub name: String,
+    pub palette: Vec<String>,
+    pub appearance: BTreeMap<String, Appearance>,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Workspace {

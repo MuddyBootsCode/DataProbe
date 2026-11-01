@@ -23,7 +23,11 @@ import {
   type ViewEntity,
 } from "./graph-interactions";
 import type { SavedQuery } from "./types";
-import { faVectorSquare, faUnlock, faLayerGroup } from "@fortawesome/free-solid-svg-icons";
+import {
+  faObjectGroup,
+  faUnlock,
+  faLayerGroup,
+} from "@fortawesome/free-solid-svg-icons";
 
 type Node = NodeObject & ViewEntity;
 type Link = LinkObject<Node> & {
@@ -113,7 +117,7 @@ export function GraphCanvas({
     positions: Record<string, { x: number; y: number }>,
   ) => void;
 }) {
-  const [selectionMode,setSelectionMode]=useState(false);
+  const [selectionMode, setSelectionMode] = useState(false);
   const [menu, setMenu] = useState<{
       node?: Node;
       x: number;
@@ -219,6 +223,18 @@ export function GraphCanvas({
       if (group.group.expanded) {
         group.fx = center.x;
         group.fy = center.y;
+        for (const other of next.nodes) {
+          if (other.id === group.id || members.includes(other.id)) continue;
+          const dx = (other.x || 0) - center.x,
+            dy = (other.y || 0) - center.y,
+            distance = Math.hypot(dx, dy),
+            clearance = groupRadius(members.length) + 36;
+          if (distance >= clearance) continue;
+          const x = center.x + (distance ? dx / distance : 1) * clearance,
+            y = center.y + (distance ? dy / distance : 0) * clearance;
+          Object.assign(other, { x, y });
+          if (other.fx !== undefined) Object.assign(other, { fx: x, fy: y });
+        }
         members.forEach((id, index) => {
           const child = next.nodes.find((n) => n.id === id) as Node | undefined;
           if (child) {
@@ -284,8 +300,10 @@ export function GraphCanvas({
     if (layout !== "force") return;
     api.current?.d3Force(
       "collide",
-      forceCollide<Node>(
-        (node) => typeStyle(styleRef.current, node.label).size + 8,
+      forceCollide<Node>((node) =>
+        node.group?.expanded
+          ? groupRadius(node.group.members.length) + 12
+          : typeStyle(styleRef.current, node.label).size + 8,
       ),
     );
     const link = api.current?.d3Force("link");
@@ -301,6 +319,9 @@ export function GraphCanvas({
     if (menu) {
       api.current?.resumeAnimation();
       first = requestAnimationFrame(() => {
+        const node =
+          menu.node && data.nodes.find((n) => n.id === menu.node!.id);
+        if (node) api.current?.centerAt(node.x || 0, node.y || 0, 0);
         second = requestAnimationFrame(() => api.current?.pauseAnimation());
       });
     } else api.current?.resumeAnimation();
@@ -309,7 +330,7 @@ export function GraphCanvas({
       cancelAnimationFrame(second);
       api.current?.resumeAnimation();
     };
-  }, [menu]);
+  }, [menu, data, size.width, size.height]);
   function persistPins() {
     const pins = { ...positions.current[positionScope] };
     onPositionsChange?.(pins);
@@ -363,7 +384,7 @@ export function GraphCanvas({
   function startBox(event: React.PointerEvent<HTMLDivElement>) {
     if (
       schema ||
-      !(event.ctrlKey||selectionMode) ||
+      !(event.ctrlKey || selectionMode) ||
       event.button !== 0 ||
       (event.target instanceof Element &&
         event.target.closest('button,[role="menu"]'))
@@ -399,7 +420,8 @@ export function GraphCanvas({
     api.current?.resumeAnimation();
     if (event.currentTarget.hasPointerCapture(event.pointerId))
       event.currentTarget.releasePointerCapture(event.pointerId);
-    suppressClick.current = true;setSelectionMode(false);
+    suppressClick.current = true;
+    setSelectionMode(false);
     if (Math.hypot(box.start.x - box.end.x, box.start.y - box.end.y) < 3) {
       onClear?.();
       return;
@@ -638,6 +660,9 @@ export function GraphCanvas({
               ? style.color + "22"
               : style.color;
             ctx.fill();
+            ctx.strokeStyle = colors.link;
+            ctx.lineWidth = 1 / scale;
+            ctx.stroke();
             if (n.group?.expanded) {
               ctx.strokeStyle = style.color;
               ctx.lineWidth = 2 / scale;
@@ -783,8 +808,8 @@ export function GraphCanvas({
       )}
       {menu && (
         <NodeActions
-          x={menu.x}
-          y={menu.y}
+          x={menu.node ? size.width / 2 : menu.x}
+          y={menu.node ? size.height / 2 : menu.y}
           title={menu.node?.label || "Stage"}
           stage={!menu.node}
           onClose={() => setMenu(null)}
@@ -860,7 +885,19 @@ export function GraphCanvas({
         />
       )}
       <div className="canvas-controls">
-        {!schema&&<button title="Rectangle selection (Ctrl + drag)" aria-label="Select with rectangle" aria-pressed={selectionMode} onClick={()=>{setMenu(null);setSelectionMode(v=>!v);}}><FontAwesomeIcon icon={faVectorSquare}/></button>}
+        {!schema && (
+          <button
+            title="Rectangle selection (Ctrl + drag)"
+            aria-label="Select with rectangle"
+            aria-pressed={selectionMode}
+            onClick={() => {
+              setMenu(null);
+              setSelectionMode((v) => !v);
+            }}
+          >
+            <FontAwesomeIcon icon={faObjectGroup} />
+          </button>
+        )}
         {!schema && (
           <button
             title="Release all pinned positions"

@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "name": "interaction-demo",
+  "input": "crates/explorer-core/src/demo-vehicles.json",
+  "sha256": "1d730690a0ff88e2b97ec7de83447fab0949cc14fef0844b67e432268e6043e3",
+  "provenance": "Synthetic fixed people/vehicle data authored for local application demonstrations; no external data",
+  "rows": {
+    "people": 6,
+    "vehicles": 8,
+    "owns": 8,
+    "knows": 8
+  },
+  "graph": {
+    "nodes": 14,
+    "relationships": 16
+  },
+  "initialUndirectedQueryRows": 32,
+  "regenerate": "just start web",
+  "output": ".runtime/data/interaction-demo",
+  "dependencies": "Cargo.lock; no external dataset downloads",
+  "determinism": "Normalized records are fixed; Lance file names and timestamps may differ"
+}
