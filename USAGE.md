@@ -1,13 +1,13 @@
-# HDC Graph Explorer usage
+# Probe usage
 
-Graph Explorer browses local Lance tables, displays mapped graphs and runs read-only
+Probe browses local Lance tables, displays mapped graphs and runs read-only
 Cypher queries. It saves projects, graph mappings and presentation settings outside
-your source data. HDC Ingest integration is optional.
+your source data. Bind integration is optional.
 
 ## Start the application
 
-Open the installed **HDC Graph Explorer** desktop app. It does not require Docker,
-HDC Ingest or development tools. See the [installation guide](docs/installation.md)
+Open the installed **Probe** desktop app. It does not require Docker,
+Bind or development tools. See the [installation guide](docs/installation.md)
 for installers, operating-system requirements and updates. Quit and reopen the
 desktop app after replacing its build.
 
@@ -49,8 +49,8 @@ GRAPH_EXPLORER_ROOT=/absolute/path/to/data just start web
 Paths must remain within the host's configured root, including symlink resolution.
 In browser mode, enter/select a path on the machine running the Rust host; the
 browser does not upload or directly open native Lance files. Remote object stores
-are not standalone Explorer sources. Ingest can read S3 inputs and publish local
-Lance data for Explorer.
+are not standalone Probe sources. Bind can read S3 inputs and publish local
+Lance data for Probe.
 
 Without a graph mapping, tables, row counts, versions, Arrow types, nullability
 and nested fields are still available. No ETL service is needed for this mode.
@@ -84,9 +84,9 @@ and dangling endpoints fail validation. Equal IDs in different types remain
 distinct. Nested values and wide integers retain their types; 64-bit values can
 appear as exact decimal strings.
 
-Mappings are application metadata. Explorer does not rewrite source schemas or
+Mappings are application metadata. Probe does not rewrite source schemas or
 data and does not build a persistent CSR index. Standalone source sessions pin
-opened table versions; reopen the source to refresh them. Linked ETL projects use
+opened table versions; reopen the source to refresh them. Linked Bind projects use
 the publication's schema and exact version set instead.
 
 ## Save a project and customize its appearance
@@ -328,14 +328,14 @@ The editor must have focus. **Mod** means Command on macOS and Ctrl elsewhere.
 | Alt+drag | Rectangular editor selection |
 | Escape | Close an open graph action menu |
 
-## Discover and link an HDC Ingest project
+## Discover and link a Bind project
 
-First publish a project in Ingest and create a read-only pairing credential in
-its **Settings**. Then, in Explorer:
+First publish a project in Bind and create a read-only pairing credential in
+its **Settings**. Then, in Probe:
 
-1. Open **Projects → Link ETL project** and choose **Discover / Refresh**.
+1. Open **Projects → Link Bind project** and choose **Discover / Refresh**.
 2. Select the installation, test its connection and pair with that credential.
-3. Select a published project. Create an Explorer project or link the current one
+3. Select a published project. Create a Probe project or link the current one
    while preserving its appearance and query settings.
 
 Default registry locations are:
@@ -346,22 +346,22 @@ Default registry locations are:
 | Linux | `${XDG_DATA_HOME:-~/.local/share}/hdclabs/ingest/instances/` |
 | Windows | `%LOCALAPPDATA%\HDC Labs\Ingest\instances\` |
 
-For a custom location, copy the directory from Ingest Settings. On desktop choose
+For a custom location, copy the directory from Bind Settings. On desktop choose
 **Choose registry directory…**; either host also accepts an absolute host path
 through **Use directory**. **Reset to default** restores platform discovery.
 Registry selection is separate from the source data root. A missing registry
-directory is allowed so Ingest can be installed later.
+directory is allowed so Bind can be installed later.
 
-Explorer rereads registrations when the connection dialog opens or you refresh;
+Probe rereads registrations when the connection dialog opens or you refresh;
 UUID connections resolve current ports on integration requests. Installing or
-updating Ingest does not require restarting Explorer. Multiple installations are
+updating Bind does not require restarting Probe. Multiple installations are
 listed separately; stopped backends are offline. Discovery does not pair or link
 anything automatically. Pairing credentials are stored separately in the OS
 credential store. Manual descriptor/URL entry remains available; manual URLs may
 need updating after a port change.
 
 Linked schemas are read-only. Publication refresh is explicit and opens the exact
-published table versions. The cached publication remains usable with Ingest
+published table versions. The cached publication remains usable with Bind
 stopped if its local data remains accessible. Missing metadata produces an error
 rather than opening unpublished heads. **Unlink project** retains the pinned
 snapshot and presentation while allowing mapping edits.
@@ -392,7 +392,7 @@ hosts at the same directory to share projects and preferences.
 | Source is too large | Use a prepared smaller dataset or a linked ETL publication with a bounded sample. |
 | Query fails or times out | Inspect the visible error, add filters/limits and check supported query shapes. Multiple UNWIND clauses are rejected. |
 | Graph has fewer nodes than expected | Check the sample/scope label and node limit; re-sample or rerun after raising the limit. |
-| Ingest is absent or offline | Check its backend and registry directory, then Discover / Refresh. A cached linked publication can still open offline. |
+| Bind is absent or offline | Check its backend and registry directory, then Discover / Refresh. A cached linked publication can still open offline. |
 | New data is not visible | Reopen a standalone source or explicitly refresh a linked publication. |
 | Old UI remains after an update | Quit completely and reopen the intended installed app or development shortcut. |
 
@@ -402,12 +402,12 @@ limits are recorded in the [development status](docs/development-plan.md).
 ## Local query and exploration tools
 
 The two applications are independent local-first open source tools. Enterprise
-products are separate applications; this Explorer has no Enterprise gates or
+products are separate applications; this app has no Enterprise gates or
 hosted collaboration.
 
 After opening a source, **Local tools → Check data access** reads its exact pinned
 Lance versions, counts and physical Arrow fields. Graph mapping is a separate
-interpretation layer; linked mappings come from the Ingest publication and remain
+interpretation layer; linked mappings come from the Bind publication and remain
 read-only. No mapping still permits table/schema browsing. **Review publication
 changes** fetches the latest linked manifest, compares schemas/mappings/versions/
 counts and checks candidate tables without switching the open session. **Open
@@ -474,14 +474,14 @@ provided. Document definitions are limited to 20 documents/12 elements each and
 the project workbench's total 1 MiB; results are transient until explicitly exported.
 PDF behavior depends on the platform print service and needs platform qualification.
 
-## Ask Ingest to make a reviewed change
+## Ask Bind to make a reviewed change
 
 On a linked, following publication, **Local tools → Prepare local edit** exports an
 `hdc-local-edit` version 1 JSON file for mapping edits or a selected record's scalar
 correction. The file includes exact installation/project/publication UUIDs and
 string keys; it has no credentials and does not grant write authority. Import it
-in the matching HDC Ingest project's Settings. Ingest refuses stale or mismatched
+in the matching Bind project's Settings. Bind refuses stale or mismatched
 requests, then opens its mapping/correction editor for explicit review. Nothing is
-written by Explorer. Ingest can retain versioned correction rules before validation
+written by Probe. Bind can retain versioned correction rules before validation
 and atomic publication, so a reviewed correction survives later ingestion. Refresh
-the Explorer publication explicitly after that run succeeds.
+the Probe publication explicitly after that run succeeds.

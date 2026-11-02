@@ -2,15 +2,15 @@
 
 Installable desktop builds are produced by **Desktop Installers** in this repository's
 GitHub Actions. The [latest build record](../README.md#desktop-installers) links to
-its per-platform downloads. Releases are independent of HDC Ingest; the other
-repository is not needed to build or install Graph Explorer.
+its per-platform downloads. Releases are independent of Bind; the other
+repository is not needed to build or install Probe.
 
 ## Download and install
 
 | System | Download | Installation |
 |---|---|---|
-| macOS 11+ Apple Silicon | `aarch64-apple-darwin.dmg` | Open the DMG and drag HDC Graph Explorer into Applications. |
-| macOS 11+ Intel | `x86_64-apple-darwin.dmg` | Open the DMG and drag HDC Graph Explorer into Applications. |
+| macOS 11+ Apple Silicon | `aarch64-apple-darwin.dmg` | Open the DMG and drag Probe into Applications. |
+| macOS 11+ Intel | `x86_64-apple-darwin.dmg` | Open the DMG and drag Probe into Applications. |
 | Windows 10/11 x64 | `x86_64-pc-windows-msvc.exe` | Run the NSIS installer for the current user. It installs WebView2 if needed. |
 | Linux x64 | `x86_64-unknown-linux-gnu.deb` | On Ubuntu 22.04+ / compatible Debian systems, use `sudo apt install ./<download>.deb`. |
 | Linux x64 | `x86_64-unknown-linux-gnu.AppImage` | Mark executable with `chmod +x <download>.AppImage`, then run it. FUSE 2 may be required; `--appimage-extract-and-run` is an alternative. |
@@ -45,7 +45,7 @@ On Windows, compare `Get-FileHash .\<download>.exe -Algorithm SHA256` with the
 matching entry in `SHA256SUMS.txt`. **Checksums detect changed downloads; they do
 not establish a verified publisher.**
 
-Graph Explorer needs no Docker, Python, Rust, Node, ETL application or sibling
+Probe needs no Docker, Python, Rust, Node, ETL application or sibling
 checkout at runtime. Select an existing local Lance source or create the included
 synthetic demo. ETL discovery/linking remains optional. The Windows installer can
 download Microsoft's WebView2 runtime if missing; Linux needs the distribution's
@@ -53,7 +53,7 @@ GTK/WebKit runtime libraries.
 
 ## Workspace and updates
 
-Graph Explorer stores settings, projects and its demo outside the application:
+Probe stores settings, projects and its demo outside the application:
 
 - macOS/Linux: `~/.config/hdc-graph-explorer/` (existing behavior).
 - Windows: `%LOCALAPPDATA%\HDC Labs\Graph Explorer\`. An existing
@@ -74,7 +74,7 @@ both AppImage and DEB. Native binaries have a `--self-test` mode; CI checks the 
 bundle/installed package without writing to an existing user workspace.
 Compilation and packaging are separate. Packaging retries once only for the known
 macOS `hdiutil` Resource busy eject race; validation failures still block publication.
-A clean Explorer release compiles Lance/DataFusion; CI allows up to three hours
+A clean Probe release compiles Lance/DataFusion; CI allows up to three hours
 per native target and reuses dependency caches for later builds.
 
 - Pull requests compile and self-test the desktop executable without distributing installers.
@@ -142,7 +142,7 @@ the updated people/vehicle dataset, with seeded group, virtual definition and
 saved queries. See the [demo walkthrough](../examples/interaction-demo/README.md).
 
 The actual Desktop symlink resolves to this checkout's bundle:
-`target/debug/bundle/macos/HDC Graph Explorer.app`. The old process was quit and
+`target/debug/bundle/macos/Probe.app`. The old process was quit and
 the new bundle opened through that shortcut. A follow-up local rebuild fixes
 expanded-group dragging: members remain contained after release and when manual
 pins are cleared. Repeated dragging and pin release were checked in that actual
@@ -166,7 +166,7 @@ This local bundle uses unpublished engine changes in
 on the existing pinned revision). The temporary Cargo configuration
 `.runtime/parameter-engine-cargo.toml` explicitly patches the engine during
 local qualification; it is not a portable dependency change. Publishing that
-engine revision and updating Explorer's Git pin requires separate approval.
+engine revision and updating Probe's Git pin requires separate approval.
 Until then, ordinary `just start`/Cargo builds use the earlier engine and do
 not reproduce the parameter fix. To rebuild this qualified local source tree:
 

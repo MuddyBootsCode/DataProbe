@@ -46,7 +46,7 @@ function countBadge(
   if (count === undefined) return;
   const text = count.toLocaleString();
   ctx.save();
-  ctx.font = `600 ${12 / scale}px system-ui`;
+  ctx.font = `600 ${12 / scale}px "Source Sans 3 Variable", system-ui`;
   const radius = Math.max(
     10 / scale,
     ctx.measureText(text).width / 2 + 5 / scale,
@@ -253,22 +253,24 @@ export function GraphCanvas({
   styleRef.current = source;
   const paths = useRef(new Map<string, Path2D>());
   const labelCells = useRef(new Set<string>());
+  // Edge labels are drawn after nodes so node labels win the collision grid.
+  const edgeLabels = useRef<{ text: string; x: number; y: number }[]>([]);
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const colors =
     theme === "light"
       ? {
-          background: "#f7f9fc",
-          text: "#41516a",
-          selected: "#142c50",
-          link: "#9aa9bd",
-          linkText: "#526680",
+          background: "#FAF9F6",
+          text: "#3F3D48",
+          selected: "#15141A",
+          link: "#B9B5AD",
+          linkText: "#5A5864",
         }
       : {
-          background: "#101319",
-          text: "#b8c4d6",
-          selected: "#ffffff",
-          link: "#425266",
-          linkText: "#8493a8",
+          background: "#0A0A0D",
+          text: "#C9C7D1",
+          selected: "#FFFFFF",
+          link: "#3A3A45",
+          linkText: "#9C9BA8",
         };
   useEffect(() => {
     dragged.current = false;
@@ -533,7 +535,40 @@ export function GraphCanvas({
           }
           warmupTicks={layout !== "force" ? 0 : reduced ? 80 : 40}
           cooldownTicks={layout !== "force" ? 0 : reduced ? 0 : 100}
-          onRenderFramePre={() => labelCells.current.clear()}
+          onRenderFramePre={() => {
+            labelCells.current.clear();
+            edgeLabels.current = [];
+          }}
+          onRenderFramePost={(ctx, scale) => {
+            const cell = 12 / scale;
+            ctx.save();
+            ctx.font = `${10 / scale}px "JetBrains Mono Variable", monospace`;
+            ctx.textAlign = "center";
+            ctx.lineWidth = 3 / scale;
+            ctx.lineJoin = "round";
+            ctx.strokeStyle = colors.background;
+            ctx.fillStyle = colors.linkText;
+            for (const { text, x, y } of edgeLabels.current) {
+              const half = ctx.measureText(text).width / 2;
+              const cells: string[] = [];
+              for (
+                let cx = Math.floor((x - half) / cell);
+                cx <= Math.floor((x + half) / cell);
+                cx++
+              )
+                for (
+                  let cy = Math.floor((y - 10 / scale) / cell);
+                  cy <= Math.floor((y + 2 / scale) / cell);
+                  cy++
+                )
+                  cells.push(`${cx}:${cy}`);
+              if (cells.some((key) => labelCells.current.has(key))) continue;
+              ctx.strokeText(text, x, y);
+              ctx.fillText(text, x, y);
+              cells.forEach((key) => labelCells.current.add(key));
+            }
+            ctx.restore();
+          }}
           onEngineTick={() => {
             positionGroupMembers(data.nodes);
             if (
@@ -670,12 +705,12 @@ export function GraphCanvas({
               ((n.group?.expanded ? 12 : r) * 1.13) / Math.max(w, h);
             ctx.translate(x - (w * factor) / 2, y - (h * factor) / 2);
             ctx.scale(factor, factor);
-            ctx.fillStyle = "#101319";
+            ctx.fillStyle = "#0A0A0D";
             ctx.fill(paths.current.get(key)!);
             ctx.restore();
             if (scale > 0.55 || selected === n.id) {
               ctx.save();
-              ctx.font = `${Math.max(3, 11 / scale)}px Inter, system-ui`;
+              ctx.font = `${Math.max(3, 12 / scale)}px "Source Sans 3 Variable", system-ui`;
               ctx.textAlign = "center";
               ctx.fillStyle = selected === n.id ? colors.selected : colors.text;
               const label = schema
@@ -686,7 +721,7 @@ export function GraphCanvas({
               const visible =
                 label.length > 28 ? label.slice(0, 27) + "…" : label;
               const labelY = y + r + 13 / scale;
-              const cell = 24 / scale;
+              const cell = 12 / scale;
               const halfWidth = ctx.measureText(visible).width / 2 + 3 / scale;
               const cells: string[] = [];
               if (!schema) {
@@ -707,9 +742,13 @@ export function GraphCanvas({
                 selected === n.id ||
                 cells.every((key) => !labelCells.current.has(key))
               ) {
+                ctx.lineWidth = 3 / scale;
+                ctx.lineJoin = "round";
+                ctx.strokeStyle = colors.background;
+                ctx.strokeText(visible, x, labelY);
                 ctx.fillText(visible, x, labelY);
                 if (!schema && style.subtitleTemplate && !n.group) {
-                  ctx.font = `${10 / scale}px system-ui`;
+                  ctx.font = `${10 / scale}px "Source Sans 3 Variable", system-ui`;
                   ctx.fillText(
                     displayLabel(style.subtitleTemplate, n.properties).slice(
                       0,
@@ -751,10 +790,27 @@ export function GraphCanvas({
               { x: b.x, y: b.y ?? 0 },
               l.__controlPoints,
             );
+            if (!schema) {
+              edgeLabels.current.push({
+                text: l.entity.label,
+                x: midpoint.x,
+                y: midpoint.y - 5 / scale,
+              });
+              return;
+            }
             ctx.save();
-            ctx.font = `${9 / scale}px system-ui`;
-            ctx.fillStyle = colors.linkText;
+            ctx.font = `${10 / scale}px "JetBrains Mono Variable", monospace`;
             ctx.textAlign = "center";
+            // Halo in the canvas colour keeps edge labels legible where lines cross them.
+            ctx.lineWidth = 3 / scale;
+            ctx.lineJoin = "round";
+            ctx.strokeStyle = colors.background;
+            ctx.strokeText(
+              l.entity.label,
+              midpoint.x,
+              midpoint.y - (schema ? 14 : 5) / scale,
+            );
+            ctx.fillStyle = colors.linkText;
             ctx.fillText(
               l.entity.label,
               midpoint.x,
@@ -931,6 +987,7 @@ export function GraphCanvas({
           </div>
         </details>
         <button
+          className="zoom-group-start"
           title="Fit graph"
           aria-label="Fit graph"
           onClick={() => api.current?.zoomToFit(reduced ? 0 : 300, 70)}

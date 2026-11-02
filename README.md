@@ -1,13 +1,11 @@
-# Tauri Graph UI
+# Probe
 
 Run `just start` to prepare dependencies and open the Tauri app. Run `just start web` to open the same React explorer in Chrome at [http://127.0.0.1:3917](http://127.0.0.1:3917).
 
-The explorer browses local Lance schemas, visualizes bounded connected graphs, runs read-only Cypher through Rust `lance-csr`, and inspects node/relationship properties. The **Schema** view is also an interactive graph: types are nodes and declared relationships are directed edges. Customize node-type icons, colors, sizes and display names in **Schema → select a type → Appearance**. Changes preview immediately and save automatically. Named projects keep separate configurations, even when they use the same source.
+Probe browses local Lance schemas, visualizes bounded connected graphs, runs read-only Cypher through Rust `lance-csr`, and inspects node/relationship properties. The **Schema** view is also an interactive graph: types are nodes and declared relationships are directed edges. Customize node-type icons, colors, sizes and display names in **Schema → select a type → Appearance**. Changes preview immediately and save automatically. Named projects keep separate configurations, even when they use the same source.
 
 Read the [usage guide](USAGE.md) for sources, mappings, projects, Cypher, Query Builder
-and HDC Ingest linking. The [local tools walkthrough](USAGE.md#local-query-and-exploration-tools) covers query sessions, kept explorations, local output documents and explicit editing handoffs.
-
-Graph Explorer is an independent local-first open source reader. Enterprise products are developed separately; this app has no Enterprise gates or hosted collaboration.
+and Bind linking. The [local tools walkthrough](USAGE.md#local-query-and-exploration-tools) covers query sessions, kept explorations, local output documents and explicit editing handoffs.
 
 ## Desktop installers
 
@@ -23,11 +21,11 @@ accompany every installer.
 
 ## Startup and validation
 
-### Optional HDC Ingest integration
+### Optional Bind integration
 
-**Projects → Link ETL project** discovers HDC Ingest installations from the logged-in
-user's platform application-data directory. This works when Ingest is installed
-after Explorer, including while Explorer stays open: open connections or press
+**Projects → Link Bind project** discovers Bind installations from the logged-in
+user's platform application-data directory. This works when Bind is installed
+after Probe, including while Probe stays open: open connections or press
 **Discover / Refresh**. Discovery does not start Docker, pair automatically or
 change existing projects.
 
@@ -39,25 +37,25 @@ change existing projects.
 
 The dialog shows the resolved default registry directory. Use **Choose registry
 directory…** on desktop, or enter an absolute host path and select **Use directory**
-in either host. Explorer remembers the selection in its application configuration;
+in either host. Probe remembers the selection in its application configuration;
 **Reset to default** restores platform discovery. A missing selected directory is
-allowed so ETL can be installed later; Explorer does not create it. **Discover /
+allowed so ETL can be installed later; Probe does not create it. **Discover /
 Refresh** rereads registrations, and saved UUID connections resolve their current
-URLs from the selected directory on each integration request. Ingest Settings
+URLs from the selected directory on each integration request. Bind Settings
 provides **Copy registry directory**. Registry selection is separate from source
 selection and leaves existing datasets, projects and appearance settings intact.
 
 Select an installation, test it, then pair using a read-only credential created in
-Ingest Settings. Credentials are stored in the OS credential store, separately
+Bind Settings. Credentials are stored in the OS credential store, separately
 from non-secret registry files. **Choose registry / publication JSON** and
 **Enter URL** provide manual fallbacks. Offline publication import asks for its
 managed host data root and needs no registered/running ETL installation.
 
 The project catalog shows stable IDs and publication times. Link into a new
-Explorer project or preserve the current project's appearance and query settings.
+Probe project or preserve the current project's appearance and query settings.
 Connections follow installation UUIDs across port changes. Linked projects cache
 an immutable manifest and open its exact Lance table versions, including when
-Ingest is offline. Refreshing publications is explicit; missing metadata is an
+Bind is offline. Refreshing publications is explicit; missing metadata is an
 error, never a fallback to unpublished table heads. **Unlink project** retains
 the pinned data and presentation settings and makes graph mappings editable.
 
@@ -131,7 +129,7 @@ See [named styles](USAGE.md#named-graph-styles).
 The updated **Explore demo** uses checked-in synthetic people/vehicle records:
 14 nodes, 16 relationships, a Toyota group, an age-bin virtual property and five
 scoped/global saved queries. Startup generates real local Lance tables; it needs
-no external dataset or HDC Ingest service. The original research demo remains
+no external dataset or Bind service. The original research demo remains
 available through Open source.
 
 ## Supported sources and mapping
@@ -220,3 +218,9 @@ The browser service binds only to loopback, validates host/origin and uses an in
 The engine is pinned to `lance-csr` revision `49db9f7fcfffb959bd54825123672ab1e791382f`. Commit both lockfiles when changing dependencies; the Xet transport family is pinned in Cargo.lock to a release compatible with Rust 1.94.
 
 See the [current development plan](docs/development-plan.md) and the internal tracking issue for scope and remaining qualification work.
+
+---
+
+Probe is an independent, local-first open-source reader. Enterprise products are developed separately; this app has no Enterprise gates or hosted collaboration.
+
+Probe is an open-source project maintained by [HDC Labs](https://www.hyperdimensionalcomputing.ai).

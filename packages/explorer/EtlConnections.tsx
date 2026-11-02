@@ -99,9 +99,9 @@ export function EtlConnections({
   return (
     <div className="etl-connections">
       <p className="muted">
-        Choose the directory containing HDC Ingest installation registry files.
-        The platform default is checked automatically. Standalone Lance sources
-        work independently.
+        Choose the directory containing Bind installation registry files. The
+        platform default is checked automatically. Standalone Lance sources work
+        independently.
       </p>
       <label className="field-label">
         Registry directory
@@ -234,8 +234,8 @@ export function EtlConnections({
       )}
       {discovery && !discovery.installations.length && (
         <p className="muted">
-          No HDC Ingest installation is registered. Launch ETL once, then
-          refresh. You can keep using standalone sources.
+          No Bind installation is registered. Launch Bind once, then refresh.
+          You can keep using standalone sources.
         </p>
       )}
       {discovery?.installations.map((value) => (
@@ -306,7 +306,7 @@ export function EtlConnections({
           {!connection.paired && (
             <div className="etl-pair">
               <label className="field-label">
-                Read-only credential from HDC Ingest → Settings
+                Read-only credential from Bind → Settings
                 <input
                   type="password"
                   autoComplete="new-password"
@@ -330,7 +330,7 @@ export function EtlConnections({
                   })
                 }
               >
-                Pair Graph Explorer
+                Pair Probe
               </button>
             </div>
           )}
@@ -339,7 +339,7 @@ export function EtlConnections({
               disabled={busy || !connection.online}
               onClick={() => act(catalog)}
             >
-              List ETL projects
+              List Bind projects
             </button>
           )}
         </>
@@ -371,7 +371,7 @@ export function EtlConnections({
               disabled={busy || !project.publication || project.archived}
               title={
                 !project.publication
-                  ? "Run ingestion in HDC Ingest before linking"
+                  ? "Run ingestion in Bind before linking"
                   : undefined
               }
               onClick={() =>

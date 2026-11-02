@@ -2,7 +2,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   faArrowRight,
-  faArrowRotateRight,
+  faRotateLeft,
+  faRotateRight,
+  faShuffle,
   faCheck,
   faChevronDown,
   faChevronLeft,
@@ -88,6 +90,7 @@ import {
   type StoredView,
 } from "./local-work";
 
+const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 const emptyGraph: Graph = { nodes: [], edges: [], truncated: false };
 function starterQuery(mapping: Mapping | null): string {
   const edge = mapping?.edges[0],
@@ -1153,6 +1156,22 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
             label: selection.label,
           }
         : undefined;
+  const saveSettings = async (next: Settings) => {
+    await flushSaves();
+    if (sourceRef.current?.project) {
+      scheduleSave("settings", "preferences", { settings: next });
+      await flushSaves();
+      setSettings(next);
+      return next;
+    }
+    const saved = await provider.rpc<Settings>({
+      op: "settings",
+      settings: next,
+    });
+    setSettings(saved);
+    defaultSettings.current = saved;
+    return saved;
+  };
   return (
     <div className={`app-shell${navCollapsed ? " nav-collapsed" : ""}`}>
       <header className="topbar">
@@ -1160,23 +1179,44 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
           <div className="brand-mark">
             <FontAwesomeIcon icon={faCircleNodes} />
           </div>
-          <strong>Graph Explorer</strong>
-          <span className="brand-org">HDC LABS</span>
+          <strong>Probe</strong>
         </div>
         <div className="source-crumb">
           <span className="divider">/</span>
           <FontAwesomeIcon icon={faDatabaseIcon} />
           <span>
-            {source?.project?.name ?? source?.name ?? "No source open"}
+            {source?.project?.name ?? source?.name ?? "No dataset open"}
           </span>
           {source && <span className="read-only">Read only</span>}
         </div>
+        <button
+          className="icon theme-toggle"
+          title={
+            settings.theme === "dark"
+              ? "Switch to light mode"
+              : "Switch to dark mode"
+          }
+          aria-label={
+            settings.theme === "dark"
+              ? "Switch to light mode"
+              : "Switch to dark mode"
+          }
+          disabled={!settingsReady}
+          onClick={() =>
+            saveSettings({
+              ...settings,
+              theme: settings.theme === "dark" ? "light" : "dark",
+            }).catch((e) => setError(String(e)))
+          }
+        >
+          <FontAwesomeIcon icon={settings.theme === "dark" ? faSun : faMoon} />
+        </button>
         <button
           className="open-button"
           disabled={!!busy || !!running}
           onClick={() => setOpenDialog(true)}
         >
-          <FontAwesomeIcon icon={faFolderOpen} /> Open source
+          <FontAwesomeIcon icon={faFolderOpen} /> Open dataset…
         </button>
       </header>
       <aside
@@ -1315,14 +1355,7 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
             )}
           </>
         )}
-        <div className="sidebar-bottom">
-          <FontAwesomeIcon icon={faCircleInfo} />
-          <span>
-            Explore a sample.
-            <br />
-            Use Cypher to find what matters.
-          </span>
-        </div>
+        <div className="sidebar-bottom" />
         <button
           className="nav-item settings-button"
           title="Settings"
@@ -1358,269 +1391,276 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
             </button>
           </div>
         )}
-        <div className="workspace-heading">
-          <div>
-            <span className="eyebrow">
-              {view === "schema"
-                ? "DATA MODEL"
-                : view === "table"
-                  ? "QUERY OUTPUT"
-                  : "GRAPH WORKSPACE"}
-            </span>
-            <h1>
-              {view === "schema"
-                ? "Understand your graph"
-                : view === "table"
-                  ? "Query results"
-                  : source
-                    ? "Explore connections"
-                    : "Start with your data"}
-            </h1>
-          </div>
-          <div className="heading-actions">
-            {source && (
-              <details className="local-tool-menu">
-                <summary>Local tools</summary>
-                <div>
-                  {[
-                    ["visual", "Grouping & virtual properties"],
-                    ["readiness", "Check data access"],
-                    ["queries", "Query sessions"],
-                    ["views", "Kept explorations"],
-                    ["sheets", "Output documents"],
-                    ...(source.workspace.etlLink?.follow
-                      ? [["handoff", "Prepare local edit"]]
-                      : []),
-                    ...(source.workspace.etlLink?.follow
-                      ? [["changes", "Review publication changes"]]
-                      : []),
-                  ].map(([mode, label]) => (
-                    <button
-                      key={mode}
-                      aria-label={label}
-                      onClick={async (event) => {
-                        event.currentTarget
-                          .closest("details")
-                          ?.removeAttribute("open");
-                        try {
-                          await flushSaves();
-                          setLocalPanel(mode);
-                        } catch (e) {
-                          setError(String(e));
+        {source && (
+          <div
+            className={`workspace-heading${view === "graph" ? " toolbar-only" : ""}`}
+          >
+            {view !== "graph" && (
+              <h1>
+                {view === "schema" ? "Understand your graph" : "Query results"}
+              </h1>
+            )}
+            <div className="heading-actions">
+              {source?.mapping && view === "graph" && (
+                <input
+                  className="loaded-graph-search"
+                  aria-label="Find in loaded graph"
+                  placeholder="Find in loaded records…"
+                  value={graphSearch}
+                  onChange={(e) => {
+                    rememberExploration();
+                    setGraphSearch(e.target.value);
+                  }}
+                />
+              )}
+              {source?.mapping &&
+                view === "graph" &&
+                graph.nodes.length > 0 && (
+                  <details className="filter-menu">
+                    <summary>
+                      <FontAwesomeIcon icon={faSliders} /> Filters
+                      {hiddenTypes.length + propertyRules.length > 0 && (
+                        <span className="count-badge">
+                          {hiddenTypes.length + propertyRules.length}
+                        </span>
+                      )}
+                    </summary>
+                    <div>
+                      <strong className="menu-heading">Types</strong>
+                      {[...source.mapping.nodes, ...source.mapping.edges].map(
+                        (type) => (
+                          <label key={type.label}>
+                            <input
+                              type="checkbox"
+                              checked={!hiddenTypes.includes(type.label)}
+                              onChange={() =>
+                                setHiddenTypes((current) =>
+                                  current.includes(type.label)
+                                    ? current.filter(
+                                        (label) => label !== type.label,
+                                      )
+                                    : [...current, type.label],
+                                )
+                              }
+                            />
+                            {type.label}
+                          </label>
+                        ),
+                      )}
+                      <button onClick={() => setHiddenTypes([])}>
+                        Show all types
+                      </button>
+                      <strong className="menu-heading">
+                        Property conditions
+                      </strong>
+                      <input
+                        aria-label="Loaded property name"
+                        placeholder="Property name"
+                        value={propertyField}
+                        onChange={(e) => setPropertyField(e.target.value)}
+                      />
+                      <select
+                        aria-label="Loaded property operator"
+                        value={propertyOperator}
+                        onChange={(e) =>
+                          setPropertyOperator(
+                            e.target.value as PropertyRule["operator"],
+                          )
                         }
-                      }}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              </details>
-            )}
-
-            {source?.mapping && (view === "graph" || view === "schema") && (
-              <button
-                disabled={!!busy || !!running}
-                onClick={() => setAdvancedExpandOpen(true)}
-              >
-                <FontAwesomeIcon icon={faWandMagicSparkles} /> Query Builder
-              </button>
-            )}
-            {view === "table" && graph.nodes.length > 0 && (
-              <button
-                className="back-to-graph"
-                onClick={() => setView("graph")}
-              >
-                <FontAwesomeIcon icon={faCircleNodes} /> Back to graph
-              </button>
-            )}
-            {source?.mapping && view === "graph" && (
-              <input
-                className="loaded-graph-search"
-                aria-label="Find in loaded graph"
-                placeholder="Find in loaded records…"
-                value={graphSearch}
-                onChange={(e) => {
-                  rememberExploration();
-                  setGraphSearch(e.target.value);
-                }}
-              />
-            )}
-            {source?.mapping && view === "graph" && graph.nodes.length > 0 && (
-              <>
-                <button
-                  disabled={!explorePast.length}
-                  onClick={() => {
-                    setExploreFuture((f) =>
-                      [explorationState(), ...f].slice(0, 10),
-                    );
-                    applyExploration(explorePast[explorePast.length - 1]);
-                    setExplorePast((p) => p.slice(0, -1));
-                  }}
-                >
-                  Undo view
-                </button>
-                <button
-                  disabled={!exploreFuture.length}
-                  onClick={() => {
-                    setExplorePast((p) => [...p.slice(-9), explorationState()]);
-                    applyExploration(exploreFuture[0]);
-                    setExploreFuture((f) => f.slice(1));
-                  }}
-                >
-                  Redo view
-                </button>
-                <details className="property-rule-menu">
-                  <summary>
-                    Loaded property conditions · {propertyRules.length}
-                  </summary>
-                  <div>
-                    <input
-                      aria-label="Loaded property name"
-                      placeholder="Property name"
-                      value={propertyField}
-                      onChange={(e) => setPropertyField(e.target.value)}
-                    />
-                    <select
-                      aria-label="Loaded property operator"
-                      value={propertyOperator}
-                      onChange={(e) =>
-                        setPropertyOperator(
-                          e.target.value as PropertyRule["operator"],
-                        )
-                      }
-                    >
-                      <option value="equals">Equals</option>
-                      <option value="contains">Contains</option>
-                      <option value="greater">Greater than</option>
-                      <option value="less">Less than</option>
-                      <option value="null">Is null</option>
-                    </select>
-                    <input
-                      aria-label="Loaded property value"
-                      value={propertyValue}
-                      disabled={propertyOperator === "null"}
-                      onChange={(e) => setPropertyValue(e.target.value)}
-                    />
-                    <button
-                      disabled={!propertyField || propertyRules.length >= 10}
-                      onClick={() => {
-                        rememberExploration();
-                        setPropertyRules([
-                          ...propertyRules,
-                          {
-                            field: propertyField,
-                            operator: propertyOperator,
-                            value: propertyValue,
-                          },
-                        ]);
-                      }}
-                    >
-                      Keep condition
-                    </button>
-                    {propertyRules.map((r, i) => (
+                      >
+                        <option value="equals">Equals</option>
+                        <option value="contains">Contains</option>
+                        <option value="greater">Greater than</option>
+                        <option value="less">Less than</option>
+                        <option value="null">Is null</option>
+                      </select>
+                      <input
+                        aria-label="Loaded property value"
+                        value={propertyValue}
+                        disabled={propertyOperator === "null"}
+                        onChange={(e) => setPropertyValue(e.target.value)}
+                      />
                       <button
-                        key={i}
+                        disabled={!propertyField || propertyRules.length >= 10}
                         onClick={() => {
                           rememberExploration();
-                          setPropertyRules(
-                            propertyRules.filter((_, index) => index !== i),
-                          );
+                          setPropertyRules([
+                            ...propertyRules,
+                            {
+                              field: propertyField,
+                              operator: propertyOperator,
+                              value: propertyValue,
+                            },
+                          ]);
                         }}
                       >
-                        {r.field} {r.operator} {r.value} · remove
+                        Keep condition
+                      </button>
+                      {propertyRules.map((r, i) => (
+                        <button
+                          key={i}
+                          onClick={() => {
+                            rememberExploration();
+                            setPropertyRules(
+                              propertyRules.filter((_, index) => index !== i),
+                            );
+                          }}
+                        >
+                          {r.field} {r.operator} {r.value} · remove
+                        </button>
+                      ))}
+                      <p>
+                        Conditions inspect loaded entities and preserve
+                        connecting relationships. They do not fetch source
+                        records.
+                      </p>
+                    </div>
+                  </details>
+                )}
+              {source?.mapping &&
+                view === "graph" &&
+                graph.nodes.length > 0 && (
+                  <span className="button-group">
+                    <button
+                      className="icon"
+                      title="Undo view"
+                      aria-label="Undo view"
+                      disabled={!explorePast.length}
+                      onClick={() => {
+                        setExploreFuture((f) =>
+                          [explorationState(), ...f].slice(0, 10),
+                        );
+                        applyExploration(explorePast[explorePast.length - 1]);
+                        setExplorePast((p) => p.slice(0, -1));
+                      }}
+                    >
+                      <FontAwesomeIcon icon={faRotateLeft} />
+                    </button>
+                    <button
+                      className="icon"
+                      title="Redo view"
+                      aria-label="Redo view"
+                      disabled={!exploreFuture.length}
+                      onClick={() => {
+                        setExplorePast((p) => [
+                          ...p.slice(-9),
+                          explorationState(),
+                        ]);
+                        applyExploration(exploreFuture[0]);
+                        setExploreFuture((f) => f.slice(1));
+                      }}
+                    >
+                      <FontAwesomeIcon icon={faRotateRight} />
+                    </button>
+                  </span>
+                )}
+              {source?.mapping && (view === "graph" || view === "schema") && (
+                <button
+                  disabled={!!busy || !!running}
+                  onClick={() => setAdvancedExpandOpen(true)}
+                >
+                  <FontAwesomeIcon icon={faWandMagicSparkles} /> Query Builder
+                </button>
+              )}
+              {view === "table" && graph.nodes.length > 0 && (
+                <button
+                  className="back-to-graph"
+                  onClick={() => setView("graph")}
+                >
+                  <FontAwesomeIcon icon={faCircleNodes} /> Back to graph
+                </button>
+              )}
+              {source && view === "schema" && (
+                <button
+                  disabled={source.workspace.etlLink?.follow}
+                  title={
+                    source.workspace.etlLink?.follow
+                      ? "Schema is managed by Bind"
+                      : "Edit graph mapping"
+                  }
+                  onClick={() => setMappingDialog(true)}
+                >
+                  <FontAwesomeIcon icon={faSliders} /> Mapping
+                </button>
+              )}
+              {selectedIds.length > 0 && view === "graph" && (
+                <button
+                  onClick={() => {
+                    rememberExploration();
+                    setHiddenIds((current) => [
+                      ...new Set([...current, ...selectedIds]),
+                    ]);
+                    setSelectedIds([]);
+                  }}
+                >
+                  Hide selected · {selectedIds.length}
+                </button>
+              )}
+              {hiddenIds.length > 0 && view === "graph" && (
+                <button
+                  onClick={() => {
+                    rememberExploration();
+                    setHiddenIds([]);
+                  }}
+                >
+                  Restore hidden records
+                </button>
+              )}
+              {source?.mapping && view === "graph" && (
+                <button disabled={!!busy || !!running} onClick={sample}>
+                  <FontAwesomeIcon icon={faShuffle} />
+                  {graph.nodes.length ? "Re-sample" : "Open graph"}
+                </button>
+              )}
+              {source && (
+                <details className="local-tool-menu">
+                  <summary>Tools</summary>
+                  <div>
+                    {[
+                      ["visual", "Grouping & virtual properties"],
+                      ["readiness", "Check data access"],
+                      ["queries", "Query sessions"],
+                      ["views", "Kept explorations"],
+                      ["sheets", "Output documents"],
+                      ...(source.workspace.etlLink?.follow
+                        ? [["handoff", "Prepare local edit"]]
+                        : []),
+                      ...(source.workspace.etlLink?.follow
+                        ? [["changes", "Review publication changes"]]
+                        : []),
+                    ].map(([mode, label]) => (
+                      <button
+                        key={mode}
+                        aria-label={label}
+                        onClick={async (event) => {
+                          event.currentTarget
+                            .closest("details")
+                            ?.removeAttribute("open");
+                          try {
+                            await flushSaves();
+                            setLocalPanel(mode);
+                          } catch (e) {
+                            setError(String(e));
+                          }
+                        }}
+                      >
+                        {label}
                       </button>
                     ))}
-                    <p>
-                      Conditions inspect loaded entities and preserve connecting
-                      relationships. They do not fetch source records.
-                    </p>
                   </div>
                 </details>
-                <details className="filter-menu">
-                  <summary>
-                    <FontAwesomeIcon icon={faSliders} /> Filters
-                    {hiddenTypes.length ? ` · ${hiddenTypes.length}` : ""}
-                  </summary>
-                  <div>
-                    {[...source.mapping.nodes, ...source.mapping.edges].map(
-                      (type) => (
-                        <label key={type.label}>
-                          <input
-                            type="checkbox"
-                            checked={!hiddenTypes.includes(type.label)}
-                            onChange={() =>
-                              setHiddenTypes((current) =>
-                                current.includes(type.label)
-                                  ? current.filter(
-                                      (label) => label !== type.label,
-                                    )
-                                  : [...current, type.label],
-                              )
-                            }
-                          />
-                          {type.label}
-                        </label>
-                      ),
-                    )}
-                    <button onClick={() => setHiddenTypes([])}>
-                      Show all types
-                    </button>
-                  </div>
-                </details>
-              </>
-            )}
-            {source?.mapping && view === "graph" && (
-              <button disabled={!!busy || !!running} onClick={sample}>
-                <FontAwesomeIcon icon={faArrowRotateRight} />
-                {graph.nodes.length ? "Re-sample" : "Open graph"}
-              </button>
-            )}
-            {source && view === "schema" && (
-              <button
-                disabled={source.workspace.etlLink?.follow}
-                title={
-                  source.workspace.etlLink?.follow
-                    ? "Schema is managed by HDC Ingest"
-                    : "Edit graph mapping"
-                }
-                onClick={() => setMappingDialog(true)}
-              >
-                <FontAwesomeIcon icon={faSliders} /> Mapping
-              </button>
-            )}
-            {selectedIds.length > 0 && view === "graph" && (
-              <button
-                onClick={() => {
-                  rememberExploration();
-                  setHiddenIds((current) => [
-                    ...new Set([...current, ...selectedIds]),
-                  ]);
-                  setSelectedIds([]);
-                }}
-              >
-                Hide selected · {selectedIds.length}
-              </button>
-            )}
-            {hiddenIds.length > 0 && view === "graph" && (
-              <button
-                onClick={() => {
-                  rememberExploration();
-                  setHiddenIds([]);
-                }}
-              >
-                Restore hidden records
-              </button>
-            )}
-            {selection && !inspector && (
-              <button
-                onClick={() => setInspector(true)}
-                aria-label="Show inspector"
-              >
-                <FontAwesomeIcon icon={faCircleInfo} />
-              </button>
-            )}
+              )}
+              {selection && !inspector && (
+                <button
+                  onClick={() => setInspector(true)}
+                  aria-label="Show inspector"
+                >
+                  <FontAwesomeIcon icon={faCircleInfo} />
+                </button>
+              )}
+            </div>
           </div>
-        </div>
+        )}
         <div className="workspace-body">
           <div className="primary-pane">
             {!source ? (
@@ -1631,7 +1671,7 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
                 <span className="eyebrow">FOLLOW THE CONNECTIONS</span>
                 <h2>A clearer view of your connected data.</h2>
                 <p>
-                  Open a Lance source to explore its structure,
+                  Open a Lance dataset to explore its structure,
                   <br />
                   query its connections, and inspect the details.
                 </p>
@@ -1640,7 +1680,7 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
                     className="primary"
                     onClick={() => setOpenDialog(true)}
                   >
-                    <FontAwesomeIcon icon={faFolderOpen} /> Open source
+                    <FontAwesomeIcon icon={faFolderOpen} /> Open dataset…
                   </button>
                   {demo && (
                     <button onClick={() => openSource(demo.path)}>
@@ -1951,33 +1991,38 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
                 className="query-title"
                 onClick={() => setQueryOpen(!queryOpen)}
                 aria-expanded={queryOpen}
+                title={queryOpen ? "Hide Cypher editor" : "Show Cypher editor"}
               >
                 <FontAwesomeIcon icon={faCode} /> Cypher{" "}
                 <FontAwesomeIcon
                   icon={queryOpen ? faChevronDown : faChevronRight}
                 />
               </button>
-              <select
-                aria-label="Active query tab"
-                value={localWork.activeTab || ""}
-                onChange={(e) => {
-                  const t = localWork.tabs.find((t) => t.id === e.target.value);
-                  if (t) {
-                    setQueryDefinition(t.query, t.parameters);
-                    updateLocalWork({
-                      ...localWorkRef.current,
-                      activeTab: t.id,
-                    });
-                  }
-                }}
-              >
-                <option value="">Current editor</option>
-                {localWork.tabs.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
-              </select>
+              {localWork.tabs.length > 0 && (
+                <select
+                  aria-label="Active query tab"
+                  value={localWork.activeTab || ""}
+                  onChange={(e) => {
+                    const t = localWork.tabs.find(
+                      (t) => t.id === e.target.value,
+                    );
+                    if (t) {
+                      setQueryDefinition(t.query, t.parameters);
+                      updateLocalWork({
+                        ...localWorkRef.current,
+                        activeTab: t.id,
+                      });
+                    }
+                  }}
+                >
+                  <option value="">Untitled query</option>
+                  {localWork.tabs.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              )}
               <button
                 onClick={() =>
                   setQueryDefinition(formatQuery(query), queryParameters)
@@ -1999,7 +2044,7 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
               {Object.keys(queryParameters).length > 0 && (
                 <details className="query-bindings">
                   <summary>
-                    Bindings · {Object.keys(queryParameters).length}
+                    Parameters · {Object.keys(queryParameters).length}
                   </summary>
                   <div>
                     {Object.entries(queryParameters).map(
@@ -2024,7 +2069,7 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
                   </div>
                 </details>
               )}
-              <kbd>⌘ / Ctrl ↵</kbd>
+              <kbd>{isMac ? "⌘ ↵" : "Ctrl ↵"}</kbd>
               {running ? (
                 <button
                   className="run-button stop"
@@ -2074,7 +2119,15 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
         )}
       </main>
       <footer className="footer">
-        <span>
+        <span
+          title={
+            source?.mapping &&
+            !source.sampleScope &&
+            !source.workspace.etlLink?.follow
+              ? "Mapping valid · queries join the mapped tables in this session"
+              : undefined
+          }
+        >
           <span className={`status-dot ${source ? "connected" : ""}`} />
           {source
             ? source.mapping
@@ -2082,9 +2135,9 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
                 ? "Sample scope · queries cover sampled data only"
                 : source.workspace.etlLink?.follow
                   ? `ETL publication ${source.workspace.etlLink.publicationId.slice(0, 8)}`
-                  : "Mapping valid · session uses joins"
+                  : "Mapping OK"
               : "Schema only"
-            : "Ready to open a source"}
+            : "Ready to open a dataset"}
         </span>
         <span>
           {source
@@ -2170,22 +2223,7 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
             setEtlOpen(true);
           }}
           onClose={() => setSettingsOpen(false)}
-          onSave={async (next) => {
-            await flushSaves();
-            if (sourceRef.current?.project) {
-              scheduleSave("settings", "preferences", { settings: next });
-              await flushSaves();
-              setSettings(next);
-              return next;
-            }
-            const saved = await provider.rpc<Settings>({
-              op: "settings",
-              settings: next,
-            });
-            setSettings(saved);
-            defaultSettings.current = saved;
-            return saved;
-          }}
+          onSave={saveSettings}
         />
       )}
       {projectsOpen && (
@@ -2217,7 +2255,7 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
         />
       )}
       {etlOpen && (
-        <Modal title="HDC Ingest connections" onClose={() => setEtlOpen(false)}>
+        <Modal title="Bind connections" onClose={() => setEtlOpen(false)}>
           <EtlConnections
             provider={provider}
             source={source}
@@ -2439,7 +2477,7 @@ function ProjectsDialog({
         Save a source, its appearance, query, layouts, and display settings
         together. Changes save automatically.
       </p>
-      <button onClick={onEtl}>Link ETL project…</button>
+      <button onClick={onEtl}>Link Bind project…</button>
       <button
         disabled={busy}
         onClick={() => onImport().catch((failure) => setError(String(failure)))}
@@ -2734,8 +2772,6 @@ function SettingsDialog({
     [saving, setSaving] = useState(false);
   return (
     <Modal title="Settings" onClose={onClose}>
-      <button onClick={onEtl}>HDC Ingest connections…</button>
-      {graphStyles}
       <form
         onSubmit={async (event) => {
           event.preventDefault();
@@ -2774,6 +2810,7 @@ function SettingsDialog({
             ))}
           </div>
         </fieldset>
+        <h3>Limits</h3>
         <label className="field-label" htmlFor="graph-node-limit">
           Maximum nodes displayed
         </label>
@@ -2793,9 +2830,7 @@ function SettingsDialog({
           }}
         />
         <p id="node-limit-help" className="small muted settings-help">
-          Default 500 · maximum 5,000. Applies to Explore graphs; schema always
-          shows every type. Re-sample or rerun your query to load more nodes
-          after increasing the limit.
+          Default 500, maximum 5,000. Re-sample or rerun the query to load more.
         </p>
         <label className="field-label" htmlFor="graph-node-distance">
           Node distance · {distance} graph units
@@ -2814,8 +2849,7 @@ function SettingsDialog({
           }}
         />
         <p className="small muted settings-help">
-          Sets relationship length in Force layout for Explore and Schema. Fixed
-          layouts use their own spacing.
+          Edge length in Force layout; fixed layouts use their own spacing.
         </p>
         <div className="dialog-actions">
           <span role="status">{status}</span>
@@ -2824,6 +2858,11 @@ function SettingsDialog({
           </button>
         </div>
       </form>
+      {graphStyles}
+      <section className="settings-connections">
+        <h3>Connections</h3>
+        <button onClick={onEtl}>Bind connections…</button>
+      </section>
       <div className="settings-transfer">
         <button
           disabled={!projectName || saving}

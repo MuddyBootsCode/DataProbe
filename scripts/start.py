@@ -81,7 +81,7 @@ def start(mode, env):
             with (RUNTIME / 'desktop.log').open() as output:
                 output.seek(log_offset)
                 if 'GRAPH_EXPLORER_DESKTOP_READY' in output.read():
-                    print('Graph Explorer desktop ready.')
+                    print('Probe desktop ready.')
                     return
             time.sleep(.5)
         os.killpg(process.pid, signal.SIGTERM)
@@ -93,7 +93,7 @@ def start(mode, env):
         try:
             with urllib.request.urlopen(url + '/api/health', timeout=1) as response:
                 if response.status == 200:
-                    print('Graph Explorer ready: ' + url)
+                    print('Probe ready: ' + url)
                     if sys.platform == 'darwin' and not env.get('GRAPH_EXPLORER_NO_OPEN'):
                         subprocess.run(['open', '-a', 'Google Chrome', url], check=False)
                     return
@@ -108,10 +108,10 @@ def desktop_icon(env):
     if sys.platform != 'darwin':
         raise RuntimeError('Desktop icons are supported by this recipe on macOS only.')
     run(['npm', 'run', 'desktop:build'], env)
-    app = ROOT / 'target/debug/bundle/macos/HDC Graph Explorer.app'
+    app = ROOT / 'target/debug/bundle/macos/Probe.app'
     if not app.is_dir():
         raise RuntimeError('Desktop app bundle is missing: ' + str(app))
-    shortcut = Path.home() / 'Desktop/HDC Graph Explorer.app'
+    shortcut = Path.home() / 'Desktop/Probe.app'
     if shortcut.is_symlink() and shortcut.resolve() == app.resolve():
         print('Desktop shortcut already points to ' + str(app))
     elif shortcut.exists() or shortcut.is_symlink():

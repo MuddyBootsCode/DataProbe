@@ -170,9 +170,9 @@ export function LocalTools({
       {mode === "handoff" && source.workspace.etlLink && (
         <>
           <p>
-            This file asks HDC Ingest to open a mapping or record correction. It
+            This file asks Bind to open a mapping or record correction. It
             carries no credentials and grants no write access. Import it in the
-            matching Ingest project's Settings, then review and confirm there.
+            matching Bind project's Settings, then review and confirm there.
           </p>
           {["mapping", ...(selectedEntity ? ["record"] : [])].map((intent) => (
             <button

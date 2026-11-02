@@ -18,7 +18,7 @@ export const nativeProvider: Provider = {
       directory: true,
       multiple: false,
       defaultPath,
-      title: "Choose the HDC Ingest registry directory",
+      title: "Choose the Bind registry directory",
     });
     return typeof path === "string" ? path : null;
   },

@@ -62,10 +62,9 @@ export function GraphStyles({
   return (
     <section className="graph-styles" aria-label="Graph styles">
       <h3>Graph styles</h3>
-      <p>
-        HDC Labs is the built-in default: warm orange and neutral node colors.
-        Styles save colors, icons, sizes and label templates. Light/Dark mode is
-        separate.
+      <p className="small muted">
+        Styles save node colors, icons, sizes and label templates. HDC Labs is
+        the built-in default.
       </p>
       <label htmlFor="graph-style">Named style</label>
       <select
@@ -124,9 +123,8 @@ export function GraphStyles({
         <p>Open a mapped source to apply or save a style.</p>
       )}
       <p className="small muted">
-        Saved styles are shared by projects using this workspace. Matching node
-        types reuse saved appearance; other types use the palette. Save a new
-        name for a revised copy. HDC Labs stays available.
+        Saved styles are shared by projects in this workspace; types without a
+        saved look use the palette.
       </p>
       {status && <p role="status">{status}</p>}
     </section>
