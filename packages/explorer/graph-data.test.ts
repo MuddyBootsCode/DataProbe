@@ -1,7 +1,34 @@
 import { describe, it, expect } from "vitest";
-import { graphData, filterGraph, linkMidpoint, mergeGraph } from "./graph-data";
+import {
+  graphData,
+  filterGraph,
+  linkMidpoint,
+  linkArrow,
+  mergeGraph,
+} from "./graph-data";
 import { entityName, typeStyle } from "./appearance";
 import type { Entity, Graph, Source } from "./types";
+
+it("places arrow tips on the target boundary for straight, curved and looping relationships", () => {
+  const a = { x: 0, y: 0 },
+    b = { x: 100, y: 0 };
+  const straight = linkArrow(a, b, 10)!;
+  expect(straight.x).toBeCloseTo(90, 4);
+  expect(straight.y).toBe(0);
+  expect(straight.angle).toBe(0);
+  for (const [target, controls] of [
+    [b, [20, 100]],
+    [a, [100, 100, 100, -100]],
+  ] as const) {
+    const tip = linkArrow(a, target, 24, [...controls])!;
+    expect(Math.hypot(tip.x - target.x, tip.y - target.y)).toBeCloseTo(24, 4);
+    expect(
+      Math.cos(tip.angle) * (target.x - tip.x) +
+        Math.sin(tip.angle) * (target.y - tip.y),
+    ).toBeGreaterThan(0);
+  }
+  expect(linkArrow(a, { x: 5, y: 0 }, 10)).toBeNull();
+});
 
 describe("graph presentation contract", () => {
   const person: Entity = {

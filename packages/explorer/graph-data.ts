@@ -52,17 +52,62 @@ export function linkMidpoint(
   b: { x: number; y: number },
   controls?: number[] | null,
 ) {
+  return linkPoint(a, b, controls, 0.5);
+}
+
+function linkPoint(
+  a: { x: number; y: number },
+  b: { x: number; y: number },
+  controls: number[] | null | undefined,
+  t: number,
+) {
+  const u = 1 - t;
   if (controls?.length === 4)
     return {
-      x: (a.x + 3 * controls[0] + 3 * controls[2] + b.x) / 8,
-      y: (a.y + 3 * controls[1] + 3 * controls[3] + b.y) / 8,
+      x:
+        u ** 3 * a.x +
+        3 * u * u * t * controls[0] +
+        3 * u * t * t * controls[2] +
+        t ** 3 * b.x,
+      y:
+        u ** 3 * a.y +
+        3 * u * u * t * controls[1] +
+        3 * u * t * t * controls[3] +
+        t ** 3 * b.y,
     };
   if (controls?.length === 2)
     return {
-      x: (a.x + 2 * controls[0] + b.x) / 4,
-      y: (a.y + 2 * controls[1] + b.y) / 4,
+      x: u * u * a.x + 2 * u * t * controls[0] + t * t * b.x,
+      y: u * u * a.y + 2 * u * t * controls[1] + t * t * b.y,
     };
-  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  return { x: u * a.x + t * b.x, y: u * a.y + t * b.y };
+}
+
+/** Find the curve's final entry into the visible target circle, including self-loops. */
+export function linkArrow(
+  a: { x: number; y: number },
+  b: { x: number; y: number },
+  radius: number,
+  controls?: number[] | null,
+) {
+  const outside = (t: number) => {
+    const p = linkPoint(a, b, controls, t);
+    return Math.hypot(p.x - b.x, p.y - b.y) > radius;
+  };
+  for (let i = 99; i >= 0; i--) {
+    let lo = i / 100,
+      hi = (i + 1) / 100;
+    if (!outside(lo)) continue;
+    for (let j = 0; j < 16; j++) {
+      const mid = (lo + hi) / 2;
+      if (outside(mid)) lo = mid;
+      else hi = mid;
+    }
+    const head = linkPoint(a, b, controls, (lo + hi) / 2);
+    const prior = linkPoint(a, b, controls, Math.max(0, lo - 0.0001));
+    return { ...head, angle: Math.atan2(head.y - prior.y, head.x - prior.x) };
+  }
+  return null;
 }
 
 /** ForceGraph mutates nodes and links; result records remain immutable. */

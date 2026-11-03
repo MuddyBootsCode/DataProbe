@@ -8,7 +8,7 @@ import type {
 import type { Entity, Graph, Source } from "./types";
 import { displayLabel, entityName, iconFor, typeStyle } from "./appearance";
 import { forceCollide } from "d3-force-3d";
-import { graphData, linkMidpoint } from "./graph-data";
+import { graphData, linkMidpoint, linkArrow } from "./graph-data";
 import { layouts, layoutPositions, graphScope } from "./layouts";
 import type { Layout } from "./layouts";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
@@ -460,6 +460,15 @@ export function GraphCanvas({
     }
     onMultiSelect?.([...ids]);
   }
+  function relationshipColor(l: Link) {
+    return selected === l.entity.id ||
+      selectedIds.includes(l.entity.id) ||
+      (l.entity as ViewEntity).memberEdges?.some((id) =>
+        selectedIds.includes(id),
+      )
+      ? colors.selected
+      : colors.link;
+  }
   return (
     <div
       className="graph-canvas"
@@ -482,6 +491,7 @@ export function GraphCanvas({
           graphData={data}
           backgroundColor={colors.background}
           nodeId="id"
+          nodeRelSize={1}
           nodeLabel={(n) =>
             schema
               ? n.schemaCount === undefined
@@ -504,15 +514,7 @@ export function GraphCanvas({
                 : `${l.entity.label}: ${l.entity.schemaCount.toLocaleString()} relationships`
               : l.entity.label
           }
-          linkColor={(l) =>
-            selected === l.entity.id ||
-            selectedIds.includes(l.entity.id) ||
-            (l.entity as ViewEntity).memberEdges?.some((id) =>
-              selectedIds.includes(id),
-            )
-              ? colors.selected
-              : colors.link
-          }
+          linkColor={relationshipColor}
           linkWidth={(l) =>
             selected === l.entity.id ||
             selectedIds.includes(l.entity.id) ||
@@ -522,8 +524,6 @@ export function GraphCanvas({
               ? 2.5
               : 1.2
           }
-          linkDirectionalArrowLength={5}
-          linkDirectionalArrowRelPos={0.85}
           linkCurvature={(l) =>
             l.entity.source === l.entity.target
               ? schema
@@ -781,10 +781,32 @@ export function GraphCanvas({
           }}
           linkCanvasObjectMode={() => "after"}
           linkCanvasObject={(l, ctx, scale) => {
-            if (!schema && scale < 0.85) return;
             const a = l.source as Node,
               b = l.target as Node;
             if (a.x === undefined || b.x === undefined) return;
+            const radius = b.group?.expanded
+              ? groupRadius(b.group.members.length)
+              : typeStyle(styleRef.current, b.label).size;
+            const arrow = linkArrow(
+              { x: a.x, y: a.y ?? 0 },
+              { x: b.x, y: b.y ?? 0 },
+              radius + 0.5 / scale,
+              l.__controlPoints,
+            );
+            if (arrow) {
+              ctx.save();
+              ctx.translate(arrow.x, arrow.y);
+              ctx.rotate(arrow.angle);
+              ctx.beginPath();
+              ctx.moveTo(0, 0);
+              ctx.lineTo(-5, -2);
+              ctx.lineTo(-5, 2);
+              ctx.closePath();
+              ctx.fillStyle = relationshipColor(l);
+              ctx.fill();
+              ctx.restore();
+            }
+            if (!schema && scale < 0.85) return;
             const midpoint = linkMidpoint(
               { x: a.x, y: a.y ?? 0 },
               { x: b.x, y: b.y ?? 0 },
