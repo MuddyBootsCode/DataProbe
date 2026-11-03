@@ -153,7 +153,10 @@ def main():
                                    'layouts': {'schema': 'tree', 'explore': 'chord'},
                                    'savedQueries': [{'id': 'query-1', 'name': 'Exact person',
                                                      'query': 'MATCH (p:Person) WHERE p.external_id = $id RETURN p',
-                                                     'parameters': {'id': {'type': 'integer', 'value': '9007199254740993'}}}]})
+                                                     'parameters': {'id': {'type': 'integer', 'value': '9007199254740993'}}},
+                                                    {'id': 'path-by-name', 'name': 'Global path by name',
+                                                     'query': 'MATCH path = (a:Person)-[:KNOWS]-(b:Person)-[:AUTHORED]-(c:Paper)\nWHERE a.name CONTAINS $name\nRETURN path\nLIMIT 50',
+                                                     'parameters': {'name': {'type': 'string', 'value': 'Ada'}}}]})
             assert status == 200, project
             project_id = project['project']['id']
             sid = project['sessionId']
@@ -162,6 +165,10 @@ def main():
             status, workspace = rpc({'op': 'preferences', 'sessionId': sid, 'revision': 0,
                                      'settings': {'theme': 'dark', 'nodeLimit': 4}, 'query': 'RETURN 42'})
             assert status == 200 and workspace['revision'] == 1, workspace
+            status, filtered = query('RETURN 0', 'global-saved-path', savedQueryId='path-by-name',
+                                     parameters={'name': {'type': 'string', 'value': 'Ada'}})
+            assert status == 200 and filtered['totalRows'] == 3, filtered
+            assert len(filtered['graph']['nodes']) == 4 and len(filtered['graph']['edges']) == 5, filtered
             assert rpc({'op': 'project-rename', 'id': project_id, 'name': 'Renamed project'})[0] == 200
             assert rpc({'op': 'close'})[0] == 200
             status, project = rpc({'op': 'project-open', 'id': project_id})

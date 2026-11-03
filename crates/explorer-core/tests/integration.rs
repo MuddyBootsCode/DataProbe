@@ -539,6 +539,44 @@ async fn anonymous_relationships_return_heterogeneous_nodes_and_named_paths() ->
 }
 
 #[tokio::test]
+async fn global_saved_query_filters_named_paths_with_bound_text() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().canonicalize()?;
+    let demo = root.join("demo");
+    fixture::generate(&demo).await?;
+    let mut opened = source::open(&root, &demo, &root.join("config")).await?;
+    let text = "MATCH path = (a:Person)-[:KNOWS]-(b:Person)-[:AUTHORED]-(c:Paper) \nWHERE a.name CONTAINS $name \nRETURN path \nLIMIT 50";
+    opened
+        .workspace
+        .saved_queries
+        .push(serde_json::from_value(json!({
+            "id":"global-name", "name":"Global name filter", "query":text, "parameters":{},
+            "prompt":{"title":"Find a person", "fields":{"name":{"title":"Name", "type":"string"}}}
+        }))?);
+    for (name, rows, nodes, edges) in [("Ada", 3, 4, 5), ("No matching person", 0, 0, 0)] {
+        let mut request = json!({"parameters":{"name":{"type":"string","value":name}}});
+        explorer_core::visual::prepare_saved(&opened, "global-name", &mut request)?;
+        let result = query::execute(QueryInput {
+            source: opened.clone(),
+            query: request["query"].as_str().unwrap().into(),
+            request_id: "global-name-filter".into(),
+            node_limit: 500,
+            parameters: serde_json::from_value(request["parameters"].clone())?,
+        })
+        .await?;
+        assert_eq!(
+            (
+                result.total_rows,
+                result.graph.nodes.len(),
+                result.graph.edges.len()
+            ),
+            (rows, nodes, edges)
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn portable_projects_import_without_replacing_existing_state() -> anyhow::Result<()> {
     let temp = tempfile::tempdir()?;
     let root = temp.path().canonicalize()?;

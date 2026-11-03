@@ -4797,7 +4797,7 @@ dependencies = [
 [[package]]
 name = "lance-csr"
 version = "0.3.1"
-source = "git+https://github.com/hyperdimensionalcomputingai/lance-csr?rev=49db9f7fcfffb959bd54825123672ab1e791382f#49db9f7fcfffb959bd54825123672ab1e791382f"
+source = "git+https://github.com/hyperdimensionalcomputingai/lance-csr?rev=0917128514971bf36cd4073e731cd8ee0511a79a#0917128514971bf36cd4073e731cd8ee0511a79a"
 dependencies = [
  "ahash",
  "arrow",
@@ -4825,7 +4825,7 @@ dependencies = [
 [[package]]
 name = "lance-csr-catalog"
 version = "0.3.1"
-source = "git+https://github.com/hyperdimensionalcomputingai/lance-csr?rev=49db9f7fcfffb959bd54825123672ab1e791382f#49db9f7fcfffb959bd54825123672ab1e791382f"
+source = "git+https://github.com/hyperdimensionalcomputingai/lance-csr?rev=0917128514971bf36cd4073e731cd8ee0511a79a#0917128514971bf36cd4073e731cd8ee0511a79a"
 dependencies = [
  "arrow-schema",
  "async-trait",

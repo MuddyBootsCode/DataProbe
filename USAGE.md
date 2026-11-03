@@ -143,6 +143,9 @@ select a node or relationship to open its property inspector. **Explore as table
 and result Nodes/Relationships tabs support keyboard selection. Select a query
 row's number to inspect all fields. **Back to graph** restores the graph view.
 
+**Clear stage** empties the displayed graph and its filters while keeping the
+dataset, query text and query results. **Undo view** restores the cleared view.
+
 The Cypher editor supports autocomplete, highlighting, **Run**, **Cancel** and
 Cmd/Ctrl+Enter. Use the labels and properties shown in your mapping. For the
 example mapping:
@@ -310,6 +313,8 @@ validation, not authorization. Exported project JSON includes scope, prompt
 metadata, grouping, virtual definitions and appearance templates, without results.
 
 ## Keyboard shortcuts
+
+Open **Settings → Keyboard shortcuts** for the in-app reference.
 
 The editor must have focus. **Mod** means Command on macOS and Ctrl elsewhere.
 

@@ -32,6 +32,7 @@ import {
   faWandMagicSparkles,
   faFileExport,
   faFileImport,
+  faEraser,
 } from "@fortawesome/free-solid-svg-icons";
 import type {
   Appearance,
@@ -617,9 +618,27 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
   }
   function undoView() {
     if (!explorePast.length) return;
-    setExploreFuture((f) => [explorationState(), ...f].slice(0, 10));
+    const snapshot = explorationState();
+    setExploreFuture((f) => [snapshot, ...f].slice(0, 10));
     setExplorePast((p) => p.slice(0, -1));
     applyExploration(explorePast[explorePast.length - 1]);
+  }
+  function clearStage() {
+    autoExplore.current = false;
+    rememberExploration();
+    applyExploration({
+      ...explorationState(),
+      graph: emptyGraph,
+      hiddenTypes: [],
+      hiddenIds: [],
+      search: "",
+      rules: [],
+      selectedIds: [],
+      expandedGroups: [],
+      expansions: {},
+    });
+    setSelection(null);
+    setExpandedGraph(false);
   }
   function updateVisual(visual: VisualSettings) {
     const current = sourceRef.current;
@@ -826,7 +845,8 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
     };
   }
   function rememberExploration() {
-    setExplorePast((p) => [...p.slice(-9), explorationState()]);
+    const snapshot = explorationState();
+    setExplorePast((p) => [...p.slice(-9), snapshot]);
     setExploreFuture([]);
   }
   function applyExploration(state: ExplorationState) {
@@ -1519,20 +1539,16 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
                 )}
               {source?.mapping &&
                 view === "graph" &&
-                graph.nodes.length > 0 && (
+                (graph.nodes.length > 0 ||
+                  explorePast.length > 0 ||
+                  exploreFuture.length > 0) && (
                   <span className="button-group">
                     <button
                       className="icon"
                       title="Undo view"
                       aria-label="Undo view"
                       disabled={!explorePast.length}
-                      onClick={() => {
-                        setExploreFuture((f) =>
-                          [explorationState(), ...f].slice(0, 10),
-                        );
-                        applyExploration(explorePast[explorePast.length - 1]);
-                        setExplorePast((p) => p.slice(0, -1));
-                      }}
+                      onClick={undoView}
                     >
                       <FontAwesomeIcon icon={faRotateLeft} />
                     </button>
@@ -1542,10 +1558,8 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
                       aria-label="Redo view"
                       disabled={!exploreFuture.length}
                       onClick={() => {
-                        setExplorePast((p) => [
-                          ...p.slice(-9),
-                          explorationState(),
-                        ]);
+                        const snapshot = explorationState();
+                        setExplorePast((p) => [...p.slice(-9), snapshot]);
                         applyExploration(exploreFuture[0]);
                         setExploreFuture((f) => f.slice(1));
                       }}
@@ -1604,6 +1618,15 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
                   }}
                 >
                   Restore hidden records
+                </button>
+              )}
+              {source?.mapping && view === "graph" && (
+                <button
+                  disabled={!graph.nodes.length || !!busy || !!running}
+                  title="Clear the displayed graph. Undo view restores it."
+                  onClick={clearStage}
+                >
+                  <FontAwesomeIcon icon={faEraser} /> Clear stage
                 </button>
               )}
               {source?.mapping && view === "graph" && (
@@ -1732,7 +1755,7 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
                   setInspector(true);
                 }}
               />
-            ) : graph.nodes.length ? (
+            ) : source.mapping ? (
               <>
                 <GraphCanvas
                   key={`${source.project?.id ?? ""}:${source.sourceId}`}
@@ -2772,6 +2795,75 @@ function SettingsDialog({
     [saving, setSaving] = useState(false);
   return (
     <Modal title="Settings" onClose={onClose}>
+      <details className="keyboard-shortcuts">
+        <summary>Keyboard shortcuts</summary>
+        <p className="small muted">
+          Mod means Command on macOS and Ctrl elsewhere.
+        </p>
+        <h3>Cypher editor</h3>
+        <p className="small muted">Focus the editor to use these shortcuts.</p>
+        <table>
+          <thead>
+            <tr>
+              <th>Shortcut</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            {[
+              ["Mod + Enter", "Run query"],
+              ["Mod + S", "Open saved-query authoring"],
+              ["Mod + E", "Expand or restore the editor"],
+              ["Mod + R", "Search local query history"],
+              ["Alt + Shift + F / Ctrl + Shift + F", "Format query"],
+              ["Tab", "Accept the highlighted completion"],
+              ["Mod + F", "Find and replace"],
+              ["Mod + D", "Select the next matching word"],
+              ["Alt + Up / Down", "Move a line"],
+              ["Mod + Shift + K", "Delete a line"],
+              ["Alt + drag", "Select a rectangular text region"],
+            ].map(([shortcut, action]) => (
+              <tr key={shortcut}>
+                <td>
+                  <kbd>{shortcut}</kbd>
+                </td>
+                <td>{action}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <h3>Graph and menus</h3>
+        <table>
+          <thead>
+            <tr>
+              <th>Shortcut</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            {[
+              ["Mod / Shift + click", "Add or remove a graph selection"],
+              ["Ctrl + drag", "Select graph records with a rectangle"],
+              ["Double-click a node", "Expand or collapse its neighbors"],
+              ["Arrow keys / Home / End", "Navigate a graph action menu"],
+              ["Escape", "Close a menu or dialog"],
+              [
+                "Arrow keys / keypad 2, 4, 6, 8",
+                "Pan the Query Builder pattern canvas",
+              ],
+              ["+ / −", "Zoom the Query Builder pattern canvas"],
+              ["Home / keypad 5", "Fit the Query Builder pattern canvas"],
+            ].map(([shortcut, action]) => (
+              <tr key={shortcut}>
+                <td>
+                  <kbd>{shortcut}</kbd>
+                </td>
+                <td>{action}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </details>
       <form
         onSubmit={async (event) => {
           event.preventDefault();
