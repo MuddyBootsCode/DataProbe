@@ -15,10 +15,20 @@ struct App {
     service: Service,
     token: String,
     host: String,
+    started: std::time::SystemTime,
+}
+
+/// A rebuilt executable on disk means this process is serving an older build than the checkout.
+fn outdated(started: std::time::SystemTime) -> bool {
+    std::env::current_exe()
+        .and_then(std::fs::metadata)
+        .and_then(|m| m.modified())
+        .is_ok_and(|modified| modified > started)
 }
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    explorer_core::apply_env_aliases();
     if std::env::args().any(|a| a == "--query-worker") {
         return explorer_core::query::worker_main().await;
     }
@@ -41,6 +51,7 @@ async fn main() -> anyhow::Result<()> {
         service: Service::new(root, config)?,
         token: uuid::Uuid::new_v4().to_string(),
         host: host.clone(),
+        started: std::time::SystemTime::now(),
     });
     let routes = Router::new()
         .route(
@@ -53,7 +64,7 @@ async fn main() -> anyhow::Result<()> {
         .fallback_service(ServeDir::new("dist").append_index_html_on_directories(true))
         .with_state(app);
     let listener = tokio::net::TcpListener::bind(&host).await?;
-    println!("Graph Explorer ready at http://{host}");
+    println!("Probe ready at http://{host}");
     axum::serve(listener, routes)
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
@@ -78,7 +89,7 @@ async fn session(State(app): State<Arc<App>>, headers: HeaderMap) -> impl IntoRe
     }
     (
         StatusCode::OK,
-        Json(json!({"token":app.token,"root":app.service.root})),
+        Json(json!({"token":app.token,"root":app.service.root,"outdated":outdated(app.started)})),
     )
 }
 

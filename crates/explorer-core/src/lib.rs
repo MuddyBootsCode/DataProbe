@@ -11,6 +11,16 @@ pub mod values;
 
 pub use service::Service;
 
+/// Accept `PROBE_*` names for the original `GRAPH_EXPLORER_*` settings; the new name wins when both are set.
+pub fn apply_env_aliases() {
+    for (key, value) in std::env::vars() {
+        if let Some(rest) = key.strip_prefix("PROBE_") {
+            // Runs first in main, before any other code reads the environment.
+            std::env::set_var(format!("GRAPH_EXPLORER_{rest}"), value);
+        }
+    }
+}
+
 /// Preserve existing Unix workspaces and use the user's platform data directory on Windows.
 pub fn default_config_directory() -> anyhow::Result<std::path::PathBuf> {
     if cfg!(target_os = "windows") {
@@ -45,3 +55,17 @@ mod platform_defaults {
 }
 
 pub mod visual;
+
+#[cfg(test)]
+mod env_aliases {
+    #[test]
+    fn probe_names_alias_graph_explorer_names() {
+        std::env::set_var("PROBE_ALIAS_SELF_TEST", "new");
+        std::env::set_var("GRAPH_EXPLORER_ALIAS_SELF_TEST", "old");
+        super::apply_env_aliases();
+        assert_eq!(
+            std::env::var("GRAPH_EXPLORER_ALIAS_SELF_TEST").unwrap(),
+            "new"
+        );
+    }
+}

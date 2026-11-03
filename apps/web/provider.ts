@@ -11,7 +11,15 @@ export function browserProvider(): Provider {
             throw new Error(
               "The local graph service is unavailable. Run just start web.",
             );
-          return ((await r.json()) as { token: string }).token;
+          const session = (await r.json()) as {
+            token: string;
+            outdated?: boolean;
+          };
+          if (session.outdated)
+            throw new Error(
+              "Probe's local service is older than this window: it was rebuilt after it started. Run just start web to restart it.",
+            );
+          return session.token;
         })
         .catch((error) => {
           credential = undefined;

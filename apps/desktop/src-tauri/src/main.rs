@@ -154,6 +154,7 @@ fn desktop_self_test() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn main() {
+    explorer_core::apply_env_aliases();
     if std::env::args().any(|a| a == "--self-test") {
         if let Err(error) = desktop_self_test() {
             eprintln!("{error}");

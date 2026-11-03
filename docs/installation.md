@@ -58,7 +58,7 @@ Probe stores settings, projects and its demo outside the application:
 - macOS/Linux: `~/.config/hdc-graph-explorer/` (existing behavior).
 - Windows: `%LOCALAPPDATA%\HDC Labs\Graph Explorer\`. An existing
   `%USERPROFILE%\.config\hdc-graph-explorer\` workspace takes precedence to preserve it.
-- `GRAPH_EXPLORER_CONFIG` explicitly overrides this directory in either host.
+- `PROBE_CONFIG` explicitly overrides this directory in either host.
 
 Updates replace the installed application and preserve its workspace settings,
 projects and ETL links. The local Lance sources remain at their selected locations.

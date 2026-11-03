@@ -93,20 +93,20 @@ The first startup downloads locked npm/Cargo dependencies and compiles Lance/Dat
 
 Logs are `.runtime/web.log` and `.runtime/desktop.log`. Browsing is read-only; appearance/mappings live outside the source directory in the [platform workspace directory](docs/installation.md#workspace-and-updates), shared by both local hosts. Drag positions are stored locally by source and pinned table versions. `just stop` preserves all of these files. An installed desktop app uses your home directory as its default source root; the startup commands use the repository's demo data root unless overridden.
 
-The empty Explore page offers **Open source** and **Explore demo**. A standalone desktop app prepares the synthetic Lance demo under the workspace directory’s `demo` folder; custom data roots are never initialized.
+The empty Explore page offers **Open dataset…** and **Explore demo**. A standalone desktop app prepares the synthetic Lance demo under the workspace directory’s `demo` folder; custom data roots are never initialized.
 
 `just start desktop --desktop-icon` builds the macOS `.app` bundle and creates a Desktop shortcut to that local build. It leaves an existing unrelated Desktop item untouched. GitHub release installers follow the [internal unsigned build policy](docs/installation.md).
 For macOS, drag the downloaded app into Applications and create an alias to that
 installed app if desired. A development shortcut into `target/debug` remains tied
 to its checkout and does not follow installed release updates.
 
-Set `GRAPH_EXPLORER_ROOT` to an **existing** directory to use your own data. Custom roots are inspected without initialization or demo generation:
+Set `PROBE_ROOT` to an **existing** directory to use your own data. Custom roots are inspected without initialization or demo generation:
 
 ```sh
-GRAPH_EXPLORER_ROOT=/absolute/path/to/data just start web
+PROBE_ROOT=/absolute/path/to/data just start web
 ```
 
-`GRAPH_EXPLORER_CONFIG` selects a different workspace directory; point both hosts at the same one to share appearance settings. `GRAPH_EXPLORER_PORT` changes the browser service port (default 3917). Restart with `just stop` before changing runtime configuration. `GRAPH_EXPLORER_NO_OPEN=1` suppresses Chrome launch for terminal-only checks.
+`PROBE_CONFIG` selects a different workspace directory; point both hosts at the same one to share appearance settings. `PROBE_PORT` changes the browser service port (default 3917). Restart with `just stop` before changing runtime configuration. `PROBE_NO_OPEN=1` suppresses Chrome launch for terminal-only checks. The earlier `GRAPH_EXPLORER_*` names still work; when both are set, `PROBE_*` wins.
 
 ## Canvas interactions and demo
 
@@ -136,7 +136,7 @@ The updated **Explore demo** uses checked-in synthetic people/vehicle records:
 14 nodes, 16 relationships, a Toyota group, an age-bin virtual property and five
 scoped/global saved queries. Startup generates real local Lance tables; it needs
 no external dataset or Bind service. The original research demo remains
-available through Open source.
+available through Open dataset….
 
 ## Supported sources and mapping
 
@@ -166,9 +166,9 @@ Selecting a source opens **Schema** immediately. Black circular badges show live
 
 Use **Projects** at the top of the left panel to **Create**, **Open**, **Rename**, or **Delete** a project. First open a source and optionally customize it, then enter a name under **Create from current source**. The new project captures its database path, validated graph mapping, node appearance, theme, node limit, query text, and schema/Explore layout choices. Each project's row opens it; the **…** menu reveals Rename and Delete. Deleting an open project closes it and removes only its saved configuration, never database files. Multiple projects may reference the same source with independent settings.
 
-Project edits save automatically; wait for **Saved** in the left panel before quitting. Switching sources/projects drains pending edits first. Failed writes remain visible and retryable; **Discard and reload** restores the saved project when an external edit caused a revision conflict. **Open source** leaves the named project and opens an independent source workspace; create another project to save that source under a new name. Existing source-based appearance settings remain available and seed a project when created. Query results are regenerated, not stored. Opening a project shows its schema using current database versions; a restored project query waits for an explicit Run. A moved/missing source or a path outside the browser host's configured data root produces an error without replacing the currently open project.
+Project edits save automatically; wait for **Saved** in the left panel before quitting. Switching sources/projects drains pending edits first. Failed writes remain visible and retryable; **Discard and reload** restores the saved project when an external edit caused a revision conflict. **Open dataset…** leaves the named project and opens an independent source workspace; create another project to save that source under a new name. Existing source-based appearance settings remain available and seed a project when created. Query results are regenerated, not stored. Opening a project shows its schema using current database versions; a restored project query waits for an explicit Run. A moved/missing source or a path outside the browser host's configured data root produces an error without replacing the currently open project.
 
-Projects live in the [platform workspace directory](docs/installation.md#workspace-and-updates) under `projects/<uuid>.json` (or `GRAPH_EXPLORER_CONFIG/projects`). Desktop and Chrome share this catalog when configured to use the same directory. Projects reference local database files rather than copying them; moving to another machine requires those files at the saved path. Manually dragged node positions remain local to each host and pinned table version, isolated by project.
+Projects live in the [platform workspace directory](docs/installation.md#workspace-and-updates) under `projects/<uuid>.json` (or `PROBE_CONFIG/projects`). Desktop and Chrome share this catalog when configured to use the same directory. Projects reference local database files rather than copying them; moving to another machine requires those files at the saved path. Manually dragged node positions remain local to each host and pinned table version, isolated by project.
 
 **Settings → Export project JSON** downloads/saves a versioned project configuration with source reference, mapping, appearance, display settings, layouts, current query and saved queries. **Import project JSON** in Settings or Projects previews a file and creates a separately named project. Reconnect its source in the import dialog if the path has moved; it must be inside the configured data root and match the imported mapping. Exports contain no database rows, credentials, query results or dragged positions. Import validates the configuration before saving and never replaces an existing project.
 

@@ -61,14 +61,14 @@ The eight seeded saved queries cover global numeric/string/JSON forms, optional
 null values, booleans, pagination and type-bound
 Person/Vehicle actions. The seeded workspace is generated only inside this demo
 folder. Repeated startup preserves generated tables and application preferences;
-use a fresh `GRAPH_EXPLORER_ROOT` and `GRAPH_EXPLORER_CONFIG` to replay from scratch.
+use a fresh `PROBE_ROOT` and `PROBE_CONFIG` to replay from scratch.
 Do not delete your own data to reset a demo.
 
 For deterministic regeneration without opening a UI, build the host with
-`just build`, set a new absolute `GRAPH_EXPLORER_ROOT`, and run:
+`just build`, set a new absolute `PROBE_ROOT`, and run:
 
 ```sh
-GRAPH_EXPLORER_ROOT=/absolute/path/to/new-demo-root \
+PROBE_ROOT=/absolute/path/to/new-demo-root \
   target/debug/explorer-server --generate-demo
 ```
 

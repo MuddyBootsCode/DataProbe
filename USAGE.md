@@ -21,9 +21,14 @@ just stop            # stop processes started by this checkout; retain data/sett
 ```
 
 The browser service defaults to `http://127.0.0.1:3917`. First compilation can take
-several minutes. `GRAPH_EXPLORER_PORT` selects another browser port; stop the
+several minutes. `PROBE_PORT` selects another browser port; stop the
 checkout's runtime before changing its configuration. Desktop and browser share
 the same explorer UI and can share a workspace directory.
+
+Running `just start web` again rebuilds the service and restarts it when the
+running process predates the build. If the browser reports that Probe's local
+service is older than the window, run `just start web` to restart it. Settings
+use `PROBE_*` names; the earlier `GRAPH_EXPLORER_*` names still work.
 
 Use **Collapse** below Settings to reduce the navigation panel to an icon rail.
 Hover over an icon for its name; use **Expand navigation** to restore the panel.
@@ -34,7 +39,7 @@ The choice lasts for the current window and does not change projects or data.
 ## Explore the demo or open your own data
 
 Choose **Explore demo** to open the deterministic local Lance example, or
-**Open source** to select a source. Select a single `.lance` table for schema
+**Open dataset…** to select a source. Select a single `.lance` table for schema
 inspection, or a directory whose immediate children are `.lance` tables. A
 selected source opens **Schema** first.
 
@@ -43,7 +48,7 @@ root. Checkout startup defaults to its generated demo root. To expose another
 existing root when starting from a checkout:
 
 ```sh
-GRAPH_EXPLORER_ROOT=/absolute/path/to/data just start web
+PROBE_ROOT=/absolute/path/to/data just start web
 ```
 
 Paths must remain within the host's configured root, including symlink resolution.
@@ -98,7 +103,7 @@ Deleting a project removes its configuration, not the source tables.
 
 Edits autosave. Wait for **Saved** before quitting or switching machines. A save
 conflict offers **Discard and reload**; resolve it before continuing edits.
-**Open source** leaves the named project and opens an independent source workspace.
+**Open dataset…** leaves the named project and opens an independent source workspace.
 Several projects can use the same data with different presentation settings.
 
 In **Schema**, select a type and open **Appearance** to change its icon, color,
@@ -128,7 +133,7 @@ Open **Settings → Graph styles**:
    property; missing fields in templates render empty.
 
 Styles live in `graph-styles.json` in the platform workspace directory (or
-`GRAPH_EXPLORER_CONFIG`), shared by desktop and browser hosts pointing there.
+`PROBE_CONFIG`), shared by desktop and browser hosts pointing there.
 Names are case-insensitively unique, with up to 100 custom styles. Save a revised
 copy under a new name. **HDC Labs** remains available and cannot be overwritten.
 The currently applied appearance is saved with source/project configuration and
@@ -391,7 +396,7 @@ workstation, import the publication manifest with its local data root instead.
 
 Back up source data separately from the workspace. See
 [workspace locations](docs/installation.md#workspace-and-updates) for settings and
-project storage. `GRAPH_EXPLORER_CONFIG` overrides that location; point both local
+project storage. `PROBE_CONFIG` overrides that location; point both local
 hosts at the same directory to share projects and preferences.
 
 | Symptom | Action |

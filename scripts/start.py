@@ -18,6 +18,9 @@ RUNTIME = ROOT / '.runtime'
 def environment():
     """Find an installed Rust toolchain without relying on shell login files."""
     env = os.environ.copy()
+    for key, value in os.environ.items():
+        if key.startswith('PROBE_'):
+            env['GRAPH_EXPLORER_' + key[len('PROBE_'):]] = value
     if sys.platform == 'darwin':
         env.setdefault('MACOSX_DEPLOYMENT_TARGET', '11.0')
     if not shutil.which('cargo'):
@@ -59,14 +62,37 @@ def live(record):
     return bool(record.get('started')) and process_start(record['pid']) == record['started']
 
 
+def stale(record, binary):
+    """True when the binary was rebuilt after the recorded process started."""
+    started = time.mktime(time.strptime(record['started'], '%a %b %d %H:%M:%S %Y'))
+    return binary.exists() and binary.stat().st_mtime > started
+
+
+def terminate(record):
+    os.killpg(record['pid'], signal.SIGTERM)
+    for _ in range(40):
+        if not live(record):
+            return
+        time.sleep(.25)
+    raise RuntimeError(f'Process {record["pid"]} did not stop; stop it and retry.')
+
+
 def start(mode, env):
     record_path = RUNTIME / f'{mode}.json'
-    if record_path.exists() and live(json.loads(record_path.read_text())):
-        print(f'{mode} is already running. Use just stop to stop this checkout.')
-        if mode == 'web':
-            print('http://127.0.0.1:' + env.get('GRAPH_EXPLORER_PORT', '3917'))
-        return
-    prepare(env)
+    record = json.loads(record_path.read_text()) if record_path.exists() else None
+    if record and live(record):
+        if mode != 'web':
+            print(f'{mode} is already running. Use just stop to stop this checkout.')
+            return
+        # The browser service does not reload itself, so rebuild and replace an outdated process.
+        prepare(env)
+        if not stale(record, ROOT / 'target/debug/explorer-server'):
+            print('web is already running the current build: http://127.0.0.1:' + env.get('GRAPH_EXPLORER_PORT', '3917'))
+            return
+        print(f'Restarting web: the running service started {record["started"]}, before the latest build.')
+        terminate(record)
+    else:
+        prepare(env)
     command = [str(ROOT / 'target/debug/explorer-server')] if mode == 'web' else ['npm', 'run', 'desktop']
     log = (RUNTIME / f'{mode}.log').open('a')
     log_offset = log.tell()
