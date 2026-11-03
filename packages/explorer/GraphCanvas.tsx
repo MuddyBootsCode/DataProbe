@@ -53,9 +53,9 @@ function countBadge(
   );
   ctx.beginPath();
   ctx.arc(x, y, radius, 0, Math.PI * 2);
-  ctx.fillStyle = "#080808";
+  ctx.fillStyle = "#0A0A0D";
   ctx.fill();
-  ctx.fillStyle = "#f5f1e8";
+  ctx.fillStyle = "#F1F0EC";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText(text, x, y);
@@ -260,16 +260,16 @@ export function GraphCanvas({
     theme === "light"
       ? {
           background: "#FAF9F6",
-          text: "#3F3D48",
-          selected: "#15141A",
-          link: "#B9B5AD",
+          text: "#15141A",
+          selected: "#A45128",
+          link: "#8D8B97",
           linkText: "#5A5864",
         }
       : {
           background: "#0A0A0D",
-          text: "#C9C7D1",
-          selected: "#FFFFFF",
-          link: "#3A3A45",
+          text: "#F1F0EC",
+          selected: "#F2B088",
+          link: "#706F7C",
           linkText: "#9C9BA8",
         };
   function nodeRadius(node: Node) {

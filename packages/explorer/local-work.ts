@@ -334,11 +334,11 @@ export function graphSvg(
   const edges = graph.edges.filter(
     (e) => ids.has(e.source || "") && ids.has(e.target || ""),
   );
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 ${height}" role="img" aria-label="Returned graph, at most 100 nodes"><defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="16" refY="3" orient="auto"><path d="M0,0 L0,6 L8,3 z" fill="#668a7d"/></marker></defs>${edges
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 ${height}" role="img" aria-label="Returned graph, at most 100 nodes"><defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="16" refY="3" orient="auto"><path d="M0,0 L0,6 L8,3 z" fill="#8D8B97"/></marker></defs>${edges
     .map((e) => {
       const a = ids.get(e.source!)!,
         b = ids.get(e.target!)!;
-      return `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="#668a7d" marker-end="url(#arrow)"/><text x="${(a.x + b.x) / 2}" y="${(a.y + b.y) / 2}" font-size="9" fill="#344">${escapeText(e.label)}</text>`;
+      return `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="#8D8B97" marker-end="url(#arrow)"/><text x="${(a.x + b.x) / 2}" y="${(a.y + b.y) / 2}" font-size="9" fill="#5A5864">${escapeText(e.label)}</text>`;
     })
     .join("")}${nodes
     .map((n) => {
@@ -349,7 +349,7 @@ export function graphSvg(
           : (n.properties.name ?? n.key);
       const color = /^#[0-9a-f]{6}$/i.test(style?.color || "")
         ? style.color
-        : "#75a58c";
+        : "#CD6F3E";
       return `<g><circle cx="${p.x}" cy="${p.y}" r="18" fill="${color}"/><text x="${p.x}" y="${p.y + 34}" text-anchor="middle" font-size="12">${escapeText(String(display).slice(0, 30))}</text></g>`;
     })
     .join("")}</svg>`;
@@ -410,7 +410,7 @@ export function sheetHtml(
       return `<section><h2>${escapeText(p.title)}</h2>${body}${r ? `<small>${r.rows.length} displayed of ${r.totalRows} retained rows; ${r.elapsedMs} ms${r.truncated ? "; execution output truncated" : ""}. Graph illustration limited to 100 nodes. ${escapeText(sourceScope(source))}</small>` : ""}</section>`;
     })
     .join("");
-  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:"><title>${escapeText(sheet.name)}</title><style>body{font:14px system-ui;color:#172b24;margin:32px}section{border-top:1px solid #bbb;padding:18px 0;break-inside:avoid}table{border-collapse:collapse;max-width:100%;font-size:12px}td,th{border:1px solid #bbb;padding:6px;overflow-wrap:anywhere}svg{max-width:100%;max-height:650px}.metric{font-size:38px}pre{white-space:pre-wrap;overflow-wrap:anywhere}meter{display:block;width:60%}@media print{body{margin:8mm}}</style></head><body><h1>${escapeText(sheet.name)}</h1><p>${escapeText(sourceScope(source))}</p>${panels}<details open><summary>Recorded provenance</summary><pre>${escapeText(JSON.stringify(provenance, null, 2))}</pre></details></body></html>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:"><title>${escapeText(sheet.name)}</title><style>body{font:14px system-ui;color:#15141A;background:#FAF9F6;margin:32px}section{border-top:1px solid #E2DFD8;padding:18px 0;break-inside:avoid}table{border-collapse:collapse;max-width:100%;font-size:12px}td,th{border:1px solid #E2DFD8;padding:6px;overflow-wrap:anywhere}svg{max-width:100%;max-height:650px}.metric{font-size:38px;color:#A45128}pre{white-space:pre-wrap;overflow-wrap:anywhere}meter{display:block;width:60%;accent-color:#A45128}@media print{body{margin:8mm}}</style></head><body><h1>${escapeText(sheet.name)}</h1><p>${escapeText(sourceScope(source))}</p>${panels}<details open><summary>Recorded provenance</summary><pre>${escapeText(JSON.stringify(provenance, null, 2))}</pre></details></body></html>`;
 }
 export function downloadLocal(
   name: string,

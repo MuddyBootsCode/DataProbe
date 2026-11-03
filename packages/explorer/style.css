@@ -14,6 +14,9 @@
   --text: #f1f0ec;
   --muted: #9c9ba8;
   --accent: #f2b088;
+  --warm: #f2b088;
+  --ok: #7fa88a;
+  --warn: #d2a85a;
   --canvas: #0a0a0d;
   --panel: #131318;
   --input: #0f0f13;
@@ -42,7 +45,10 @@
   --line-strong: #cfcbc2;
   --text: #15141a;
   --muted: #5a5864;
-  --accent: #a9562b;
+  --accent: #a45128;
+  --warm: #cd6f3e;
+  --ok: #4f7a5b;
+  --warn: #9a6b1e;
   --canvas: #faf9f6;
   --panel: #ffffff;
   --input: #ffffff;
@@ -54,11 +60,11 @@
   --primary-hover: #2a2930;
   --editor-bg: #f5f4f0;
   --editor-active: #ece9e2;
-  --syntax-keyword: #a9562b;
+  --syntax-keyword: #a45128;
   --syntax-string: #3f6b45;
   --syntax-number: #8a5a12;
   --syntax-type: #3f3d48;
-  --focus: #a9562b;
+  --focus: #cd6f3e;
   --control-bg: #ffffffed;
   --overlay: #faf9f6dd;
   --error-bg: #fff0f1;
@@ -521,13 +527,13 @@ small {
 .status-dot {
   width: 5px;
   height: 5px;
-  background: #5fb899;
+  background: var(--ok);
   border-radius: 50%;
   display: inline-block;
   flex-shrink: 0;
 }
 .warning {
-  color: #edb572;
+  color: var(--warn);
 }
 .inspector {
   width: 310px;
@@ -1005,7 +1011,7 @@ button.value-more {
   z-index: 2;
 }
 .resize-handle:hover {
-  background: #f2b08855;
+  background: color-mix(in srgb, var(--warm) 33%, transparent);
 }
 .query-toolbar {
   display: flex;
@@ -1076,10 +1082,10 @@ button.value-more {
   gap: 7px;
 }
 .status-dot {
-  background: #706f7c;
+  background: var(--muted);
 }
 .status-dot.connected {
-  background: #69b99c;
+  background: var(--ok);
 }
 .footer-divider {
   color: var(--muted);
@@ -2304,7 +2310,7 @@ th.row-index {
 .local-tool-menu>div>button:hover,.local-tool-menu>div>button:focus-visible{background:var(--raised)}
 .node-actions{position:absolute;z-index:35;width:224px;height:224px;transform:translate(-50%,-50%);pointer-events:auto;filter:drop-shadow(0 4px 8px #0004)}
 .node-actions svg{overflow:visible}.node-actions g{cursor:pointer;outline:none}.node-actions path{fill:var(--panel);stroke:var(--line);stroke-width:2}.node-actions g:hover path,.node-actions g:focus-visible path{fill:var(--raised);stroke:var(--accent);stroke-width:3}.node-actions g[aria-disabled=true]{opacity:.4;cursor:default}.node-actions text{pointer-events:none;fill:var(--text);font:9px system-ui;text-anchor:middle}.node-actions .ring-symbol{font-size:21px}.context-query-list{position:absolute;left:calc(100% + 8px);top:0;min-width:220px;max-width:280px;max-height:300px;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:7px;display:flex;flex-direction:column;gap:5px}.context-query-list strong{font-size:11px;color:var(--muted);padding:6px}.context-query-list button{text-align:left;justify-content:flex-start;white-space:normal;overflow-wrap:anywhere}.stage-actions{transform:none;width:auto;height:auto}.stage-actions .context-query-list{position:relative;left:0;top:0}
-.graph-selection-rectangle{position:absolute;pointer-events:none;z-index:20;border:1px solid var(--accent);background:#f2b08833}
+.graph-selection-rectangle{position:absolute;pointer-events:none;z-index:20;border:1px solid var(--accent);background:color-mix(in srgb,var(--warm) 20%,transparent)}
 .query-prompt,.visual-panel{display:flex;flex-direction:column;gap:12px}.query-prompt label,.visual-panel label,.parameter-spec label{display:flex;flex-direction:column;gap:5px}.query-prompt small{color:var(--muted)}.parameter-spec{border:1px solid var(--line);display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;padding:12px}.parameter-spec input,.parameter-spec select{width:100%;min-width:0}.visual-panel .tool-actions{display:flex;align-items:end;gap:10px;flex-wrap:wrap}.visual-panel code{white-space:pre-wrap;overflow-wrap:anywhere}.visual-panel textarea{font:12px ui-monospace,monospace;min-height:70px}.query-dock.editor-fullscreen{position:fixed;inset:60px 20px 30px;z-index:40;height:auto!important;background:var(--panel);border:1px solid var(--line);box-shadow:0 0 0 100vmax #0007}.query-dock.editor-fullscreen .query-editor{flex:1;min-height:0}.canvas-controls button{overflow:hidden;flex-shrink:0}.graph-canvas{position:relative}
 @media(max-width:850px){.parameter-spec{grid-template-columns:1fr}.context-query-list{left:-10px;top:100%}.local-tool-menu>div{min-width:245px}}
 .node-actions:not(.stage-actions):has(.context-query-list){width:240px;height:auto}.node-actions:not(.stage-actions) .context-query-list{position:relative;left:0;top:0;width:240px;max-height:min(300px,40vh)}

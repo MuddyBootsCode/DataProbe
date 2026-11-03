@@ -19,6 +19,12 @@ publisher signing. Successful builds open or update a documentation-only PR from
 accompany every installer.
 <!-- desktop-build:end -->
 
+The interface and desktop icon use the [HDC Labs website/blog palette](https://hyperdimensionalcomputing.ai/blog/):
+near-black `#0A0A0D`, warm white `#F1F0EC`, paper `#FAF9F6`, copper `#CD6F3E`
+and peach `#F2B088`. Light-mode accent text uses deeper copper `#A45128` for contrast.
+The icon source is `apps/desktop/app-icon.svg`; regenerate with `npx tauri icon apps/desktop/app-icon.svg --output .runtime/brand-icons`
+and copy the desktop assets into `apps/desktop/src-tauri/icons/`.
+
 ## Startup and validation
 
 ### Optional Bind integration
