@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ParameterValueInput } from "./ParameterValueInput";
 import type { Entity, QueryParameters, SavedQuery } from "./types";
 import { checkedParameters, formFields } from "./saved-query-forms";
+import { ErrorText } from "./ErrorText";
 /** The same form is used by library and canvas actions; backend constraints are checked again on Run. */
 export function QueryPrompt({
   saved,
@@ -96,7 +97,11 @@ export function QueryPrompt({
           )}
         </div>
       ))}
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <p role="alert">
+          <ErrorText message={error} />
+        </p>
+      )}
       <div className="dialog-actions">
         <button type="button" onClick={onCancel}>
           Cancel

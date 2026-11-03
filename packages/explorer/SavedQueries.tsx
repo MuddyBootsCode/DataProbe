@@ -16,6 +16,7 @@ import {
   checkedParameters,
 } from "./saved-query-forms";
 import type { QueryParameters, SavedQuery } from "./types";
+import { ErrorText } from "./ErrorText";
 
 interface Props {
   createOnOpen?: boolean;
@@ -452,7 +453,7 @@ export function SavedQueries({
               })}
               {error && (
                 <p className="error" role="alert">
-                  {error}
+                  <ErrorText message={error} />
                 </p>
               )}
               <div className="saved-query-actions">

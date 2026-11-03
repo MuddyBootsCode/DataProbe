@@ -111,7 +111,7 @@ PROBE_ROOT=/absolute/path/to/data just start web
 ## Canvas interactions and demo
 
 Right-click a node for the circular action menu; right-click the stage for global
-saved queries. Double-click toggles neighbor expansion or a visual group. Dragging
+saved queries. Double-click toggles neighbor expansion or a group. Dragging
 an expanded group keeps its members contained after release, including when
 manual pins are released. Use
 Ctrl-drag (or the rectangle tool) to select nodes and relationships, and click the
@@ -164,7 +164,7 @@ This descriptor establishes a **graph mapping**, not a persisted CSR index. Sess
 
 Selecting a source opens **Schema** immediately. Black circular badges show live source counts for each node and relationship type, including zero counts. Counts use the opened table versions, exclude deleted rows, and are independent of the displayed graph limit.
 
-Use **Projects** at the top of the left panel to **Create**, **Open**, **Rename**, or **Delete** a project. First open a source and optionally customize it, then enter a name under **Create from current source**. The new project captures its database path, validated graph mapping, node appearance, theme, node limit, query text, and schema/Explore layout choices. Each project's row opens it; the **…** menu reveals Rename and Delete. Deleting an open project closes it and removes only its saved configuration, never database files. Multiple projects may reference the same source with independent settings.
+Use **Projects** at the top of the left panel to **Create**, **Open**, **Rename**, or **Delete** a project. First open a dataset and optionally customize it, then enter a name under **Create from current source**. The new project captures its database path, validated graph mapping, node appearance, theme, node limit, query text, and schema/Explore layout choices. Each project's row opens it; the **…** menu reveals Rename and Delete. Deleting an open project closes it and removes only its saved configuration, never database files. Multiple projects may reference the same source with independent settings.
 
 Project edits save automatically; wait for **Saved** in the left panel before quitting. Switching sources/projects drains pending edits first. Failed writes remain visible and retryable; **Discard and reload** restores the saved project when an external edit caused a revision conflict. **Open dataset…** leaves the named project and opens an independent source workspace; create another project to save that source under a new name. Existing source-based appearance settings remain available and seed a project when created. Query results are regenerated, not stored. Opening a project shows its schema using current database versions; a restored project query waits for an explicit Run. A moved/missing source or a path outside the browser host's configured data root produces an error without replacing the currently open project.
 

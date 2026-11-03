@@ -735,7 +735,12 @@ export function GraphCanvas({
             ctx.fillStyle = "#0A0A0D";
             ctx.fill(paths.current.get(key)!);
             ctx.restore();
-            if (scale > 0.55 || selected === n.id) {
+            // Small graphs keep every label at fit zoom; the collision grid decides what fits.
+            if (
+              scale > 0.55 ||
+              selected === n.id ||
+              (!schema && data.nodes.length < 60)
+            ) {
               ctx.save();
               ctx.font = `${Math.max(3, 12 / scale)}px "Source Sans 3 Variable", system-ui`;
               ctx.textAlign = "center";
@@ -751,19 +756,17 @@ export function GraphCanvas({
               const cell = 12 / scale;
               const halfWidth = ctx.measureText(visible).width / 2 + 3 / scale;
               const cells: string[] = [];
-              if (!schema) {
+              for (
+                let cx = Math.floor((x - halfWidth) / cell);
+                cx <= Math.floor((x + halfWidth) / cell);
+                cx++
+              )
                 for (
-                  let cx = Math.floor((x - halfWidth) / cell);
-                  cx <= Math.floor((x + halfWidth) / cell);
-                  cx++
+                  let cy = Math.floor((labelY - 11 / scale) / cell);
+                  cy <= Math.floor((labelY + 3 / scale) / cell);
+                  cy++
                 )
-                  for (
-                    let cy = Math.floor((labelY - 11 / scale) / cell);
-                    cy <= Math.floor((labelY + 3 / scale) / cell);
-                    cy++
-                  )
-                    cells.push(`${cx}:${cy}`);
-              }
+                  cells.push(`${cx}:${cy}`);
               if (
                 schema ||
                 selected === n.id ||
@@ -829,33 +832,11 @@ export function GraphCanvas({
               { x: b.x, y: b.y ?? 0 },
               l.__controlPoints,
             );
-            if (!schema) {
-              edgeLabels.current.push({
-                text: l.entity.label,
-                x: midpoint.x,
-                y: midpoint.y - 5 / scale,
-              });
-              return;
-            }
-            ctx.save();
-            ctx.font = `${10 / scale}px "JetBrains Mono Variable", monospace`;
-            ctx.textAlign = "center";
-            // Halo in the canvas colour keeps edge labels legible where lines cross them.
-            ctx.lineWidth = 3 / scale;
-            ctx.lineJoin = "round";
-            ctx.strokeStyle = colors.background;
-            ctx.strokeText(
-              l.entity.label,
-              midpoint.x,
-              midpoint.y - (schema ? 14 : 5) / scale,
-            );
-            ctx.fillStyle = colors.linkText;
-            ctx.fillText(
-              l.entity.label,
-              midpoint.x,
-              midpoint.y - (schema ? 14 : 5) / scale,
-            );
-            ctx.restore();
+            edgeLabels.current.push({
+              text: l.entity.label,
+              x: midpoint.x,
+              y: midpoint.y - (schema ? 14 : 5) / scale,
+            });
             if (schema)
               countBadge(
                 ctx,

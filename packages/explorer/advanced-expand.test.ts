@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  clearAnchor,
   patternPositions,
   patternKeyAction,
   removeBranch,
@@ -8,6 +9,21 @@ import {
 import type { ExpansionPattern, Graph } from "./types";
 
 describe("Query Builder branch edits", () => {
+  it("clears the starting anchor so the type matches every node", () => {
+    const pattern: ExpansionPattern = {
+      nodes: [
+        { id: "n0", label: "Person", entityId: "person:2" },
+        { id: "n1", label: "Paper", entityId: "paper:1" },
+      ],
+      edges: [],
+      filters: [],
+      limit: 50,
+    };
+    const result = clearAnchor(pattern, "n0");
+    expect(result.nodes[0].entityId).toBeUndefined();
+    expect(result.nodes[1].entityId).toBe("paper:1");
+    expect(pattern.nodes[0].entityId).toBe("person:2");
+  });
   it("maps arrow and keypad navigation without capturing unrelated keys", () => {
     expect(patternKeyAction("ArrowLeft")).toBe("left");
     expect(patternKeyAction("Numpad6")).toBe("right");

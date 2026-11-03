@@ -7,6 +7,7 @@ import type {
   Source,
 } from "./types";
 import { neighborChoices, neighborPattern } from "./exploration";
+import { ErrorText } from "./ErrorText";
 export function NeighborRead({
   source,
   entity,
@@ -146,7 +147,11 @@ export function NeighborRead({
           <pre>{query}</pre>
         </details>
       )}
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <p role="alert">
+          <ErrorText message={error} />
+        </p>
+      )}
     </details>
   );
 }

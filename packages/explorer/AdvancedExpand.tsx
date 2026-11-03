@@ -17,16 +17,19 @@ import { GraphCanvas } from "./GraphCanvas";
 import { iconFor, typeStyle } from "./appearance";
 import { valueEntries, valuePath } from "./value-presentation";
 import {
+  clearAnchor,
   patternPositions,
   patternKeyAction,
   removeBranch,
   selectedPreviewGraph,
 } from "./advanced-expand-model";
+import { ErrorText } from "./ErrorText";
 
 export interface ExpandStart {
   kind: "node" | "relationship";
   label: string;
   entityId?: string;
+  name?: string;
 }
 
 export interface AdvancedExpandProps {
@@ -114,12 +117,16 @@ function PatternCanvas({
   selected,
   onSelect,
   onAddHop,
+  startName,
+  onClearAnchor,
 }: {
   pattern: ExpansionPattern;
   source: Source;
   selected: string | null;
   onSelect: (id: string) => void;
   onAddHop: (id: string) => void;
+  startName?: string;
+  onClearAnchor: (id: string) => void;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const zoomRef = useRef(1);
@@ -396,7 +403,12 @@ function PatternCanvas({
                       style={{ color: style.color }}
                     />
                     <span>
-                      <strong>{node.label}</strong>
+                      <strong>
+                        {node.label}
+                        {index === 0 && node.entityId && startName
+                          ? ` · ${startName}`
+                          : ""}
+                      </strong>
                       <small>
                         {index === 0
                           ? "START"
@@ -406,6 +418,17 @@ function PatternCanvas({
                       </small>
                     </span>
                   </button>
+                  {index === 0 && node.entityId && (
+                    <button
+                      type="button"
+                      className="advanced-expand-pattern-node-add"
+                      onClick={() => onClearAnchor(node.id)}
+                      aria-label="Remove starting node"
+                      title="Match every node of this type"
+                    >
+                      ×
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="advanced-expand-pattern-node-add"
@@ -848,6 +871,10 @@ export function AdvancedExpand({
                     setCanvasTab("pattern");
                     searchInput.current?.focus();
                   }}
+                  startName={start?.name}
+                  onClearAnchor={(id) =>
+                    changePattern(clearAnchor(pattern, id))
+                  }
                 />
               ) : (
                 <p className="advanced-expand-empty">
@@ -1084,7 +1111,7 @@ export function AdvancedExpand({
           </label>
           {error && (
             <span className="advanced-expand-error" role="alert">
-              {error}
+              <ErrorText message={error} />
             </span>
           )}
           {invalidFilter && (

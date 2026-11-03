@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Provider, Source } from "./types";
+import { ErrorText } from "./ErrorText";
 
 interface Installation {
   version: number;
@@ -440,7 +441,7 @@ export function EtlConnections({
       ))}
       {error && (
         <p className="form-error" role="alert">
-          {error}
+          <ErrorText message={error} />
         </p>
       )}
       {status && (

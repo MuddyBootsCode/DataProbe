@@ -20,6 +20,7 @@ import {
   type LocalWork,
   type StoredView,
 } from "./local-work";
+import { ErrorText } from "./ErrorText";
 
 export function compareDocuments(a: any, b: any, path = ""): any[] {
   if (JSON.stringify(a) === JSON.stringify(b)) return [];
@@ -159,7 +160,11 @@ export function LocalTools({
   }
   return (
     <div className="local-tools">
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <p role="alert">
+          <ErrorText message={error} />
+        </p>
+      )}
       {!source.project && (
         <p className="notice">
           Create a named project to retain definitions after this window closes.

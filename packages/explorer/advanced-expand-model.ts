@@ -59,6 +59,19 @@ export function selectedPreviewGraph(graph: Graph, entity: Entity): Graph {
   };
 }
 
+/** Removing a node's anchor makes it match every record of its type again. */
+export function clearAnchor(
+  pattern: ExpansionPattern,
+  nodeId: string,
+): ExpansionPattern {
+  return {
+    ...pattern,
+    nodes: pattern.nodes.map((node) =>
+      node.id === nodeId ? { ...node, entityId: undefined } : node,
+    ),
+  };
+}
+
 /** A tree pattern can remove any branch without leaving orphaned filters. */
 export function removeBranch(
   pattern: ExpansionPattern,

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Field, Source } from "./types";
 import { emptyVisual, type VisualSettings } from "./graph-interactions";
+import { ErrorText } from "./ErrorText";
 
 /** Show nested physical paths exactly as expressions must reference them. */
 function fieldPaths(fields: Field[], prefix = "n"): string[] {
@@ -39,16 +40,20 @@ export function VisualPanel({
   );
   return (
     <div className="visual-panel">
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <p role="alert">
+          <ErrorText message={error} />
+        </p>
+      )}
       {appliedCount > 0 && (
         <p role="status">
           Calculated virtual values for {appliedCount} loaded nodes.
         </p>
       )}
       <p>
-        Groups operate on loaded records. Visual properties are read-only Cypher
-        projections for loaded nodes; neither feature edits Lance data or the
-        published schema.
+        Groups operate on loaded records. Virtual properties are read-only
+        Cypher projections for loaded nodes; neither feature edits Lance data or
+        the published schema.
       </p>
       <label>
         Node type
@@ -105,7 +110,7 @@ export function VisualPanel({
             })
           }
         >
-          Add visual group
+          Add group
         </button>
       </div>
       {visual.groups.map((g) => (
@@ -204,7 +209,7 @@ export function VisualPanel({
         </div>
       ))}
       <button disabled={busy} onClick={onApply}>
-        Refresh visual properties on loaded nodes
+        Refresh virtual properties on loaded nodes
       </button>
       {busy && <button onClick={onCancel}>Cancel visual calculation</button>}
       <p>

@@ -89,6 +89,9 @@ import {
   type LocalWork,
   type StoredView,
 } from "./local-work";
+import { ErrorText } from "./ErrorText";
+
+const LAST_OPEN = "probe:last-open";
 
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 const emptyGraph: Graph = { nodes: [], edges: [], truncated: false };
@@ -146,6 +149,8 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
     [queryHeight, setQueryHeight] = useState(180);
   const [result, setResult] = useState<QueryResult | null>(null),
     [expandedGraph, setExpandedGraph] = useState(false),
+    // Shown only while the graph it describes is still on screen.
+    [expandNote, setExpandNote] = useState<{ graph: Graph; text: string }>(),
     [page, setPage] = useState(0),
     [busy, setBusy] = useState(""),
     [running, setRunning] = useState<string | null>(null),
@@ -289,6 +294,7 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
         setSettings(value);
         defaultSettings.current = value;
         setSettingsReady(true);
+        void reopenLast();
       })
       .catch((e) => setError(String(e)));
     provider
@@ -380,6 +386,16 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
 
     sourceRef.current = value;
     setSource(value);
+    try {
+      localStorage.setItem(
+        LAST_OPEN,
+        JSON.stringify(
+          value.project ? { project: value.project.id } : { path: value.path },
+        ),
+      );
+    } catch {
+      /* Reopening on start is a convenience when browser storage is unavailable. */
+    }
     setSettings(value.workspace.settings ?? defaultSettings.current);
     const savedLayouts = { ...value.workspace.layouts };
     if (!value.project) {
@@ -411,6 +427,28 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
     queryParametersRef.current = restoredParameters;
     setQueryParameters(restoredParameters);
     autoExplore.current = !value.workspace.query && !!value.mapping;
+  }
+  /** Reopen the last dataset or project silently; a moved or deleted one leaves the empty state. */
+  async function reopenLast() {
+    let last: { project?: string; path?: string } | null = null;
+    try {
+      last = JSON.parse(localStorage.getItem(LAST_OPEN) ?? "null");
+    } catch {
+      return;
+    }
+    if (!last || sourceRef.current) return;
+    try {
+      const value = await provider.rpc<Source>(
+        last.project
+          ? { op: "project-open", id: last.project }
+          : { op: "open", path: last.path },
+      );
+      if (sourceRef.current) return;
+      generation.current++;
+      acceptSource(value);
+    } catch {
+      /* The empty state is the fallback; no banner for a stale reopen. */
+    }
   }
   async function openSource(path: string) {
     setBusy("Opening source");
@@ -666,7 +704,7 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
     const ticket = generation.current,
       values: Record<string, Record<string, Value>> = {};
     visualCancelled.current = false;
-    setBusy("Computing visual properties");
+    setBusy("Computing virtual properties");
     setError("");
     try {
       await flushSaves();
@@ -775,6 +813,11 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
       setGraph(next);
       graphRef.current = next;
       setExpandedGraph(true);
+      if (!addition.nodes.length && !addition.edges.length)
+        setExpandNote({
+          graph: next,
+          text: `No new connections for ${source ? entityName(entity, source) : entity.label}`,
+        });
       if (reveal) {
         const ids = new Set(
           incoming.graph.nodes
@@ -1166,6 +1209,7 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
             : ("node" as const),
           label: selection.entity.label,
           entityId: selection.entity.id,
+          name: source ? entityName(selection.entity, source) : undefined,
         }
       : selection?.kind === "type" || selection?.kind === "relationship"
         ? {
@@ -1405,7 +1449,9 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
       <main className="main-workspace">
         {error && (
           <div className="error-banner" role="alert">
-            <span>{error}</span>
+            <span>
+              <ErrorText message={error} />
+            </span>
             <button aria-label="Dismiss error" onClick={() => setError("")}>
               <FontAwesomeIcon icon={faXmark} />
             </button>
@@ -1661,6 +1707,7 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
                             ?.removeAttribute("open");
                           try {
                             await flushSaves();
+                            setError(""); // a stale page error must not reappear inside the tool dialog
                             setLocalPanel(mode);
                           } catch (e) {
                             setError(String(e));
@@ -1812,11 +1859,13 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
                 />
                 <div className="graph-context">
                   <span className="live-dot" />
-                  {expandedGraph
-                    ? "Expanded graph"
-                    : result
-                      ? "Cypher result"
-                      : "Graph sample"}
+                  {expandNote?.graph === graph
+                    ? expandNote.text
+                    : expandedGraph
+                      ? "Expanded graph"
+                      : result
+                        ? "Cypher result"
+                        : "Graph sample"}
                   <span>·</span>
                   {visibleGraph.nodes.length} nodes<span>·</span>
                   {visibleGraph.edges.length} relationships
@@ -2127,7 +2176,10 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
                   setCreateQueryOnOpen(true);
                   setSavedQueriesOpen(true);
                 }}
-                onHistory={() => setLocalPanel("queries")}
+                onHistory={() => {
+                  setError("");
+                  setLocalPanel("queries");
+                }}
                 onFullscreen={() => {
                   setQueryOpen(true);
                   setEditorFullscreen((v) => !v);
@@ -2366,7 +2418,7 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
         />
       )}
       {openDialog && (
-        <Modal title="Open a source" onClose={() => setOpenDialog(false)}>
+        <Modal title="Open a dataset" onClose={() => setOpenDialog(false)}>
           <p className="muted">
             Choose a local Lance dataset or a directory of tables.
           </p>
@@ -2621,7 +2673,7 @@ function ProjectsDialog({
               ? edit.project.path
               : source
                 ? `Source: ${source.path}`
-                : "Open a source first, then create a project here."}
+                : "Open a dataset first, then create a project here."}
           </p>
           <div className="dialog-actions">
             {edit && (
@@ -2648,7 +2700,7 @@ function ProjectsDialog({
       )}
       {error && (
         <p className="form-error" role="alert">
-          {error}
+          <ErrorText message={error} />
         </p>
       )}
     </Modal>
@@ -2753,7 +2805,7 @@ function ImportProjectDialog({
         </p>
         {error && (
           <p className="form-error" role="alert">
-            {error}
+            <ErrorText message={error} />
           </p>
         )}
         <div className="dialog-actions">
@@ -3774,7 +3826,7 @@ function MappingDialog({
       </details>
       {error && (
         <p role="alert" className="form-error">
-          {error}
+          <ErrorText message={error} />
         </p>
       )}
       <div className="dialog-actions">
