@@ -1,89 +1,89 @@
 [
   {
     "version": "0.1.0",
-    "product": "HDC Graph Explorer",
-    "target": "x86_64-apple-darwin",
-    "platform": "macOS Intel",
-    "mode": "dry_run",
-    "publisherSigning": "none",
-    "macosSignature": "ad-hoc",
-    "commit": "586b92ab39c75eab0245298ae10e217d0bb50c9d",
-    "runId": "41154179809",
-    "runAttempt": "1",
-    "builtAt": "2026-10-31T01:24:25.288680+00:00",
-    "files": [
-      {
-        "name": "hdc-graph-explorer-0.1.0-x86_64-apple-darwin.dmg",
-        "sha256": "6a98ef245c673e05b4072e938d88c75c687821a0970b99b8732fd14c314695d3",
-        "bytes": 99874282
-      }
-    ],
-    "selfTest": "passed"
-  },
-  {
-    "version": "0.1.0",
-    "product": "HDC Graph Explorer",
+    "product": "Probe",
     "target": "aarch64-apple-darwin",
     "platform": "macOS Apple Silicon",
     "mode": "dry_run",
     "publisherSigning": "none",
     "macosSignature": "ad-hoc",
-    "commit": "586b92ab39c75eab0245298ae10e217d0bb50c9d",
-    "runId": "41154179809",
+    "commit": "5fc962fb872fc34a39d35e26a9bed0727b3214ba",
+    "runId": "41688673129",
     "runAttempt": "1",
-    "builtAt": "2026-10-31T01:15:07.069534+00:00",
+    "builtAt": "2026-11-03T18:27:47.877510+00:00",
     "files": [
       {
-        "name": "hdc-graph-explorer-0.1.0-aarch64-apple-darwin.dmg",
-        "sha256": "cf12ee3c9a7baa7abcb3b446b89cadd09332d9e58e20c5a34a63525dc91c49a0",
-        "bytes": 92199804
+        "name": "probe-0.1.0-aarch64-apple-darwin.dmg",
+        "sha256": "ee0989dc7b3c55f5511848be2f4bcc2987db7fbec188752819ceb669961d337d",
+        "bytes": 91624489
       }
     ],
     "selfTest": "passed"
   },
   {
     "version": "0.1.0",
-    "product": "HDC Graph Explorer",
+    "product": "Probe",
     "target": "x86_64-pc-windows-msvc",
     "platform": "Windows x64",
     "mode": "dry_run",
     "publisherSigning": "none",
     "macosSignature": null,
-    "commit": "586b92ab39c75eab0245298ae10e217d0bb50c9d",
-    "runId": "41154179809",
+    "commit": "5fc962fb872fc34a39d35e26a9bed0727b3214ba",
+    "runId": "41688673129",
     "runAttempt": "1",
-    "builtAt": "2026-10-31T03:16:05.170105+00:00",
+    "builtAt": "2026-11-03T19:59:12.050570+00:00",
     "files": [
       {
-        "name": "hdc-graph-explorer-0.1.0-x86_64-pc-windows-msvc.exe",
-        "sha256": "cdbf12a4c0ad88f17884e1fb2b59ed26f96559835733809b3d3246938d4d8184",
-        "bytes": 52069407
+        "name": "probe-0.1.0-x86_64-pc-windows-msvc.exe",
+        "sha256": "1183821fca95af4f3aeca940fa29933ed04dac83903fd5a5043836012ac64f91",
+        "bytes": 52152419
       }
     ],
     "selfTest": "passed"
   },
   {
     "version": "0.1.0",
-    "product": "HDC Graph Explorer",
+    "product": "Probe",
     "target": "x86_64-unknown-linux-gnu",
     "platform": "Linux x64",
     "mode": "dry_run",
     "publisherSigning": "none",
     "macosSignature": null,
-    "commit": "586b92ab39c75eab0245298ae10e217d0bb50c9d",
-    "runId": "41154179809",
+    "commit": "5fc962fb872fc34a39d35e26a9bed0727b3214ba",
+    "runId": "41688673129",
     "runAttempt": "1",
-    "builtAt": "2026-10-31T01:20:03.613261+00:00",
+    "builtAt": "2026-11-03T18:46:28.031697+00:00",
     "files": [
       {
-        "name": "hdc-graph-explorer-0.1.0-x86_64-unknown-linux-gnu.AppImage",
-        "sha256": "c0f3e581163480ccbdcbc9112d56bf6b11271e02dd3f94377c8fa505f6378dd1",
-        "bytes": 170031608
+        "name": "probe-0.1.0-x86_64-unknown-linux-gnu.AppImage",
+        "sha256": "fe7548e18e571d0ccb751934222be47e0a825f659137dcd06401f68cf20e41a4",
+        "bytes": 170596856
       },
       {
-        "name": "hdc-graph-explorer-0.1.0-x86_64-unknown-linux-gnu.deb",
-        "sha256": "6bfa2d60285d62370497d5c82344964a9fb78465d7f97e1350629e53a4bec984",
-        "bytes": 105554230
+        "name": "probe-0.1.0-x86_64-unknown-linux-gnu.deb",
+        "sha256": "d51d2f5f7057d6c323462ca974d171f994ad069fb71ead5f714ea057f95a052b",
+        "bytes": 106128818
+      }
+    ],
+    "selfTest": "passed"
+  },
+  {
+    "version": "0.1.0",
+    "product": "Probe",
+    "target": "x86_64-apple-darwin",
+    "platform": "macOS Intel",
+    "mode": "dry_run",
+    "publisherSigning": "none",
+    "macosSignature": "ad-hoc",
+    "commit": "5fc962fb872fc34a39d35e26a9bed0727b3214ba",
+    "runId": "41688673129",
+    "runAttempt": "1",
+    "builtAt": "2026-11-03T19:42:55.991121+00:00",
+    "files": [
+      {
+        "name": "probe-0.1.0-x86_64-apple-darwin.dmg",
+        "sha256": "b6b6f415718b40a21cbf3121cf8a3c400046fe98d71d2b032ad905badfb6cfd7",
+        "bytes": 99272784
       }
     ],
     "selfTest": "passed"
