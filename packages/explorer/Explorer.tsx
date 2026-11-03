@@ -65,7 +65,6 @@ import { ParameterValueInput } from "./ParameterValueInput";
 import { DisplayLabels, VisualPanel } from "./VisualPanel";
 import {
   checkVisual,
-  emptyVisual,
   collapseAdded,
   projectionRules,
   type ExpansionAdded,

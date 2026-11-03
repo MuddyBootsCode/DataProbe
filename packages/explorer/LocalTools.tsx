@@ -11,7 +11,6 @@ import {
   csvRows,
   editHandoff,
   downloadLocal,
-  emptyLocalWork,
   formatQuery,
   graphSvg,
   publicationId,
@@ -19,7 +18,6 @@ import {
   sheetHtml,
   sourceScope,
   type LocalWork,
-  type OutputSheet,
   type StoredView,
 } from "./local-work";
 

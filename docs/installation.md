@@ -131,63 +131,80 @@ python3 scripts/desktop_release.py build --target aarch64-apple-darwin --mode dr
 The local release command does not launch Docker or modify the existing Desktop
 shortcut. Existing development `just start` and debug bundle commands remain available.
 
-## Local interaction build — 2026-11-01
+## Local development builds and qualification
 
-The Apple Silicon macOS debug bundle was rebuilt on
-`codex/graph-interaction-tools`. It includes circular node actions, rectangle
-selection, editor shortcuts, scoped query forms, loaded-record grouping,
-label/subtitle templates, runtime virtual properties and named graph styles.
-The built-in HDC Labs warm/neutral palette is the default for new node types. **Explore demo** opens
-the updated people/vehicle dataset, with seeded group, virtual definition and
-saved queries. See the [demo walkthrough](../examples/interaction-demo/README.md).
-
-The actual Desktop symlink resolves to this checkout's bundle:
-`target/debug/bundle/macos/Probe.app`. The old process was quit and
-the new bundle opened through that shortcut. A follow-up local rebuild fixes
-expanded-group dragging: members remain contained after release and when manual
-pins are cleared. Repeated dragging and pin release were checked in that actual
-bundle; all 44 frontend tests and the packaged self-test pass. Native rendering and radial actions
-were inspected in the app; its executable passes the real packaged `--self-test`.
-The saved-query editor now exposes parameter instructions through an info icon
-beside the dialog title. Its help popup supports click/keyboard opening and
-closes before the editor on Escape. The interaction demo includes normal bound text predicates, exact JSON IDs/maps,
-nullable values, booleans and pagination. See the parameter qualification record
-for the engine revision used by the local bundle.
-
-On November 1, the local parameter build was qualified with the unchanged
-TestQuery and a fresh eight-query interaction demo. It supports ordinary bound
-text predicates, JSON lists/maps with exact Int64 values, nullable fields,
-booleans and pagination. The Desktop shortcut was reopened and native runs
-returned the expected results. The [qualification record](evidence/query-parameter-qualification.json)
-lists the tests and platform boundaries.
-
-This local bundle uses unpublished engine changes in
-`.runtime/lance-csr-parameters` (branch `codex/cypher-parameter-predicates`, based
-on the existing pinned revision). The temporary Cargo configuration
-`.runtime/parameter-engine-cargo.toml` explicitly patches the engine during
-local qualification; it is not a portable dependency change. Publishing that
-engine revision and updating Probe's Git pin requires separate approval.
-Until then, ordinary `just start`/Cargo builds use the earlier engine and do
-not reproduce the parameter fix. To rebuild this qualified local source tree:
+Use the ordinary checkout commands to rebuild the macOS development shortcut:
 
 ```sh
-npm run build
-cargo --config .runtime/parameter-engine-cargo.toml build -p graph-explorer-desktop --features custom-protocol
-npm run desktop:bundle -- --debug --bundles app
+just start desktop --desktop-icon
 ```
 
-Keep the same engine worktree and temporary Cargo configuration when using these
-commands. The installed bundle itself has no runtime dependency on that worktree.
+The engine revision is pinned in `crates/explorer-core/Cargo.toml` and `Cargo.lock`.
+The bound-string-predicate fix is included in Git revision
+`0917128514971bf36cd4073e731cd8ee0511a79a`; normal builds require no local engine
+worktree or temporary Cargo patch. The earlier parameter worktree instructions
+were a local qualification procedure, not the supported build path.
 
-The local bundle also includes the user's preserved navigation changes, which
-remain outside the interaction commits.
+The [usage guide](../USAGE.md) describes the current application, including node
+actions, selection, grouping, virtual properties and named appearance styles.
+The [interaction demo](../examples/interaction-demo/README.md) generates its real
+Lance inputs and seeds these features. Graph mappings and presentation settings
+remain separate from read-only source schemas; no persistent CSR index is created.
 
-The desktop build qualification above was local. The application source is now
-being committed and backed up to its feature branch at the operator's request;
-this does not publish installers, change signing, create a PR or start a remote
-build. The engine publication/pin boundary described above remains explicit. The prior
-[GitHub installer attempt](https://github.com/hyperdimensionalcomputingai/tauri-graph-ui/actions/runs/41249163370)
-failed before build steps because of GitHub billing/spending restrictions. It is
-historical, not a qualification result for this revision. Physical Windows,
-Linux and Intel macOS interaction remain unqualified. Existing successful-build
-documentation automation is unchanged.
+### Recorded validation
+
+These are historical checks on macOS Apple Silicon and Chrome, not fresh
+qualification of every subsequent revision. The original machine-readable
+records, fixture provenance and screenshots remain under `docs/evidence/` and
+[`fixtures/manifest.json`](../fixtures/manifest.json).
+
+- **October 28:** initial UI/core checks grew from six frontend/three Lance
+  integration tests to fourteen frontend/four integration tests as property
+  presentation and settings were added. Native Cypher returned the demo's 24-node,
+  26-edge KNOWS graph; its single 55 ms query is descriptive only. Both hosts
+  checked nested/null values, exact `9007199254740993` identity, schema counts,
+  appearance persistence, source isolation and unchanged source checksums.
+- **Clean-source startup, `f662f76`:** an isolated archive with empty npm/Cargo
+  caches, fresh data and a separate workspace compiled the service in 4 minutes
+  10 seconds, generated its demo and passed HTTP smoke tests. Repeat startup
+  recognized its process; the desktop launcher reached readiness.
+- **Historical engine revision `49db9f7`:** 663 Rust and 316 affected Python tests,
+  including the stored IC14 fixture, passed with a temporary Rust-1.94-compatible
+  validation lock. App checks covered both anonymous relationship returns,
+  direction, same-type endpoints and aggregates. Native/browser queries returned
+  131 rows and 36 nodes; the named-path graph contained 66 relationships. This
+  does not qualify external LDBC datasets or the current engine revision.
+- **October 29 projects and Query Builder:** project CRUD/preferences passed
+  fifteen frontend/six Lance integration tests; portability/completion/preview
+  isolation increased these to twenty-two/eight. Both hosts checked cross-host
+  saved settings and native JSON import/export. Visual multi-hop staging passed
+  twenty-three/eight tests with 26 preview rows, 28 nodes and 50 relationships.
+  Pan/zoom and mixed-direction pattern follow-ups passed twenty-four/eight tests;
+  both hosts staged a 50-row preview with 36 nodes and 33 relationships. HTTP smoke,
+  strict Clippy and native builds passed. Browser file-picker automation and a
+  comparative planner-performance claim were not established.
+- **October 31 workbench:** 31 frontend, six core unit and eleven Lance integration
+  tests, real HTTP smoke, cross-app readiness/publication guards and the native
+  self-test passed. Query tabs and local output definitions survived reopening.
+  [Clean-source evidence](evidence/workbench-clean-checkout.json) records the
+  exact `bd7b1ae` archive, locked npm installation and build; it excludes the
+  workstation's then-uncommitted navigation edits. System PDF output was not
+  qualified.
+- **November 1 interaction revision, `7dff389`:** 42 frontend, seven core unit and
+  thirteen Lance integration tests, HTTP smoke with unchanged source checksums,
+  clean-archive npm/build checks and the native self-test passed. See
+  [interaction evidence](evidence/graph-interaction-qualification.json).
+  Expanded-group drag follow-ups passed 44 frontend tests and native repeated
+  drag/pin-release checks; see the [released-group view](evidence/group-drag-after.png).
+- **November 1 parameter experiment:** the unchanged TestQuery and eight seeded
+  queries exercised bound text, exact JSON IDs/maps, nulls, booleans and pagination.
+  [Parameter evidence](evidence/query-parameter-qualification.json) records the
+  historical local engine override and platform limits. It is not an instruction
+  to restore that override in a normal build.
+
+The [October 31 installer attempt](https://github.com/hyperdimensionalcomputingai/tauri-graph-ui/actions/runs/41249163370)
+failed before build steps because of GitHub billing/spending restrictions. That is
+historical evidence, not a current account-status check or installer success.
+Physical Windows/Linux and Intel macOS interaction, broad capacity, hard memory
+quotas and system PDF output remain outside these recorded checks. Publisher
+signing follows the unsigned internal-build policy above.

@@ -13,7 +13,6 @@ import {
 import {
   validateFormDefinition,
   formFields,
-  parameterNames,
   checkedParameters,
 } from "./saved-query-forms";
 import type { QueryParameters, SavedQuery } from "./types";

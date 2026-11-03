@@ -406,7 +406,7 @@ hosts at the same directory to share projects and preferences.
 | Old UI remains after an update | Quit completely and reopen the intended installed app or development shortcut. |
 
 Source data stays read-only throughout these actions. Platform and qualification
-limits are recorded in the [development status](docs/development-plan.md).
+limits are recorded in the [installation and qualification records](docs/installation.md).
 
 ## Local query and exploration tools
 

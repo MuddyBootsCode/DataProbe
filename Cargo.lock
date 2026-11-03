@@ -2807,7 +2807,6 @@ dependencies = [
  "anyhow",
  "axum",
  "explorer-core",
- "serde",
  "serde_json",
  "tokio",
  "tower-http",

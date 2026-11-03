@@ -1,4 +1,4 @@
-import type { Entity, ExpansionPattern, Mapping, Source } from "./types";
+import type { Entity, ExpansionPattern, Mapping } from "./types";
 export interface PropertyRule {
   field: string;
   operator: "equals" | "contains" | "greater" | "less" | "null";
