@@ -227,6 +227,10 @@ CASE WHEN n.age < 30 THEN 'Under 30'
      ELSE '60 and over' END
 ```
 
+The expression must use existing physical fields listed in the dialog. The
+research demo has `n.research.publications`, but no `n.age`; the interaction demo
+has `n.age`. No schema edit is needed to create a virtual property.
+
 Click **Refresh visual properties on loaded nodes**. Successful values appear in
 the inspector as **Virtual value** and can drive grouping or label templates.
 Use `toUpper(n.name)` or `toString(n.age)` for other supported scalar examples.

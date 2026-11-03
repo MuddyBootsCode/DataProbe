@@ -1,6 +1,14 @@
 import { useEffect, useState } from "react";
-import type { Source } from "./types";
+import type { Field, Source } from "./types";
 import { emptyVisual, type VisualSettings } from "./graph-interactions";
+
+/** Show nested physical paths exactly as expressions must reference them. */
+function fieldPaths(fields: Field[], prefix = "n"): string[] {
+  return fields.flatMap((field) => {
+    const path = `${prefix}.${field.name}`;
+    return [path, ...fieldPaths(field.children, path)];
+  });
+}
 /** Visual groups and scalar projections are local interpretation metadata, separate from graph mappings. */
 export function VisualPanel({
   source,
@@ -23,10 +31,8 @@ export function VisualPanel({
   const [label, setLabel] = useState(source.mapping?.nodes[0]?.label || ""),
     [property, setProperty] = useState(""),
     [value, setValue] = useState(""),
-    [name, setName] = useState("age_bin"),
-    [expression, setExpression] = useState(
-      "CASE WHEN n.age < 30 THEN 'Under 30' ELSE '30 and over' END",
-    );
+    [name, setName] = useState(""),
+    [expression, setExpression] = useState("");
   const table = source.tables.find(
     (t) =>
       t.name === source.mapping?.nodes.find((n) => n.label === label)?.table,
@@ -128,7 +134,11 @@ export function VisualPanel({
       <h3>Virtual properties</h3>
       <label>
         Property name
-        <input value={name} onChange={(e) => setName(e.target.value)} />
+        <input
+          value={name}
+          placeholder="e.g. age_bin"
+          onChange={(e) => setName(e.target.value)}
+        />
       </label>
       <label>
         Cypher expression
@@ -139,7 +149,13 @@ export function VisualPanel({
         />
       </label>
       <p>
-        Example:{" "}
+        Available source fields for {label}:{" "}
+        <code>{fieldPaths(table?.fields || []).join(", ")}</code>. Only existing
+        source fields can be used; virtual properties do not add fields to the
+        schema.
+      </p>
+      <p>
+        Age example (requires <code>n.age</code> in the source):{" "}
         <code>
           CASE WHEN n.age &lt; 30 THEN 'Under 30' ELSE '30 and over' END
         </code>

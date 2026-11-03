@@ -654,7 +654,11 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
     sourceRef.current = next;
     setSource(next);
     setExpandedGroups([]);
-    setVisualValues({});
+    if (
+      JSON.stringify(current.workspace.visual?.properties || []) !==
+      JSON.stringify(visual.properties)
+    )
+      setVisualValues({});
     if (current.project) scheduleSave("visual", "preferences", { visual });
   }
   async function applyVisual() {
@@ -1073,10 +1077,7 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
           current?.kind === "entity" && current.entity.id === value.id
             ? {
                 kind: "entity",
-                entity: {
-                  ...value,
-                  properties: { ...value.properties, ...entity.properties },
-                },
+                entity: value,
               }
             : current,
         );
@@ -1919,7 +1920,11 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
                   </div>
                 </>
               ) : selection.kind === "entity" ? (
-                <EntityInspector source={effective} entity={selection.entity} />
+                <EntityInspector
+                  source={effective}
+                  entity={selection.entity}
+                  virtualValues={visualValues[selection.entity.id]}
+                />
               ) : selection.kind === "table" ? (
                 <>
                   <h2>{selection.table.name}</h2>
@@ -3314,9 +3319,11 @@ function TypeInspector({
 function EntityInspector({
   entity,
   source,
+  virtualValues,
 }: {
   entity: Entity;
   source: Source;
+  virtualValues?: Record<string, Value>;
 }) {
   const fields =
     (source.publishedTables ?? source.tables).find(
@@ -3345,22 +3352,24 @@ function EntityInspector({
         <span>ID {String(entity.key)}</span>
       </div>
       <div className="property-list">
-        {Object.entries(entity.properties).map(([key, value]) => (
-          <div className="property" key={key}>
-            <div className="property-key">
-              <strong>{key}</strong>
-              <code>
-                {source.workspace.visual?.properties.some(
-                  (p) => p.label === entity.label && p.name === key,
-                )
-                  ? "Virtual value"
-                  : (fields.find((f) => f.name === key)?.dataType ?? "Value")}
-              </code>
-              <Copy value={value} />
+        {Object.entries({ ...entity.properties, ...virtualValues }).map(
+          ([key, value]) => (
+            <div className="property" key={key}>
+              <div className="property-key">
+                <strong>{key}</strong>
+                <code>
+                  {source.workspace.visual?.properties.some(
+                    (p) => p.label === entity.label && p.name === key,
+                  )
+                    ? "Virtual value"
+                    : (fields.find((f) => f.name === key)?.dataType ?? "Value")}
+                </code>
+                <Copy value={value} />
+              </div>
+              <ValueView value={value} />
             </div>
-            <ValueView value={value} />
-          </div>
-        ))}
+          ),
+        )}
       </div>
     </>
   );
