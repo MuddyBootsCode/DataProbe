@@ -110,6 +110,48 @@ export function linkArrow(
   return null;
 }
 
+/** Include curved relationships and self-loops in the visible graph bounds. */
+export function graphBounds(
+  nodes: { x: number; y: number; radius: number }[],
+  links: {
+    source: { x?: number; y?: number };
+    target: { x?: number; y?: number };
+    controls?: number[] | null;
+  }[],
+) {
+  let left = Infinity,
+    right = -Infinity,
+    top = Infinity,
+    bottom = -Infinity;
+  const include = (x: number, y: number, radius = 0) => {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    left = Math.min(left, x - radius);
+    right = Math.max(right, x + radius);
+    top = Math.min(top, y - radius);
+    bottom = Math.max(bottom, y + radius);
+  };
+  for (const node of nodes) include(node.x, node.y, node.radius);
+  for (const { source, target, controls } of links) {
+    if (
+      source.x === undefined ||
+      source.y === undefined ||
+      target.x === undefined ||
+      target.y === undefined
+    )
+      continue;
+    for (let i = 0; i <= 64; i++) {
+      const point = linkPoint(
+        { x: source.x, y: source.y },
+        { x: target.x, y: target.y },
+        controls,
+        i / 64,
+      );
+      include(point.x, point.y);
+    }
+  }
+  return left === Infinity ? null : { left, right, top, bottom };
+}
+
 /** ForceGraph mutates nodes and links; result records remain immutable. */
 export function graphData(
   graph: Graph,

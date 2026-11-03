@@ -4,10 +4,38 @@ import {
   filterGraph,
   linkMidpoint,
   linkArrow,
+  graphBounds,
   mergeGraph,
 } from "./graph-data";
 import { entityName, typeStyle } from "./appearance";
 import type { Entity, Graph, Source } from "./types";
+
+it("fits complete relationship curves and self-loops rather than just their endpoint nodes", () => {
+  const source = { x: 0, y: 0 },
+    target = { x: 100, y: 0 };
+  expect(
+    graphBounds(
+      [
+        { ...source, radius: 10 },
+        { ...target, radius: 20 },
+      ],
+      [{ source, target, controls: [50, 200] }],
+    ),
+  ).toEqual({ left: -10, right: 120, top: -20, bottom: 100 });
+  expect(
+    graphBounds(
+      [{ ...source, radius: 10 }],
+      [{ source, target: source, controls: [120, -200, 120, -200] }],
+    ),
+  ).toEqual({ left: -10, right: 90, top: -150, bottom: 10 });
+  expect(graphBounds([{ ...target, radius: 24 }], [])).toEqual({
+    left: 76,
+    right: 124,
+    top: -24,
+    bottom: 24,
+  });
+  expect(graphBounds([], [])).toBeNull();
+});
 
 it("places arrow tips on the target boundary for straight, curved and looping relationships", () => {
   const a = { x: 0, y: 0 },

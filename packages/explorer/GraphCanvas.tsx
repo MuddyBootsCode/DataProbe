@@ -8,7 +8,7 @@ import type {
 import type { Entity, Graph, Source } from "./types";
 import { displayLabel, entityName, iconFor, typeStyle } from "./appearance";
 import { forceCollide } from "d3-force-3d";
-import { graphData, linkMidpoint, linkArrow } from "./graph-data";
+import { graphData, linkMidpoint, linkArrow, graphBounds } from "./graph-data";
 import { layouts, layoutPositions, graphScope } from "./layouts";
 import type { Layout } from "./layouts";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
@@ -272,6 +272,39 @@ export function GraphCanvas({
           link: "#3A3A45",
           linkText: "#9C9BA8",
         };
+  function nodeRadius(node: Node) {
+    return node.group?.expanded
+      ? groupRadius(node.group.members.length)
+      : typeStyle(styleRef.current, node.label).size;
+  }
+  function fitGraph(duration = 0) {
+    const bounds = graphBounds(
+      (data.nodes as Node[]).map((node) => ({
+        x: node.x ?? NaN,
+        y: node.y ?? NaN,
+        radius: nodeRadius(node),
+      })),
+      (data.links as Link[]).map((link) => ({
+        source: link.source as Node,
+        target: link.target as Node,
+        controls: link.__controlPoints,
+      })),
+    );
+    if (!bounds) return;
+    api.current?.centerAt(
+      (bounds.left + bounds.right) / 2,
+      (bounds.top + bounds.bottom) / 2,
+      duration,
+    );
+    api.current?.zoom(
+      Math.min(
+        Math.max(1, size.width - 140) / Math.max(1, bounds.right - bounds.left),
+        Math.max(1, size.height - 140) /
+          Math.max(1, bounds.bottom - bounds.top),
+      ),
+      duration,
+    );
+  }
   useEffect(() => {
     dragged.current = false;
     const observer = new ResizeObserver(([entry]) =>
@@ -285,7 +318,7 @@ export function GraphCanvas({
   }, []);
   useEffect(() => {
     initiallyFitted.current = false;
-    const frame = requestAnimationFrame(() => api.current?.zoomToFit(0, 70));
+    const frame = requestAnimationFrame(() => fitGraph());
     return () => cancelAnimationFrame(frame);
   }, [data, size.width, size.height, reduced]);
   useEffect(() => {
@@ -499,11 +532,7 @@ export function GraphCanvas({
                 : `${n.label}: ${n.schemaCount.toLocaleString()} nodes`
               : entityName(n, source)
           }
-          nodeVal={(n) =>
-            (n.group?.expanded
-              ? groupRadius(n.group.members.length)
-              : typeStyle(source, n.label).size) ** 2
-          }
+          nodeVal={(n) => nodeRadius(n) ** 2}
           onNodeRightClick={openMenu}
           onBackgroundRightClick={(event) => openMenu(undefined, event)}
           onBackgroundClick={clearStage}
@@ -576,12 +605,12 @@ export function GraphCanvas({
               !initiallyFitted.current &&
               performance.now() - lastFit.current > 50
             ) {
-              api.current?.zoomToFit(0, 70);
+              fitGraph();
               lastFit.current = performance.now();
             }
           }}
           onEngineStop={() => {
-            if (!dragged.current) api.current?.zoomToFit(0, 70);
+            if (!dragged.current) fitGraph();
             initiallyFitted.current = true;
           }}
           onNodeDrag={(node) => {
@@ -662,9 +691,7 @@ export function GraphCanvas({
             const style = typeStyle(styleRef.current, n.label);
             const x = n.x ?? 0,
               y = n.y ?? 0,
-              r = n.group?.expanded
-                ? groupRadius(n.group.members.length)
-                : style.size;
+              r = nodeRadius(n);
             ctx.save();
             ctx.beginPath();
             ctx.arc(x, y, r, 0, Math.PI * 2);
@@ -768,15 +795,7 @@ export function GraphCanvas({
           nodePointerAreaPaint={(n, color, ctx) => {
             ctx.fillStyle = color;
             ctx.beginPath();
-            ctx.arc(
-              n.x ?? 0,
-              n.y ?? 0,
-              (n.group?.expanded
-                ? groupRadius(n.group.members.length)
-                : typeStyle(source, n.label).size) + 3,
-              0,
-              2 * Math.PI,
-            );
+            ctx.arc(n.x ?? 0, n.y ?? 0, nodeRadius(n) + 3, 0, 2 * Math.PI);
             ctx.fill();
           }}
           linkCanvasObjectMode={() => "after"}
@@ -784,9 +803,7 @@ export function GraphCanvas({
             const a = l.source as Node,
               b = l.target as Node;
             if (a.x === undefined || b.x === undefined) return;
-            const radius = b.group?.expanded
-              ? groupRadius(b.group.members.length)
-              : typeStyle(styleRef.current, b.label).size;
+            const radius = nodeRadius(b);
             const arrow = linkArrow(
               { x: a.x, y: a.y ?? 0 },
               { x: b.x, y: b.y ?? 0 },
@@ -1012,7 +1029,7 @@ export function GraphCanvas({
           className="zoom-group-start"
           title="Fit graph"
           aria-label="Fit graph"
-          onClick={() => api.current?.zoomToFit(reduced ? 0 : 300, 70)}
+          onClick={() => fitGraph(reduced ? 0 : 300)}
         >
           ⌖
         </button>
