@@ -2,7 +2,8 @@
 
 Probe browses local Lance tables, displays mapped graphs and runs read-only
 Cypher queries. It saves projects, graph mappings and presentation settings outside
-your source data. Bind integration is optional.
+your source data. Queries run on [lance-csr](https://lance-csr.hdclabs.ai/), the
+same engine you use from Python and Rust. Bind integration is optional.
 
 ## Start the application
 
@@ -60,6 +61,9 @@ Lance data for Probe.
 Without a graph mapping, tables, row counts, versions, Arrow types, nullability
 and nested fields are still available. No ETL service is needed for this mode.
 
+Probe reopens the last dataset or project when it starts. It doesn't rerun the
+query; press **Run query** when you're ready.
+
 ## Configure a graph mapping
 
 A graph mapping identifies node tables/keys and relationship tables/keys with
@@ -111,8 +115,9 @@ Several projects can use the same data with different presentation settings.
 
 In **Schema**, select a type and open **Appearance** to change its icon, color,
 radius and display-name property. Changes preview immediately and save for that
-project. **Settings** controls Light/Dark theme, displayed node limit and Force
-layout distance. The layout control offers Force, Tree, Sequence and Chord in
+project. The sun/moon button in the top bar switches Light and Dark. **Settings**
+holds Appearance, Limits (displayed node limit and Force layout distance), Graph
+styles, Connections and **About Probe** (version and links). The layout control offers Force, Tree, Sequence and Chord in
 Schema and Explore. Sequence layout follows result order, not time.
 
 ## Named graph styles
@@ -155,7 +160,10 @@ row's number to inspect all fields. **Back to graph** restores the graph view.
 dataset, query text and query results. **Undo view** restores the cleared view.
 
 The Cypher editor supports autocomplete, highlighting, **Run**, **Cancel** and
-Cmd/Ctrl+Enter. Use the labels and properties shown in your mapping. For the
+Cmd/Ctrl+Enter. Use the labels and properties shown in your mapping. The info icon
+next to the query status summarizes Probe's Cypher limits and links to the
+[lance-csr Cypher guide](https://lance-csr.hdclabs.ai/). When an error has more
+technical detail, open **Details** under the message. For the
 example mapping:
 
 ```cypher
@@ -175,7 +183,9 @@ restores its query but waits for an explicit Run. Use **Saved queries** to name,
 load, run, rename or delete queries within a project.
 
 **Query Builder** opens from the graph toolbar or a selected graph/schema element.
-Select a pattern node, add a schema-valid relationship, choose direction and add
+Opened with a node selected, the pattern starts from that node, shown on the start
+card as, for example, **Person · Ada Lovelace**; choose **×** on the card to match
+every node of that type instead. Select a pattern node, add a schema-valid relationship, choose direction and add
 property filters. Pan/zoom the pattern canvas to inspect longer paths or branches.
 **Generate Cypher** shows the parameterized query; **Generate preview** runs a
 bounded preview. **Stage selected** adds one preview element with its required
@@ -201,7 +211,9 @@ Right-click an individual node to open its circular menu. **Expand** loads up to
 records introduced by that expansion while preserving original/shared records.
 Double-click performs the same toggle. **Reveal links** restores hidden matching
 records and reads bounded direct connections; it does not promise every database
-relationship for large degrees. Normal display budgets still apply.
+relationship for large degrees. Normal display budgets still apply. When Expand
+finds nothing that isn't already on screen, the status line says **No new
+connections for …**.
 
 **Pin / Unpin** holds a position. **Dismiss** removes a node and its incident
 relationships from this view only. **Undo** reverses the most recent view action;
@@ -217,8 +229,9 @@ collapses expanded groups. No action in this section deletes database data.
 
 ## Grouping and virtual properties
 
-Open **Local tools → Grouping & virtual properties**. Choose a mapped node type,
-a property and a value (for example `Vehicle.make` = `Toyota`), then add the group.
+Open **Tools → Grouping & virtual properties**. Choose a mapped node type,
+a property and a value (for example `Vehicle.make` = `Toyota`), then choose **Add group**.
+The info icons beside each heading list the grouping and evaluation rules.
 A group has its type's icon and a badge counting matching **loaded** instances.
 Double-click it to expose instance nodes inside a translucent container. Children
 remain selectable, inspectable and eligible for their own context menus. Drag
@@ -352,7 +365,7 @@ The editor must have focus. **Mod** means Command on macOS and Ctrl elsewhere.
 
 First publish a project in Bind. Then, in Probe:
 
-1. Open **Projects → Link Bind project** and choose **Discover / Refresh**.
+1. Open **Projects → Link Bind project…** and choose **Discover / Refresh**.
 2. Select the installation and choose **Connect**. Probe shows a four-digit
    code; Bind asks whether to allow Probe and shows the same code. Approve it
    in Bind only if the codes match. Probe stores the read-only credential in the
@@ -368,7 +381,8 @@ After a successful publication, Bind's **Open in Probe** opens the linked Probe
 project, or links a new one. On desktop it uses `probe://` links; a browser
 session uses `http://127.0.0.1:3917/?bindInstallation=…&bindProject=…`. When
 Probe isn't connected to that installation yet, it opens Bind connections with
-the installation selected so you can choose **Connect**.
+the installation selected so you can choose **Connect**. On macOS the `probe://`
+link works once the installed Probe app has been opened at least once.
 
 A linked project shows its publication in the title bar (`· Bind 5579ac60`).
 When Bind has a newer publication, **Refresh publication** appears beside it.
@@ -438,11 +452,9 @@ limits are recorded in the [installation and qualification records](docs/install
 
 ## Local query and exploration tools
 
-The two applications are independent local-first open source tools. Enterprise
-products are separate applications; this app has no Enterprise gates or
-hosted collaboration.
+Each item in the **Tools** menu carries a one-line description of what it does.
 
-After opening a source, **Local tools → Check data access** reads its exact pinned
+After opening a source, **Tools → Check data access** reads its exact pinned
 Lance versions, counts and physical Arrow fields. Graph mapping is a separate
 interpretation layer; linked mappings come from the Bind publication and remain
 read-only. No mapping still permits table/schema browsing. **Review publication
@@ -452,7 +464,7 @@ reviewed publication** is explicit and refuses an intervening publication change
 Offline cached publications remain readable. Comparison is limited to 256 changed
 fields; it is not a full record diff.
 
-**Local tools → Query sessions** keeps up to 20 named editor tabs and the last 100
+**Tools → Query sessions** keeps up to 20 named editor tabs and the last 100
 bounded execution definitions/diagnostics. Loading a tab/history entry does not
 run it. **Format** changes query layout while preserving literals and comments.
 History records the submitted query/typed parameters, source/publication identity,
@@ -461,18 +473,18 @@ History yields space to user-authored definitions within the 1 MiB workbench lim
 The current engine does not expose execution plans/operator timings. Existing
 read-only query validation, 10-second deadline and one-active-query guard still apply.
 
-**Find in loaded graph** and **Loaded property conditions** filter only already
-loaded records; they do not scan the dataset. Conditions support equality,
+**Find in loaded records** and the property conditions under **Filters** (its badge
+counts active conditions) filter only already loaded records; they do not scan the dataset. Conditions support equality,
 substring, numeric comparison and null checks, including exact integer comparison
 beyond JavaScript's safe range. Matching relationships keep their endpoints.
 Ctrl/Command/Shift-click selects multiple nodes; hide selections or restore them.
-Dragging pins a node; **Release pins** frees positions. **Undo view / Redo view**
+Dragging pins a node; **Release all pins** frees positions. The undo and redo arrows (**Undo view** / **Redo view**)
 retain ten exploration states in the current session. A selected node's inspector
 can fetch neighbors by declared relationship type/direction and a bounded optional
 property condition through the existing read-only query compiler. Preview first,
 then explicitly add returned neighbors under the existing graph budget.
 
-**Local tools → Kept explorations** saves a named view with query/typed parameters,
+**Tools → Kept explorations** saves a named view with query/typed parameters,
 filters, positions, selection, layout, appearance, node limit and exact source/
 publication identity. Restore does not execute the query or open a different
 publication. Missing loaded selections are reported. Up to 50 view definitions are
@@ -487,7 +499,7 @@ source data or query result rows.
    retain it through **Saved queries**. For example, save
    `MATCH (n:Person) RETURN n.name AS name LIMIT 10` as `People` and
    `MATCH (n:Person) RETURN count(n) AS people` as `People count`.
-2. Open **Local tools → Output documents** and create a named document.
+2. Open **Tools → Output documents** and create a named document.
 3. Add a Record table using `People`, a Number using `People count`, and a Written
    note explaining the dataset. Connection picture accepts typed graph queries;
    Category bars uses the first two returned columns as category and numeric value.
@@ -513,7 +525,7 @@ PDF behavior depends on the platform print service and needs platform qualificat
 
 ## Ask Bind to make a reviewed change
 
-On a linked, following publication, **Local tools → Prepare local edit** exports an
+On a linked, following publication, **Tools → Prepare local edit** exports an
 `hdc-local-edit` version 1 JSON file for mapping edits or a selected record's scalar
 correction. The file includes exact installation/project/publication UUIDs and
 string keys; it has no credentials and does not grant write authority. Import it

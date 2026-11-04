@@ -38,7 +38,7 @@ across node types. The demo also includes Unicode and an exact Int64 external ID
    Parameter syntax and prompt guidance are behind the saved-query editor's
    **Parameter instructions** info icon.
 5. Run the stage query **All demo connections** to reload the complete graph.
-   Open **Local tools → Grouping & virtual properties** and refresh. All six people
+   Open **Tools → Grouping & virtual properties** and refresh. All six people
    acquire a runtime `age_bin`: Under 30 (3), 30 to 59 (2), 60 and over (1).
    Inspect a person to see its Virtual value. Group Person.age_bin = Under 30 to
    practice grouping calculated values. These values require refreshing after a
