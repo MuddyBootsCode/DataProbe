@@ -21,6 +21,7 @@ def environment():
     for key, value in os.environ.items():
         if key.startswith('PROBE_'):
             env['GRAPH_EXPLORER_' + key[len('PROBE_'):]] = value
+            env.pop(key, None)
     if sys.platform == 'darwin':
         env.setdefault('MACOSX_DEPLOYMENT_TARGET', '11.0')
     if not shutil.which('cargo'):
