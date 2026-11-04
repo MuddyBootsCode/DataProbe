@@ -485,9 +485,7 @@ async fn pinned(table: &Table) -> Result<EngineSource> {
 
 /// An engine over the session's pinned tables, reading Lance lazily.
 ///
-/// The CSR is loaded from `<table>.lance/_lance_csr/<version>.arrow` when the user or an
-/// earlier engine stored one, and built and stored there otherwise. It is a side file, not a
-/// new Lance version.
+/// CSR adjacencies stay in memory so browsing never changes the source dataset.
 pub async fn engine(source: &Source) -> Result<CypherEngine> {
     let mapping = source.mapping.as_ref().context("Graph mapping missing")?;
     let mut config = GraphConfig::builder();
@@ -516,7 +514,8 @@ pub async fn engine(source: &Source) -> Result<CypherEngine> {
     }
     let options = EngineOptions {
         use_csr: true,
-        persist_csr: true,
+        // 0.7.1 couples loading and writing stored CSR files; Probe must remain read-only.
+        persist_csr: false,
         ..Default::default()
     };
     Ok(CypherEngine::with_options(config.build()?, sources, options).await?)

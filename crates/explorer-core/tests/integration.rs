@@ -108,6 +108,9 @@ async fn real_lance_identity_schema_and_read_only_queries() -> anyhow::Result<()
     let demo = root.join("demo");
     let config = root.join("config");
     fixture::generate(&demo).await?;
+    let existing_index = demo.join("authored.lance/_lance_csr/1.arrow");
+    std::fs::create_dir_all(existing_index.parent().unwrap())?;
+    std::fs::write(&existing_index, b"unrecognized source index")?;
     let opened = source::open(&root, &demo, &config).await?;
     assert_eq!(opened.tables.len(), 6);
     assert!(opened.tables.iter().all(|t| t.version == 1));
@@ -225,8 +228,8 @@ async fn real_lance_identity_schema_and_read_only_queries() -> anyhow::Result<()
     .contains("Multiple UNWIND"));
     let after = source::open(&root, &demo, &config).await?;
     assert!(after.tables.iter().all(|t| t.version == 1));
-    // Queries store the CSR beside the data, without committing a new Lance version.
-    assert!(demo.join("knows.lance/_lance_csr/1.arrow").is_file());
+    assert!(!demo.join("knows.lance/_lance_csr").exists());
+    assert_eq!(std::fs::read(existing_index)?, b"unrecognized source index");
     assert!(source::open(&demo, &root, &config).await.is_err());
     Ok(())
 }

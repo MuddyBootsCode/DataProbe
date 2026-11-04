@@ -172,7 +172,7 @@ To explore a graph, put a version-1 `probe.json` descriptor next to its tables (
 
 Every node type needs a non-null unique key; every relationship type needs its own non-null unique key and compatible mapped endpoints. Each table has one graph role in this release. Duplicate keys, dangling endpoints, case-colliding names and missing columns fail validation. Labels must be ASCII identifiers. Properties may contain nested structs/lists, nulls and wide integers; 64-bit integers and decimals travel as exact strings with their Arrow types.
 
-This descriptor establishes a **graph mapping**, not a persisted CSR index. Sessions currently query bounded Arrow snapshots using joins; the app never builds a durable index or rewrites source schemas/data. Each table is pinned to its opened version. Reopening the source is the explicit refresh operation; the version set is not a cross-table transaction.
+This descriptor establishes a **graph mapping**, not a persisted CSR index. Sessions query pinned Lance tables on demand and build graph indexes in memory; the app never builds a durable index or rewrites source schemas/data. Each table is pinned to its opened version. Reopening the source is the explicit refresh operation; the version set is not a cross-table transaction.
 
 ## Exploration and Cypher
 
@@ -222,7 +222,7 @@ Nodes, relationships, named paths and relationship lists retain their graph iden
 ## Limits
 
 - Graph opening: at most 64 discovered tables. There is no cap on table size: Lance tables are read on demand, so only what is displayed is loaded.
-- Graph acceleration: opening a graph builds its CSR in the background and stores it at `<table>.lance/_lance_csr/<version>.arrow`, or loads one already stored there. This is a side file, not a new table version. Only relationship types with integer endpoint keys get a CSR; others run as joins.
+- Graph acceleration: integer endpoint keys use an in-memory CSR; other relationships use joins. Probe neither loads nor writes persistent CSR files because lance-csr 0.7.1 couples loading with permission to write them. Bind can still prebuild those files for other engine clients. A separate read-only loading option is needed before Probe can consume them safely.
 - Samples and query graphs: at most the configured node limit (default 500, maximum 5,000) and twice as many edges. These are display bounds, not measured capacity claims. Partial displays are labeled.
 - Query results: 5,000 retained rows, 100 rows per page, a conservative 5 MiB row budget, and a 10 MiB total worker-response cap. Paging reads retained results rather than rerunning the query.
 - One active query per host session; queries have no time limit, and Cancel kills the query's disposable worker process. This isolates query failures but is **not a hard per-process RSS limit**. Rich paths can materialize their bounded source inventory, and blocking operators can use additional memory.
@@ -236,7 +236,7 @@ The browser service binds only to loopback, validates host/origin and uses an in
 
 `packages/explorer` contains the shared React application and provider contract with no Tauri imports. `apps/web` supplies HTTP access; `apps/desktop` supplies native IPC and dialog access. `explorer-core` owns schema, mapping, identity, queries and atomic workspace persistence. `explorer-server` is a thin loopback/static-assets host. Query workers use the same core in both executables.
 
-The `lance-csr` engine revision is pinned in `crates/explorer-core/Cargo.toml` and `Cargo.lock`. The pin is on lance-csr's `codex/bound-string-predicates` branch, which carries two fixes not yet in a release (anonymous relationship patterns such as `MATCH (a)-[]-(b)`, and bound string predicates); move to a release once both land. Commit both lockfiles when changing dependencies; the Xet transport family is pinned in Cargo.lock to a release compatible with Rust 1.94.
+The `lance-csr` engine is pinned to the crates.io 0.7.1 release in `crates/explorer-core/Cargo.toml` and `Cargo.lock`. It supports anonymous relationship patterns and bound string predicates without a sibling checkout or local override. Commit dependency lockfiles when changing the engine.
 
 See the [usage guide](USAGE.md), [installation and qualification records](docs/installation.md), and the internal tracking issue for scope and remaining qualification work.
 
