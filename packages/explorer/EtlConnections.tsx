@@ -25,7 +25,7 @@ interface Discovery {
   diagnostics: { path: string; error: string }[];
 }
 
-/** Discovery is explicit and refreshable, including when ETL was installed after this window opened. */
+/** Discovery is explicit and refreshable, including when Bind was installed after this window opened. */
 export function EtlConnections({
   provider,
   source,
@@ -207,7 +207,7 @@ export function EtlConnections({
                 const dataRoot = root || (await provider.chooseSource?.());
                 if (!dataRoot)
                   throw new Error(
-                    "Choose the managed ETL data directory before importing an offline publication",
+                    "Choose the managed Bind data directory before importing an offline publication",
                   );
                 await onAction("etl-link", {
                   installationId: document.installationId,
@@ -247,7 +247,7 @@ export function EtlConnections({
             />
           </label>
           <label className="field-label">
-            ETL data directory
+            Bind data directory
             <input value={root} onChange={(e) => setRoot(e.target.value)} />
           </label>
           {provider.chooseSource && (
@@ -482,7 +482,7 @@ export function EtlConnections({
       {link && (
         <div className="etl-current">
           <strong>
-            {link.follow ? "Current ETL link" : "Unlinked pinned snapshot"}
+            {link.follow ? "Current Bind link" : "Unlinked pinned snapshot"}
           </strong>
           <p className="small muted">
             Project {link.projectId} · publication {link.publicationId}

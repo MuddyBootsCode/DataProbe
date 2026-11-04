@@ -59,7 +59,7 @@ are not standalone Probe sources. Bind can read S3 inputs and publish local
 Lance data for Probe.
 
 Without a graph mapping, tables, row counts, versions, Arrow types, nullability
-and nested fields are still available. No ETL service is needed for this mode.
+and nested fields are still available. No Bind service is needed for this mode.
 
 Probe reopens the last dataset or project when it starts. It doesn't rerun the
 query; press **Run query** when you're ready.
@@ -196,7 +196,7 @@ the editor or saved with their bound filter values.
 Counts distinguish full source metadata from displayed samples. The default graph
 limit is 500 nodes, configurable from 1 to 5,000; graph views allow at most twice
 as many edges. Graph size itself is not capped: tables are read on demand. Queries retain at most 5,000 rows, page 100 rows at a time,
-and run until they finish or you cancel them; the editor shows the elapsed time. Partial graphs and ETL samples are labeled;
+and run until they finish or you cancel them; the editor shows the elapsed time. Partial graphs and Bind samples are labeled;
 these display/query limits are not a hard process-memory quota. See the
 [full limits](README.md#limits) before opening larger datasets.
 
@@ -427,7 +427,7 @@ query totals.
 **Settings → Export project JSON** saves configuration without source rows,
 credentials or query results. **Import project JSON** in Projects or Settings
 previews the file and creates a separately named project; reconnect the source if
-its path changed. ETL links include a machine-local manifest-cache path: on a new
+its path changed. Bind links include a machine-local manifest-cache path: on a new
 workstation, import the publication manifest with its local data root instead.
 
 Back up source data separately from the workspace. See
@@ -439,7 +439,7 @@ hosts at the same directory to share projects and preferences.
 |---|---|
 | Source path rejected | Select an existing supported source under the configured host data root. |
 | Tables appear but no graph | Import/edit and validate a graph mapping in Schema. |
-| Source is too large | Use a prepared smaller dataset or a linked ETL publication with a bounded sample. |
+| Source is too large | Use a prepared smaller dataset or a linked Bind publication with a bounded sample. |
 | Query fails or times out | Inspect the visible error, add filters/limits and check supported query shapes. Multiple UNWIND clauses are rejected. |
 | Graph has fewer nodes than expected | Check the sample/scope label and node limit; re-sample or rerun after raising the limit. |
 | Bind is absent or offline | Check its backend and registry directory, then Discover / Refresh. A cached linked publication can still open offline. |
@@ -512,7 +512,7 @@ source data or query result rows.
 
 Output previews show at most 100 rows/query and endpoint-valid illustrations of
 at most 100 nodes; category bars show at most 30 categories. Aggregate counts may
-cover the query's pinned input, which can itself be an ETL sample. HTML records
+cover the query's pinned input, which can itself be a Bind sample. HTML records
 scope, query definitions, actual typed parameters, execution times/IDs, table
 versions/counts and publication identity. Graph SVG uses a deterministic layout,
 not a pixel capture of the interactive canvas. Exported HTML is self-contained,

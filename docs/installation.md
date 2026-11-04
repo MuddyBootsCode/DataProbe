@@ -45,11 +45,20 @@ On Windows, compare `Get-FileHash .\<download>.exe -Algorithm SHA256` with the
 matching entry in `SHA256SUMS.txt`. **Checksums detect changed downloads; they do
 not establish a verified publisher.**
 
-Probe needs no Docker, Python, Rust, Node, ETL application or sibling
+Probe needs no Docker, Python, Rust, Node, Bind application or sibling
 checkout at runtime. Select an existing local Lance source or create the included
-synthetic demo. ETL discovery/linking remains optional. The Windows installer can
+synthetic demo. Bind discovery/linking remains optional. The Windows installer can
 download Microsoft's WebView2 runtime if missing; Linux needs the distribution's
 GTK/WebKit runtime libraries.
+
+## Compatibility identifiers
+
+The application names are **Bind** and **Probe**. Existing storage directories,
+bundle and keychain identifiers, Cargo/package paths, environment aliases, wire
+formats and repository URLs retain their established identifiers for compatibility.
+These are implementation interfaces: changing them without a migration can lose
+access to projects, credentials or installation discovery. Use the documented
+`BIND_*` and `PROBE_*` settings for new configuration.
 
 ## Workspace and updates
 
@@ -61,7 +70,7 @@ Probe stores settings, projects and its demo outside the application:
 - `PROBE_CONFIG` explicitly overrides this directory in either host.
 
 Updates replace the installed application and preserve its workspace settings,
-projects and ETL links. The local Lance sources remain at their selected locations.
+projects and Bind links. The local Lance sources remain at their selected locations.
 Keep only one running copy of the app during an update. A Desktop alias must point at the installed app;
 a development shortcut into a checkout's `target/debug` is not a release install.
 

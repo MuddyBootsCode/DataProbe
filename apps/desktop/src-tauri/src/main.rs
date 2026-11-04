@@ -157,7 +157,7 @@ fn desktop_self_test() -> Result<(), Box<dyn std::error::Error>> {
     let _ = std::fs::remove_dir_all(&scratch);
     result?;
     println!(
-        "DESKTOP_SELF_TEST_OK Graph Explorer {} {}",
+        "DESKTOP_SELF_TEST_OK Probe {} {}",
         env!("CARGO_PKG_VERSION"),
         std::env::consts::ARCH
     );
@@ -229,5 +229,5 @@ fn main() {
             }
         })
         .run(tauri::generate_context!())
-        .expect("run graph explorer");
+        .expect("run Probe");
 }

@@ -54,7 +54,10 @@ pub struct Service {
 impl Service {
     /// The root is the only filesystem scope exposed to a browser host.
     pub fn new(root: PathBuf, config: PathBuf) -> Result<Self> {
-        ensure!(root.is_dir(),"Configured data root does not exist. Run just start or choose an existing GRAPH_EXPLORER_ROOT.");
+        ensure!(
+            root.is_dir(),
+            "Configured data root does not exist. Run just start or choose an existing PROBE_ROOT."
+        );
         std::fs::create_dir_all(&config)?;
         Ok(Self {
             root: root.canonicalize()?,
@@ -72,8 +75,7 @@ impl Service {
         result
     }
 
-    /// Build a newly opened graph's engine, and with it the stored CSR, off the async runtime
-    /// and with no query deadline, so queries and samples load the CSR instead of building it.
+    /// Warm the pinned engine and its in-memory CSR off the async runtime, without a query deadline.
     async fn warm(&self) {
         let mut guard = self.session.lock().await;
         let Some(session) = guard.as_mut().filter(|s| s.source.mapping.is_some()) else {
@@ -164,12 +166,12 @@ impl Service {
                 let health: Value = serde_json::from_slice(&bytes)?;
                 ensure!(
                     health["version"] == 1 && health["status"] == "ready",
-                    "Unsupported ETL service"
+                    "Unsupported Bind service"
                 );
                 let root = PathBuf::from(
                     request["dataRoot"]
                         .as_str()
-                        .context("Choose the ETL data directory")?,
+                        .context("Choose the Bind data directory")?,
                 )
                 .canonicalize()?;
                 let installation = etl::Installation {
@@ -178,10 +180,7 @@ impl Service {
                         .as_str()
                         .context("Missing installation identity")?
                         .into(),
-                    name: request["name"]
-                        .as_str()
-                        .unwrap_or("Manual HDC Ingest")
-                        .into(),
+                    name: request["name"].as_str().unwrap_or("Manual Bind").into(),
                     api_url: Some(url.trim_end_matches('/').into()),
                     temporal_ui_url: None,
                     data_root: root.to_string_lossy().into(),
@@ -293,7 +292,7 @@ impl Service {
                         let project = uuid::Uuid::parse_str(
                             request["projectId"]
                                 .as_str()
-                                .context("Choose an ETL project")?,
+                                .context("Choose a Bind project")?,
                         )?;
                         serde_json::from_value(
                             etl::get(
@@ -303,7 +302,7 @@ impl Service {
                             )
                             .await?,
                         )
-                        .context("The ETL project has no published data")?
+                        .context("The Bind project has no published data")?
                     };
                 let link = etl::cache(&self.config, &connection, &manifest)?;
                 let existing = request
@@ -371,7 +370,7 @@ impl Service {
                     .workspace
                     .etl_link
                     .as_ref()
-                    .context("Project is not ETL-linked")?;
+                    .context("Project is not Bind-linked")?;
                 ensure!(
                     link.follow,
                     "This project is an independent pinned snapshot"
@@ -695,7 +694,7 @@ impl Service {
                     && self.config.canonicalize()?.starts_with(&self.root)
                 {
                     if let Err(error) = crate::fixture::generate(&demo).await {
-                        eprintln!("Graph Explorer demo is unavailable: {error:#}");
+                        eprintln!("Probe demo is unavailable: {error:#}");
                     } else if let Ok(path) = source::contained(&self.root, &demo) {
                         entries.push(json!({"name":"demo","path":path}));
                     }
@@ -889,7 +888,7 @@ impl Service {
                         Ok(json!(session.source.workspace))
                     }
                     "mapping" => {
-                        ensure!(!session.source.workspace.etl_link.as_ref().is_some_and(|link|link.follow),"The linked schema is managed by HDC Ingest. Detach the snapshot before editing its graph mapping.");
+                        ensure!(!session.source.workspace.etl_link.as_ref().is_some_and(|link|link.follow),"The linked schema is managed by Bind. Detach the snapshot before editing its graph mapping.");
                         let mapping: Mapping = serde_json::from_value(request["mapping"].clone())?;
                         source::validate_mapping(&mapping, &session.source.tables)?;
                         let mut candidate = session.source.clone();

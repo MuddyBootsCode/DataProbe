@@ -1,7 +1,6 @@
 //! Read source metadata; graph data is read on demand through the query engine.
 use crate::{model::*, values};
 use anyhow::{ensure, Context, Result};
-use lance::dataset::Dataset;
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashSet,
@@ -101,7 +100,12 @@ pub(crate) async fn open_with_workspace(
     ensure!(!paths.is_empty(),"No .lance tables found. This release supports local Lance directories, not remote catalogs.");
     let mut tables = vec![];
     for uri in paths {
-        let dataset = Dataset::open(uri.to_str().context("Source path must be UTF-8")?).await?;
+        let dataset = lance_csr::open_lance_dataset(
+            uri.to_str().context("Source path must be UTF-8")?,
+            None,
+            &Default::default(),
+        )
+        .await?;
         let schema: arrow::datatypes::Schema = dataset.schema().into();
         let count = Some(dataset.count_rows(None).await?);
         tables.push(Table {
@@ -165,17 +169,20 @@ fn column<'a>(table: &'a Table, name: &str) -> Result<&'a Field> {
         .with_context(|| format!("{} has no column {name}", table.name))
 }
 
+/// lance-csr rejects nested or null-typed keys when it builds the graph; reject them at save time.
+fn key<'a>(table: &'a Table, name: &str) -> Result<&'a Field> {
+    let field = column(table, name)?;
+    ensure!(
+        field.children.is_empty() && field.data_type != "Null",
+        "Key column {}.{name} must have a scalar type, not {}",
+        table.name,
+        field.data_type
+    );
+    Ok(field)
+}
+
 pub fn validate_mapping(mapping: &Mapping, tables: &[Table]) -> Result<()> {
-    ensure!(
-        mapping.version == 1,
-        "Unsupported graph descriptor version; expected 1"
-    );
-    ensure!(!mapping.nodes.is_empty(), "Map at least one node table");
-    ensure!(
-        mapping.nodes.len() + mapping.edges.len() <= 64,
-        "At most 64 mapped types are supported"
-    );
-    let mut used = HashSet::new();
+    mapping.validate()?;
     for table in tables {
         ensure!(
             table
@@ -189,44 +196,23 @@ pub fn validate_mapping(mapping: &Mapping, tables: &[Table]) -> Result<()> {
             table.name
         );
     }
-    let mut labels = HashSet::new();
     for n in &mapping.nodes {
-        ensure!(
-            used.insert(&n.table),
-            "Each table may have only one graph role in this release"
-        );
-        identifier(&n.label)?;
-        ensure!(
-            labels.insert(n.label.to_lowercase()),
-            "Duplicate or case-colliding node label: {}",
-            n.label
-        );
         let t = tables
             .iter()
             .find(|t| t.name == n.table)
             .context("Mapped node table not found")?;
-        column(t, &n.key)?;
+        key(t, &n.key)?;
         if let Some(d) = &n.display {
             column(t, d)?;
         }
     }
-    let mut edges = HashSet::new();
     for e in &mapping.edges {
-        ensure!(
-            used.insert(&e.table),
-            "Each table may have only one graph role in this release"
-        );
-        identifier(&e.label)?;
-        ensure!(
-            !labels.contains(&e.label.to_lowercase()) && edges.insert(e.label.to_lowercase()),
-            "Node and relationship labels must be unique ignoring case"
-        );
         let t = tables
             .iter()
             .find(|t| t.name == e.table)
             .context("Mapped relationship table not found")?;
-        for key in [&e.key, &e.source, &e.target] {
-            column(t, key)?;
+        for name in [&e.key, &e.source, &e.target] {
+            key(t, name)?;
         }
         for (label, key) in [(&e.source_type, &e.source), (&e.target_type, &e.target)] {
             let n = mapping
@@ -246,18 +232,45 @@ pub fn validate_mapping(mapping: &Mapping, tables: &[Table]) -> Result<()> {
     Ok(())
 }
 
-fn identifier(name: &str) -> Result<()> {
-    ensure!(
-        !name.is_empty()
-            && name.len() <= 80
-            && name
-                .chars()
-                .enumerate()
-                .all(|(i, c)| c == '_' || c.is_ascii_alphabetic() || (i > 0 && c.is_ascii_digit())),
-        "Graph labels must be ASCII identifiers: {name}"
-    );
-    Ok(())
+#[cfg(test)]
+mod key_types {
+    use crate::model::*;
+
+    fn table(key_type: &str, children: Vec<Field>) -> Table {
+        Table {
+            name: "people".into(),
+            path: String::new(),
+            version: 1,
+            rows: None,
+            fields: vec![Field {
+                name: "id".into(),
+                data_type: key_type.into(),
+                nullable: false,
+                children,
+            }],
+        }
+    }
+
+    #[test]
+    fn nested_and_null_keys_fail_validation() {
+        let mapping = Mapping {
+            version: 1,
+            nodes: vec![NodeMapping {
+                label: "Person".into(),
+                table: "people".into(),
+                key: "id".into(),
+                display: None,
+            }],
+            edges: vec![],
+        };
+        assert!(super::validate_mapping(&mapping, &[table("Int64", vec![])]).is_ok());
+        assert!(super::validate_mapping(&mapping, &[table("Null", vec![])]).is_err());
+        let item = table("Int64", vec![]).fields.remove(0);
+        let list = table("List(Int64)", vec![item]);
+        assert!(super::validate_mapping(&mapping, &[list]).is_err());
+    }
 }
+
 #[cfg(test)]
 mod descriptor_names {
     #[test]

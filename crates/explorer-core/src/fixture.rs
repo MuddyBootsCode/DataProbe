@@ -19,6 +19,7 @@ async fn write(path: &Path, columns: Vec<(&str, ArrayRef)>) -> Result<()> {
         schema.clone(),
         columns.into_iter().map(|(_, a)| a).collect(),
     )?;
+    // shortcut: 0.8.0 has no dataset writer; replace this when lance-csr exposes one.
     Dataset::write(
         RecordBatchIterator::new(vec![Ok(batch)], schema),
         path.to_str().unwrap(),

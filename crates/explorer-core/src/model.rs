@@ -3,34 +3,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct NodeMapping {
-    pub label: String,
-    pub table: String,
-    pub key: String,
-    pub display: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct EdgeMapping {
-    pub label: String,
-    pub table: String,
-    pub key: String,
-    pub source: String,
-    pub target: String,
-    pub source_type: String,
-    pub target_type: String,
-}
-
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Mapping {
-    pub version: u32,
-    pub nodes: Vec<NodeMapping>,
-    pub edges: Vec<EdgeMapping>,
-}
+pub use lance_csr::{
+    EdgeTableMapping as EdgeMapping, GraphMapping as Mapping, NodeTableMapping as NodeMapping,
+};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

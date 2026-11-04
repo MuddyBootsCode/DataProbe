@@ -51,7 +51,7 @@ The dialog shows the resolved default registry directory. Use **Choose registry
 directory…** on desktop, or enter an absolute host path and select **Use directory**
 in either host. Probe remembers the selection in its application configuration;
 **Reset to default** restores platform discovery. A missing selected directory is
-allowed so ETL can be installed later; Probe does not create it. **Discover /
+allowed so Bind can be installed later; Probe does not create it. **Discover /
 Refresh** rereads registrations, and saved UUID connections resolve their current
 URLs from the selected directory on each integration request. Bind Settings
 provides **Copy registry directory**. Registry selection is separate from source
@@ -67,7 +67,7 @@ newer one.
 Credentials are stored in the OS credential store, separately
 from non-secret registry files. **Choose registry / publication JSON** and
 **Enter URL** provide manual fallbacks. Offline publication import asks for its
-managed host data root and needs no registered/running ETL installation.
+managed host data root and needs no registered/running Bind installation.
 
 The project catalog shows stable IDs and publication times. Link into a new
 Probe project or preserve the current project's appearance and query settings.
@@ -79,13 +79,13 @@ the pinned data and presentation settings and makes graph mappings editable.
 
 Full schemas/counts remain visible for large publications. Their bounded,
 endpoint-valid samples carry a query-scope label. Existing query budgets remain.
-Standalone sources still inspect Lance tables directly, without an ETL service;
+Standalone sources inspect Lance tables through lance-csr, without a Bind service;
 schema browsing does not require graph mappings. Existing unlinked projects load
 without migration. Linux/Windows desktop paths have not yet been exercised on
 physical hosts; the integration is qualified primarily on macOS Apple Silicon.
 
-Project exports with ETL links reference a machine-local publication cache. For
-another workstation, import the ETL publication manifest with its local managed
+Project exports with Bind links reference a machine-local publication cache. For
+another workstation, import the Bind publication manifest with its local managed
 data root rather than copying a cache path from another machine.
 
 Host prerequisites: macOS Apple Silicon, Xcode Command Line Tools, Rust 1.95 or later, Node 22 or later with npm, Python 3, `protoc`, and `just`. Tauri's [platform prerequisites](https://v2.tauri.app/start/prerequisites/) apply. Install Rust with rustup and the other command-line tools with your package manager. Startup detects an installed stable Rust toolchain even when a shell login file has omitted it from PATH.
@@ -154,7 +154,7 @@ available through Open dataset….
 
 ## Supported sources and mapping
 
-Open a single `.lance` directory for schema inspection, or a local directory whose immediate children are `.lance` table directories. Table names, versions, live row counts, Arrow property types and nested fields remain useful without a graph mapping. Counts use Lance 13 `Dataset::count_rows`, which supports metadata counting while respecting deletions. Remote stores, catalogs, nonstandard LanceDB layouts and arbitrary inferred graph relationships are outside this release.
+Open a single `.lance` directory for schema inspection, or a local directory whose immediate children are `.lance` table directories. Table names, versions, live row counts, Arrow property types and nested fields remain useful without a graph mapping. Counts use handles opened through lance-csr’s `open_lance_dataset`, with Lance 13 metadata counting that respects deletions. Remote stores, catalogs, nonstandard LanceDB layouts and arbitrary inferred graph relationships are outside this release.
 
 To explore a graph, put a version-1 `probe.json` descriptor next to its tables (the older name `graph-explorer.json` still loads), or use **Schema → Mapping** to import/edit and validate one. Importing saves application metadata outside the dataset and validates actual keys/endpoints. For example:
 
@@ -222,7 +222,7 @@ Nodes, relationships, named paths and relationship lists retain their graph iden
 ## Limits
 
 - Graph opening: at most 64 discovered tables. There is no cap on table size: Lance tables are read on demand, so only what is displayed is loaded.
-- Graph acceleration: integer endpoint keys use an in-memory CSR; other relationships use joins. Probe neither loads nor writes persistent CSR files because lance-csr 0.7.1 couples loading with permission to write them. Bind can still prebuild those files for other engine clients. A separate read-only loading option is needed before Probe can consume them safely.
+- Graph acceleration: integer endpoint keys use an in-memory CSR; other relationships use joins. Probe neither loads nor writes persistent CSR files because lance-csr 0.8.0 couples loading with permission to write them. Bind can still prebuild those files for other engine clients. A separate read-only loading option is needed before Probe can consume them safely.
 - Samples and query graphs: at most the configured node limit (default 500, maximum 5,000) and twice as many edges. These are display bounds, not measured capacity claims. Partial displays are labeled.
 - Query results: 5,000 retained rows, 100 rows per page, a conservative 5 MiB row budget, and a 10 MiB total worker-response cap. Paging reads retained results rather than rerunning the query.
 - One active query per host session; queries have no time limit, and Cancel kills the query's disposable worker process. This isolates query failures but is **not a hard per-process RSS limit**. Rich paths can materialize their bounded source inventory, and blocking operators can use additional memory.
@@ -236,10 +236,12 @@ The browser service binds only to loopback, validates host/origin and uses an in
 
 `packages/explorer` contains the shared React application and provider contract with no Tauri imports. `apps/web` supplies HTTP access; `apps/desktop` supplies native IPC and dialog access. `explorer-core` owns schema, mapping, identity, queries and atomic workspace persistence. `explorer-server` is a thin loopback/static-assets host. Query workers use the same core in both executables.
 
-The `lance-csr` engine is pinned to the crates.io 0.7.1 release in `crates/explorer-core/Cargo.toml` and `Cargo.lock`. It supports anonymous relationship patterns and bound string predicates without a sibling checkout or local override. Commit dependency lockfiles when changing the engine.
+The `lance-csr` engine is pinned to the crates.io 0.8.0 release in `crates/explorer-core/Cargo.toml` and `Cargo.lock`. It supports anonymous relationship patterns and bound string predicates without a sibling checkout or local override. Commit dependency lockfiles when changing the engine.
 
 See the [usage guide](USAGE.md), [installation and qualification records](docs/installation.md), and the internal tracking issue for scope and remaining qualification work.
 
 ---
 
 Probe is an independent, local-first open-source reader maintained by [HDC Labs](https://www.hyperdimensionalcomputing.ai). Enterprise products are developed separately; this app has no Enterprise gates or hosted collaboration.
+
+The [0.8.0 alignment review](docs/lance-csr-0.8.0-review.md) records data-access changes, validation and upstream gaps.

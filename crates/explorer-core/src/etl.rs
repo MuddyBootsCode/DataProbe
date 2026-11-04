@@ -1,4 +1,4 @@
-//! Optional local ETL discovery; standalone Lance sources never depend on this module.
+//! Optional local Bind discovery; standalone Lance sources never depend on this module.
 use crate::{model::*, source};
 use anyhow::{ensure, Context, Result};
 use reqwest::Url;
@@ -75,7 +75,7 @@ pub struct PublishedProject {
     pub sample: Option<PublishedSample>,
 }
 
-/// Use platform data locations, not the Explorer bundle's private configuration directory.
+/// Use platform data locations, not the Probe bundle's private configuration directory.
 pub fn discovery_directory() -> Result<PathBuf> {
     let base =
         dirs::data_local_dir().context("Platform application-data directory is unavailable")?;
@@ -111,15 +111,15 @@ pub fn local_url(value: &str) -> Result<Url> {
 
 impl Installation {
     pub fn validate(&self) -> Result<()> {
-        ensure!(self.version == 1, "Unsupported ETL descriptor version");
+        ensure!(self.version == 1, "Unsupported Bind descriptor version");
         uuid::Uuid::parse_str(&self.installation_id)?;
         ensure!(
             !self.name.trim().is_empty() && self.name.len() <= 120,
-            "Invalid ETL installation name"
+            "Invalid Bind installation name"
         );
         ensure!(
             Path::new(&self.data_root).is_absolute(),
-            "ETL data root must be absolute"
+            "Bind data root must be absolute"
         );
         for url in [&self.api_url, &self.temporal_ui_url].into_iter().flatten() {
             local_url(url)?;
@@ -145,13 +145,13 @@ pub(crate) async fn response_bytes(
 ) -> Result<Vec<u8>> {
     ensure!(
         response.content_length().unwrap_or(0) <= limit as u64,
-        "ETL response exceeds its size limit"
+        "Bind response exceeds its size limit"
     );
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await? {
         ensure!(
             bytes.len() + chunk.len() <= limit,
-            "ETL response exceeds its size limit"
+            "Bind response exceeds its size limit"
         );
         bytes.extend_from_slice(&chunk);
     }
@@ -164,7 +164,7 @@ pub async fn health(installation: &Installation) -> Result<Value> {
     let url = installation
         .api_url
         .as_deref()
-        .context("ETL is registered but has not started a backend")?;
+        .context("Bind is registered but has not started a backend")?;
     let response = client()?
         .get(format!("{url}/api/v1/health"))
         .send()
@@ -172,7 +172,7 @@ pub async fn health(installation: &Installation) -> Result<Value> {
         .error_for_status()?;
     ensure!(
         response.content_length().unwrap_or(0) <= 65536,
-        "Unexpected ETL health response"
+        "Unexpected Bind health response"
     );
     let bytes = response_bytes(response, 65536).await?;
     let value: Value = serde_json::from_slice(&bytes)?;
@@ -180,7 +180,7 @@ pub async fn health(installation: &Installation) -> Result<Value> {
         value["installationId"].as_str() == Some(&installation.installation_id)
             && value["version"] == 1
             && value["status"] == "ready",
-        "ETL identity or protocol mismatch"
+        "Bind identity or protocol mismatch"
     );
     Ok(value)
 }
@@ -217,7 +217,7 @@ pub fn registry_directory(config: &Path) -> Result<PathBuf> {
     Ok(directory)
 }
 
-/// A missing directory may be selected before ETL is installed; Explorer never creates it.
+/// A missing directory may be selected before Bind is installed; Probe never creates it.
 pub fn set_registry_directory(config: &Path, directory: Option<&str>) -> Result<()> {
     let directory = directory
         .map(|value| -> Result<PathBuf> {
@@ -512,16 +512,16 @@ pub async fn open_linked(config: &Path, mut workspace: Workspace) -> Result<Sour
     let link = workspace
         .etl_link
         .as_ref()
-        .context("Missing ETL link")?
+        .context("Missing Bind link")?
         .clone();
-    ensure!(link.version == 1, "Unsupported Explorer link version");
+    ensure!(link.version == 1, "Unsupported Probe link version");
     let cache_root = config
         .join("etl-publications")
         .canonicalize()
-        .context("Cached publication is missing; reconnect to ETL")?;
+        .context("Cached publication is missing; reconnect to Bind")?;
     let path = PathBuf::from(&link.manifest_path)
         .canonicalize()
-        .context("Cached publication is missing; reconnect to ETL")?;
+        .context("Cached publication is missing; reconnect to Bind")?;
     ensure!(
         path.starts_with(cache_root),
         "Publication cache escapes the application workspace"
@@ -537,7 +537,7 @@ pub async fn open_linked(config: &Path, mut workspace: Workspace) -> Result<Sour
     );
     let root = PathBuf::from(&link.data_root)
         .canonicalize()
-        .context("ETL data directory is unavailable")?;
+        .context("Bind data directory is unavailable")?;
     async fn tables(root: &Path, values: &[PublishedTable]) -> Result<Vec<Table>> {
         let mut result = Vec::new();
         for table in values {
@@ -550,11 +550,12 @@ pub async fn open_linked(config: &Path, mut workspace: Workspace) -> Result<Sour
                 "Invalid publication table path"
             );
             let path = source::contained(root, &root.join(relative))?;
-            let dataset =
-                lance::dataset::Dataset::open(path.to_str().context("Data path must be UTF-8")?)
-                    .await?
-                    .checkout_version(table.version)
-                    .await?;
+            let dataset = lance_csr::open_lance_dataset(
+                path.to_str().context("Data path must be UTF-8")?,
+                Some(table.version),
+                &Default::default(),
+            )
+            .await?;
             let schema: arrow::datatypes::Schema = dataset.schema().into();
             result.push(Table {
                 name: table.name.clone(),

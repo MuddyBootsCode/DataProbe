@@ -4796,9 +4796,9 @@ dependencies = [
 
 [[package]]
 name = "lance-csr"
-version = "0.7.1"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a09e6540a1ae55fead603d2c2a2e85f25675ae0b7279d3d560e40d39617c2bc9"
+checksum = "0d56d4f5ab48763a3cabbcea0eba3b18d4196460106c0ec4aa8917f3289a029e"
 dependencies = [
  "ahash",
  "arrow",
@@ -4812,7 +4812,6 @@ dependencies = [
  "datafusion-sql",
  "futures",
  "lance",
- "lance-csr-catalog",
  "lance-linalg",
  "lance-namespace",
  "lance-table",
@@ -4823,21 +4822,6 @@ dependencies = [
  "serde_json",
  "snafu 0.8.9",
  "tokio",
-]
-
-[[package]]
-name = "lance-csr-catalog"
-version = "0.7.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8acaac53f6e0bd2732cb9fade2989e5a454d5a6c937ed4d7b9c25181faf7893a"
-dependencies = [
- "arrow-schema",
- "async-trait",
- "datafusion",
- "lance-namespace",
- "serde",
- "serde_json",
- "snafu 0.8.9",
 ]
 
 [[package]]

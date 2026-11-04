@@ -138,7 +138,7 @@ type Selection =
   | null;
 
 /** One application owns navigation and selection for both desktop and browser hosts. */
-export function GraphExplorer({ provider }: { provider: Provider }) {
+export function ProbeApp({ provider }: { provider: Provider }) {
   const [settings, setSettings] = useState<Settings>({
       theme: "dark",
       nodeLimit: 500,

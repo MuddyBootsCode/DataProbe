@@ -1,7 +1,6 @@
 //! Local readiness and publication review do not modify source data or switch sessions.
 use crate::{etl, model::*, source};
 use anyhow::{ensure, Context, Result};
-use lance::Dataset;
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -14,16 +13,18 @@ pub async fn readiness(root: &Path, config: &Path, path: &str) -> Result<Value> 
     }
 }
 
-/// Read the exact opened versions; an offline ETL link is still a usable local publication.
+/// Read the exact opened versions; an offline Bind link is still a usable local publication.
 pub async fn inspect(source: &Source) -> Result<Value> {
     let mut steps = vec![json!({"name":"Source configuration","status":"ready"})];
     let mut tables = vec![];
     for table in &source.tables {
         let result = async {
-            let dataset = Dataset::open(&table.path)
-                .await?
-                .checkout_version(table.version)
-                .await?;
+            let dataset = lance_csr::open_lance_dataset(
+                &table.path,
+                Some(table.version),
+                &Default::default(),
+            )
+            .await?;
             let rows = dataset.count_rows(None).await?;
             anyhow::Ok(rows)
         }
@@ -34,7 +35,7 @@ pub async fn inspect(source: &Source) -> Result<Value> {
     steps.push(json!({"name":"Physical Arrow schema","status":"ready"}));
     steps.push(json!({"name":"Graph mapping fields","status":if source.mapping.is_some(){"ready"}else{"unconfigured"}}));
     Ok(
-        json!({"version":1,"ready":true,"steps":steps,"tables":tables,"mappingOrigin":if source.workspace.etl_link.as_ref().is_some_and(|l|l.follow){"Ingest publication"}else{"Local interpretation metadata"},"diagnostic":source.diagnostic,"scope":source.sample_scope.as_deref().unwrap_or("Pinned local table versions; graph-query budgets apply separately"),"publicationId":source.workspace.etl_link.as_ref().map(|l|&l.publication_id)}),
+        json!({"version":1,"ready":true,"steps":steps,"tables":tables,"mappingOrigin":if source.workspace.etl_link.as_ref().is_some_and(|l|l.follow){"Bind publication"}else{"Local interpretation metadata"},"diagnostic":source.diagnostic,"scope":source.sample_scope.as_deref().unwrap_or("Pinned local table versions; graph-query budgets apply separately"),"publicationId":source.workspace.etl_link.as_ref().map(|l|&l.publication_id)}),
     )
 }
 

@@ -3,12 +3,11 @@ use crate::{model::*, values};
 use anyhow::{bail, ensure, Context, Result};
 use arrow::datatypes::DataType;
 use futures::TryStreamExt;
-use lance::dataset::Dataset;
 use lance_csr::{
     ast::{GraphPattern, ReadingClause, ValueExpression},
     engine::EngineOptions,
     parser::parse_cypher_query,
-    CypherEngine, EngineSource, GraphConfig,
+    CypherEngine, EngineSource, GraphConfig, GraphSnapshot, PinnedTable, SqlEngine,
 };
 use serde_json::Value;
 use std::{
@@ -488,37 +487,26 @@ async fn pinned(table: &Table) -> Result<EngineSource> {
 /// CSR adjacencies stay in memory so browsing never changes the source dataset.
 pub async fn engine(source: &Source) -> Result<CypherEngine> {
     let mapping = source.mapping.as_ref().context("Graph mapping missing")?;
-    let mut config = GraphConfig::builder();
-    let mut sources = HashMap::new();
-    for n in &mapping.nodes {
-        let table = mapped_table(source, &n.table)?;
-        let props = table
-            .fields
+    let snapshot = GraphSnapshot {
+        mapping: Some(mapping.clone()),
+        tables: source
+            .tables
             .iter()
-            .filter(|f| f.name != n.key)
-            .map(|f| f.name.clone())
-            .collect();
-        config = config.with_node_mapping(
-            lance_csr::NodeMapping::new(&n.label, &n.key).with_properties(props),
-        );
-        sources.insert(n.label.to_lowercase(), pinned(table).await?);
-    }
-    for e in &mapping.edges {
-        let table = mapped_table(source, &e.table)?;
-        config = config.with_relationship_mapping(
-            lance_csr::RelationshipMapping::new(&e.label, &e.source, &e.target)
-                .with_endpoints(&e.source_type, &e.target_type)
-                .with_properties(table.fields.iter().map(|f| f.name.clone()).collect()),
-        );
-        sources.insert(e.label.to_lowercase(), pinned(table).await?);
-    }
+            .map(|table| PinnedTable {
+                name: table.name.clone(),
+                path: table.path.clone(),
+                version: table.version,
+            })
+            .collect(),
+    };
+    let (config, sources) = snapshot.open(&HashMap::new()).await?;
     let options = EngineOptions {
         use_csr: true,
-        // 0.7.1 couples loading and writing stored CSR files; Probe must remain read-only.
+        // 0.8.0 still couples loading and writing stored CSR files; browsing stays read-only.
         persist_csr: false,
         ..Default::default()
     };
-    Ok(CypherEngine::with_options(config.build()?, sources, options).await?)
+    Ok(CypherEngine::with_options(config, sources, options).await?)
 }
 
 /// Entity properties keep the table's column names and order.
@@ -716,20 +704,28 @@ async fn seed_ids(
             position -= rows;
             continue;
         }
-        let dataset = Dataset::open(&table.path)
-            .await?
-            .checkout_version(table.version)
+        let sql = SqlEngine::with_graph(
+            GraphConfig::default(),
+            HashMap::from([("seed".into(), pinned(table).await?)]),
+            EngineOptions {
+                target_partitions: Some(1),
+                ..Default::default()
+            },
+        )
+        .await?;
+        let key = n.key.replace('"', "\"\"");
+        let batch = sql
+            .execute(
+                &format!(
+                    "SELECT \"{key}\" AS seed_key FROM seed LIMIT {} OFFSET {position}",
+                    count.min(rows - position)
+                ),
+                HashMap::new(),
+            )
             .await?;
-        let mut scan = dataset.scan();
-        scan.project(&[&n.key])?;
-        scan.limit(
-            Some(count.min(rows - position) as i64),
-            Some(position as i64),
-        )?;
-        let batches: Vec<_> = scan.try_into_stream().await?.try_collect().await?;
-        let rows: Vec<_> = batches.iter().flat_map(values::rows).collect();
+        let rows = values::rows(&batch);
         let ids = (rows.iter())
-            .filter_map(|row| row.get(&n.key).filter(|k| !k.is_null()))
+            .filter_map(|row| row.get("seed_key").filter(|k| !k.is_null()))
             .map(|key| entity_id(&source.source_id, &n.label, key))
             .collect();
         return Ok((rows.len(), ids));
@@ -1022,4 +1018,70 @@ pub async fn worker_main() -> Result<()> {
     };
     std::io::stdout().write_all(&serde_json::to_vec(&envelope)?)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use arrow::array::{Int64Array, RecordBatch, RecordBatchIterator};
+    use lance::dataset::{Dataset, WriteMode, WriteParams};
+
+    #[tokio::test]
+    async fn seed_reads_pin_versions_and_quote_column_names() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        let path = root.join("people.lance");
+        let key = "Person\"ID";
+        let batch = RecordBatch::try_from_iter(vec![(
+            key,
+            std::sync::Arc::new(Int64Array::from(vec![1, 2, 3])) as arrow::array::ArrayRef,
+        )])?;
+        Dataset::write(
+            RecordBatchIterator::new([Ok(batch.clone())], batch.schema()),
+            path.to_str().unwrap(),
+            None,
+        )
+        .await?;
+        let mut source = crate::source::open(&root, &path, &root.join("config")).await?;
+        source.mapping = Some(Mapping {
+            version: 1,
+            nodes: vec![NodeMapping {
+                label: "Person".into(),
+                table: "people".into(),
+                key: key.into(),
+                display: None,
+            }],
+            edges: vec![],
+        });
+        // The newer head must not affect discovery metadata, readiness, seeding or queries.
+        Dataset::write(
+            RecordBatchIterator::new([Ok(batch.slice(0, 1))], batch.schema()),
+            path.to_str().unwrap(),
+            Some(WriteParams {
+                mode: WriteMode::Overwrite,
+                ..Default::default()
+            }),
+        )
+        .await?;
+        let readiness = crate::inspection::inspect(&source).await?;
+        assert_eq!(readiness["tables"][0]["rows"], 3);
+        let (read, ids) = seed_ids(&source, 1, 1).await?;
+        assert_eq!(read, 1);
+        assert_eq!(
+            ids,
+            vec![entity_id(
+                &source.source_id,
+                "Person",
+                &serde_json::json!("2")
+            )]
+        );
+        let graph = engine(&source).await?;
+        let count = graph
+            .execute("MATCH (n:Person) RETURN count(*) AS total", HashMap::new())
+            .await?;
+        assert_eq!(values::rows(&count)[0]["total"], "3");
+        source.tables[0].version = 99;
+        assert!(engine(&source).await.is_err());
+        Ok(())
+    }
 }

@@ -1,5 +1,5 @@
 import { createRoot } from "react-dom/client";
-import { GraphExplorer } from "../../packages/explorer/Explorer";
+import { ProbeApp } from "../../packages/explorer/Explorer";
 import { browserProvider } from "./provider";
 import "../../packages/explorer/style.css";
 async function start() {
@@ -8,7 +8,7 @@ async function start() {
       ? (await import("../desktop/provider")).nativeProvider
       : browserProvider();
   createRoot(document.getElementById("root")!).render(
-    <GraphExplorer provider={provider} />,
+    <ProbeApp provider={provider} />,
   );
 }
 void start();
