@@ -40,6 +40,17 @@ pub fn contained(root: &Path, path: &Path) -> Result<PathBuf> {
     Ok(resolved)
 }
 
+/// Mapping descriptor names, newest first; `graph-explorer.json` predates the Probe name and still loads.
+pub const DESCRIPTOR_FILES: [&str; 2] = ["probe.json", "graph-explorer.json"];
+
+/// The descriptor beside a directory of tables, if any.
+pub fn descriptor_path(directory: &Path) -> Option<PathBuf> {
+    DESCRIPTOR_FILES
+        .iter()
+        .map(|name| directory.join(name))
+        .find(|p| p.is_file())
+}
+
 pub async fn open(root: &Path, path: &Path, config: &Path) -> Result<Source> {
     open_with_workspace(root, path, config, None).await
 }
@@ -110,14 +121,18 @@ pub(crate) async fn open_with_workspace(
     let descriptor = if path.extension().is_some_and(|s| s == "lance") {
         None
     } else {
-        Some(path.join("graph-explorer.json"))
+        descriptor_path(&path)
     };
     let mut diagnostic = None;
+    let mut mapping_file = None;
     let mut mapping = workspace.mapping.clone();
     if mapping.is_none() {
-        if let Some(p) = descriptor.filter(|p| p.exists()) {
+        if let Some(p) = descriptor {
             match contained(root, &p).and_then(|p| read_json::<Mapping>(&p)) {
-                Ok(m) => mapping = Some(m),
+                Ok(m) => {
+                    mapping = Some(m);
+                    mapping_file = p.file_name().map(|n| n.to_string_lossy().into_owned());
+                }
                 Err(e) => diagnostic = Some(format!("Incompatible graph descriptor: {e}")),
             }
         }
@@ -143,6 +158,7 @@ pub(crate) async fn open_with_workspace(
         project: None,
         published_tables: None,
         sample_scope: None,
+        mapping_file,
         diagnostic,
     })
 }
@@ -411,5 +427,24 @@ pub fn sample(graph: &Graph, seed: usize, limit: usize) -> Graph {
             .collect(),
         truncated: graph.truncated || ids.len() < graph.nodes.len() || edges.len() > limit * 2,
         edges: edges.into_iter().take(limit * 2).collect(),
+    }
+}
+
+#[cfg(test)]
+mod descriptor_names {
+    #[test]
+    fn probe_json_wins_and_the_old_name_still_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(super::descriptor_path(dir.path()), None);
+        std::fs::write(dir.path().join("graph-explorer.json"), "{}").unwrap();
+        assert_eq!(
+            super::descriptor_path(dir.path()),
+            Some(dir.path().join("graph-explorer.json"))
+        );
+        std::fs::write(dir.path().join("probe.json"), "{}").unwrap();
+        assert_eq!(
+            super::descriptor_path(dir.path()),
+            Some(dir.path().join("probe.json"))
+        );
     }
 }

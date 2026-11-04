@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { Field, Source } from "./types";
 import { emptyVisual, type VisualSettings } from "./graph-interactions";
 import { ErrorText } from "./ErrorText";
+import { InfoTip } from "./InfoTip";
 
 /** Show nested physical paths exactly as expressions must reference them. */
 function fieldPaths(fields: Field[], prefix = "n"): string[] {
@@ -9,6 +10,17 @@ function fieldPaths(fields: Field[], prefix = "n"): string[] {
     const path = `${prefix}.${field.name}`;
     return [path, ...fieldPaths(field.children, path)];
   });
+}
+/** An expression example built from the selected type's own fields. */
+export function exampleExpression(fields: Field[], key?: string): string {
+  const leaves = fields.filter((f) => !f.children.length);
+  const numeric = leaves.find(
+    (f) => f.name !== key && /^(U?Int|Float|Decimal)/.test(f.dataType),
+  );
+  if (numeric)
+    return `CASE WHEN n.${numeric.name} < 30 THEN 'Under 30' ELSE '30 and over' END`;
+  const text = leaves.find((f) => /Utf8|String/.test(f.dataType));
+  return text ? `toUpper(n.${text.name})` : "";
 }
 /** Visual groups and scalar projections are local interpretation metadata, separate from graph mappings. */
 export function VisualPanel({
@@ -34,10 +46,9 @@ export function VisualPanel({
     [value, setValue] = useState(""),
     [name, setName] = useState(""),
     [expression, setExpression] = useState("");
-  const table = source.tables.find(
-    (t) =>
-      t.name === source.mapping?.nodes.find((n) => n.label === label)?.table,
-  );
+  const node = source.mapping?.nodes.find((n) => n.label === label);
+  const table = source.tables.find((t) => t.name === node?.table);
+  const example = exampleExpression(table?.fields || [], node?.key);
   return (
     <div className="visual-panel">
       {error && (
@@ -50,10 +61,8 @@ export function VisualPanel({
           Calculated virtual values for {appliedCount} loaded nodes.
         </p>
       )}
-      <p>
-        Groups operate on loaded records. Virtual properties are read-only
-        Cypher projections for loaded nodes; neither feature edits Lance data or
-        the published schema.
+      <p className="muted">
+        Both work on loaded records and never change Lance data or the schema.
       </p>
       <label>
         Node type
@@ -69,7 +78,20 @@ export function VisualPanel({
           ))}
         </select>
       </label>
-      <h3>Group matching nodes</h3>
+      <div className="parameter-help-heading">
+        <h3>Group matching nodes</h3>
+        <InfoTip label="About groups" below>
+          <strong>Groups</strong>
+          <p>
+            Double-click a group to show its members. Double-click empty group
+            fill or click the stage to collapse it.
+          </p>
+          <p>
+            Counts describe loaded members only. When rules overlap, the first
+            matching group wins. Up to ten groups save with a named project.
+          </p>
+        </InfoTip>
+      </div>
       <div className="tool-actions">
         <label>
           Property
@@ -95,7 +117,9 @@ export function VisualPanel({
           <input
             value={value}
             onChange={(e) => setValue(e.target.value)}
-            placeholder="Toyota"
+            placeholder={
+              property ? `A ${property} value` : "Choose a property first"
+            }
           />
         </label>
         <button
@@ -131,12 +155,30 @@ export function VisualPanel({
           </button>
         </div>
       ))}
-      <p>
-        Double-click a group to show its members. Double-click empty group fill
-        or click the stage to collapse it. Counts describe loaded members only.
-        First matching group takes precedence.
-      </p>
-      <h3>Virtual properties</h3>
+      <div className="parameter-help-heading">
+        <h3>Virtual properties</h3>
+        <InfoTip label="About virtual properties" below>
+          <strong>Virtual properties</strong>
+          <p>
+            One scalar Cypher expression over <code>n</code>, using physical
+            fields of {label || "the node type"}:{" "}
+            <code>{fieldPaths(table?.fields || []).join(", ") || "none"}</code>.
+            Expressions can't reference other virtual properties or add fields
+            to the schema.
+          </p>
+          {example && (
+            <p>
+              Example: <code>{example}</code>
+            </p>
+          )}
+          <p>
+            Evaluation uses the real query engine and its limits. Values are
+            transient: refresh after a new sample or query. Definitions save
+            with a named project, and label templates in Appearance can use
+            them.
+          </p>
+        </InfoTip>
+      </div>
       <label>
         Property name
         <input
@@ -149,26 +191,11 @@ export function VisualPanel({
         Cypher expression
         <textarea
           rows={4}
+          placeholder={example}
           value={expression}
           onChange={(e) => setExpression(e.target.value)}
         />
       </label>
-      <p>
-        Available source fields for {label}:{" "}
-        <code>{fieldPaths(table?.fields || []).join(", ")}</code>. Only existing
-        source fields can be used; virtual properties do not add fields to the
-        schema.
-      </p>
-      <p>
-        Age example (requires <code>n.age</code> in the source):{" "}
-        <code>
-          CASE WHEN n.age &lt; 30 THEN 'Under 30' ELSE '30 and over' END
-        </code>
-        . Use physical fields of <code>n</code>; use{" "}
-        <code>toUpper(n.name)</code> for a virtual text value. Display labels
-        support field templates in Appearance. Expressions do not reference
-        other virtual properties.
-      </p>
       <button
         disabled={
           busy ||
@@ -212,11 +239,6 @@ export function VisualPanel({
         Refresh virtual properties on loaded nodes
       </button>
       {busy && <button onClick={onCancel}>Cancel visual calculation</button>}
-      <p>
-        Evaluation uses the real isolated query engine and its existing limits.
-        Refresh after a new sample/query. Results are transient, appear in
-        inspection and can be grouped; definitions save with a named project.
-      </p>
     </div>
   );
 }

@@ -27,7 +27,37 @@ import {
   faObjectGroup,
   faUnlock,
   faLayerGroup,
+  faCircleQuestion,
 } from "@fortawesome/free-solid-svg-icons";
+
+const GESTURES_SEEN = "probe:gestures-seen";
+const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+
+function GestureList() {
+  return (
+    <ul className="gesture-list">
+      <li>
+        <kbd>Right-click</kbd> a node for actions: expand, pin, dismiss, saved
+        queries
+      </li>
+      <li>
+        <kbd>Double-click</kbd> a node to expand or collapse its neighbours
+      </li>
+      <li>
+        <kbd>Ctrl</kbd> + drag to select a rectangle of records
+      </li>
+      <li>
+        <kbd>{isMac ? "⌘" : "Ctrl"}</kbd> or <kbd>Shift</kbd> + click to add to
+        the selection
+      </li>
+      <li>Drag a node to pin it; the unlock button releases all pins</li>
+      <li>
+        In the action ring, <kbd>Arrow keys</kbd> move, <kbd>Enter</kbd> runs,{" "}
+        <kbd>Esc</kbd> closes
+      </li>
+    </ul>
+  );
+}
 
 type Node = NodeObject & ViewEntity;
 type Link = LinkObject<Node> & {
@@ -118,6 +148,13 @@ export function GraphCanvas({
   ) => void;
 }) {
   const [selectionMode, setSelectionMode] = useState(false);
+  const [gesturesSeen, setGesturesSeen] = useState(() => {
+    try {
+      return localStorage.getItem(GESTURES_SEEN) === "1";
+    } catch {
+      return true; // without storage, skip the hint rather than show it every time
+    }
+  });
   const [menu, setMenu] = useState<{
       node?: Node;
       x: number;
@@ -937,7 +974,44 @@ export function GraphCanvas({
           }
         />
       )}
+      {!schema && !gesturesSeen && graph.nodes.length > 0 && (
+        <div className="gesture-coach" role="note" aria-label="Graph gestures">
+          <GestureList />
+          <button
+            className="primary"
+            onClick={() => {
+              setGesturesSeen(true);
+              try {
+                localStorage.setItem(GESTURES_SEEN, "1");
+              } catch {
+                /* the hint simply returns next time */
+              }
+            }}
+          >
+            Got it
+          </button>
+        </div>
+      )}
       <div className="canvas-controls">
+        {!schema && (
+          <details
+            className="canvas-help"
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && event.currentTarget.open) {
+                event.currentTarget.open = false;
+                event.stopPropagation();
+              }
+            }}
+          >
+            <summary title="Graph gestures" aria-label="Graph gestures">
+              <FontAwesomeIcon icon={faCircleQuestion} />
+            </summary>
+            <div role="note" aria-label="Graph gestures">
+              <strong>Graph gestures</strong>
+              <GestureList />
+            </div>
+          </details>
+        )}
         {!schema && (
           <button
             title="Rectangle selection (Ctrl + drag)"

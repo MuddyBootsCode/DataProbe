@@ -90,6 +90,8 @@ import {
   type StoredView,
 } from "./local-work";
 import { ErrorText } from "./ErrorText";
+import { InfoTip } from "./InfoTip";
+import { graphConfigSnippet } from "./graph-config";
 
 const LAST_OPEN = "probe:last-open";
 
@@ -1686,18 +1688,50 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
                   <summary>Tools</summary>
                   <div>
                     {[
-                      ["visual", "Grouping & virtual properties"],
-                      ["readiness", "Check data access"],
-                      ["queries", "Query sessions"],
-                      ["views", "Kept explorations"],
-                      ["sheets", "Output documents"],
+                      [
+                        "visual",
+                        "Grouping & virtual properties",
+                        "Group loaded nodes; add computed values",
+                      ],
+                      [
+                        "readiness",
+                        "Check data access",
+                        "Pinned table versions, row counts and fields",
+                      ],
+                      [
+                        "queries",
+                        "Query sessions",
+                        "Named editor tabs and recent query history",
+                      ],
+                      [
+                        "views",
+                        "Kept explorations",
+                        "Save and restore a view of the graph",
+                      ],
+                      [
+                        "sheets",
+                        "Output documents",
+                        "Build a report from saved queries",
+                      ],
                       ...(source.workspace.etlLink?.follow
-                        ? [["handoff", "Prepare local edit"]]
+                        ? [
+                            [
+                              "handoff",
+                              "Prepare local edit",
+                              "Ask Bind to review a record change",
+                            ],
+                          ]
                         : []),
                       ...(source.workspace.etlLink?.follow
-                        ? [["changes", "Review publication changes"]]
+                        ? [
+                            [
+                              "changes",
+                              "Review publication changes",
+                              "Compare with Bind's latest publication",
+                            ],
+                          ]
                         : []),
-                    ].map(([mode, label]) => (
+                    ].map(([mode, label, description]) => (
                       <button
                         key={mode}
                         aria-label={label}
@@ -1714,7 +1748,10 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
                           }
                         }}
                       >
-                        {label}
+                        <span className="tool-label">{label}</span>
+                        <small className="tool-description">
+                          {description}
+                        </small>
                       </button>
                     ))}
                   </div>
@@ -2111,6 +2148,28 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
                   ? `${result.totalRows.toLocaleString()} rows · ${result.elapsedMs} ms${result.truncated ? " · truncated" : ""}`
                   : "Read-only · 10 s execution limit"}
               </span>
+              <InfoTip label="About Cypher in Probe">
+                <strong>Cypher in Probe</strong>
+                <p>
+                  Queries are read-only and stop after 10 seconds. Results keep
+                  at most 5,000 rows, shown 100 at a time.
+                </p>
+                <p>
+                  Labels, relationship types and properties come from the
+                  dataset's graph mapping (Schema → Mapping).
+                </p>
+                <p>
+                  Probe runs Cypher with lance-csr. See the{" "}
+                  <a
+                    href="https://lance-csr.hdclabs.ai/"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    lance-csr Cypher guide
+                  </a>{" "}
+                  (lance-csr.hdclabs.ai) for supported clauses.
+                </p>
+              </InfoTip>
               <button
                 className="query-secondary"
                 onClick={() => setSavedQueriesOpen(true)}
@@ -3799,9 +3858,29 @@ function MappingDialog({
     [busy, setBusy] = useState(false);
   return (
     <Modal title="Graph mapping" onClose={onClose}>
-      <p className="muted">
-        Explicitly map table keys and relationship endpoints. Validation checks
-        real source data before saving.
+      <div className="parameter-help-heading">
+        <p className="muted">
+          Explicitly map table keys and relationship endpoints. Validation
+          checks real source data before saving.
+        </p>
+        <InfoTip label="How this maps to lance-csr" below>
+          <strong>Same graph in lance-csr</strong>
+          <p>
+            Each node entry is <code>node_table(label, key)</code>; each edge is{" "}
+            <code>
+              rel_table(label, sourceType, targetType, source, target)
+            </code>
+            . lance-csr names each dataset after its label.
+          </p>
+          <pre className="mapping-snippet">
+            {graphConfigSnippet(source.mapping)}
+          </pre>
+        </InfoTip>
+      </div>
+      <p className="small muted">
+        {source.mappingFile
+          ? `From ${source.mappingFile}`
+          : "Not saved to a file"}
       </p>
       <label className="field-label" htmlFor="mapping-file">
         Import descriptor

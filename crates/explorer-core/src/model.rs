@@ -222,6 +222,9 @@ pub struct Source {
     pub published_tables: Option<Vec<Table>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sample_scope: Option<String>,
+    /// File name the mapping was read from, when it came from a descriptor beside the tables.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mapping_file: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -155,6 +155,7 @@ export interface Source {
   project?: ProjectInfo | null;
   publishedTables?: Table[] | null;
   sampleScope?: string | null;
+  mappingFile?: string | null;
 }
 export interface Entity {
   id: string;

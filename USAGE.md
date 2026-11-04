@@ -63,8 +63,11 @@ and nested fields are still available. No ETL service is needed for this mode.
 ## Configure a graph mapping
 
 A graph mapping identifies node tables/keys and relationship tables/keys with
-typed endpoints. Place a version-one `graph-explorer.json` beside the tables, or
-use **Schema → Mapping** to import/edit and validate one. This example expects
+typed endpoints. Place a version-one `probe.json` beside the tables, or
+use **Schema → Mapping** to import/edit and validate one. Probe still loads the
+older name `graph-explorer.json`; `probe.json` wins when both exist. The Mapping
+dialog names the file it read, and its info icon shows the same graph as a
+lance-csr `GraphConfig`. This example expects
 `people.lance` and `knows.lance` with the named columns:
 
 ```json
@@ -189,6 +192,9 @@ these display/query limits are not a hard process-memory quota. See the
 [full limits](README.md#limits) before opening larger datasets.
 
 ## Node action ring and selection
+
+The first graph shows a short gesture hint; the **?** button in the canvas
+controls lists the same gestures at any time.
 
 Right-click an individual node to open its circular menu. **Expand** loads up to
 100 neighboring paths through the read-only query worker; **Collapse** removes

@@ -39,7 +39,7 @@ fn strings(values: impl IntoIterator<Item = String>) -> ArrayRef {
 
 /// Repeated startup preserves an existing fixture; incomplete directories fail clearly.
 pub async fn generate(path: &Path) -> Result<()> {
-    if path.join("graph-explorer.json").is_file() {
+    if crate::source::descriptor_path(path).is_some() {
         return Ok(());
     }
     ensure!(
@@ -261,7 +261,7 @@ pub async fn generate(path: &Path) -> Result<()> {
         ],
     };
     std::fs::write(
-        path.join("graph-explorer.json"),
+        path.join("probe.json"),
         serde_json::to_vec_pretty(&mapping)?,
     )?;
     Ok(())
@@ -269,7 +269,7 @@ pub async fn generate(path: &Path) -> Result<()> {
 
 /// Independent, checked-in interaction example; repeated starts preserve its Lance files.
 pub async fn interaction_demo(path: &Path) -> Result<()> {
-    if path.join("graph-explorer.json").is_file() {
+    if crate::source::descriptor_path(path).is_some() {
         return Ok(());
     }
     ensure!(
@@ -342,7 +342,7 @@ pub async fn interaction_demo(path: &Path) -> Result<()> {
     }
     let mapping = serde_json::json!({"version":1,"nodes":[{"label":"Person","table":"people","key":"id","display":"name"},{"label":"Vehicle","table":"vehicles","key":"id","display":"model"}],"edges":[{"label":"OWNS","table":"owns","key":"edge_id","source":"src","target":"dst","sourceType":"Person","targetType":"Vehicle"},{"label":"KNOWS","table":"knows","key":"edge_id","source":"src","target":"dst","sourceType":"Person","targetType":"Person"}]});
     std::fs::write(
-        path.join("graph-explorer.json"),
+        path.join("probe.json"),
         serde_json::to_vec_pretty(&mapping)?,
     )?;
     let hdc: serde_json::Value = serde_json::from_str(include_str!("hdc-style.json"))?;

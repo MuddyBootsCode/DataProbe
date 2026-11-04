@@ -2331,3 +2331,98 @@ button.primary,
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.info-tip.below > div {
+  top: calc(100% + 6px);
+  bottom: auto;
+}
+.info-tip:has(.mapping-snippet) > div {
+  width: min(500px, calc(100vw - 90px));
+}
+.mapping-snippet {
+  margin: 10px 0 0;
+  padding: 10px;
+  overflow: auto;
+  background: var(--editor-bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font: 11px/1.5 var(--font-code);
+  white-space: pre;
+}
+.local-tool-menu > div > button {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+.local-tool-menu .tool-description {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+.canvas-help {
+  position: relative;
+}
+.canvas-help > summary {
+  display: grid;
+  place-items: center;
+  width: 31px;
+  height: 31px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--control-bg);
+  color: var(--text);
+  cursor: pointer;
+  list-style: none;
+}
+.canvas-help > summary:before {
+  display: none;
+}
+.canvas-help > summary::-webkit-details-marker {
+  display: none;
+}
+.canvas-help > div {
+  position: absolute;
+  right: 40px;
+  top: 0;
+  width: 300px;
+  padding: 12px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--raised);
+  box-shadow: var(--shadow-lift, 0 12px 45px #0009);
+  font-size: 12px;
+  line-height: 1.5;
+  z-index: 10;
+}
+.gesture-list {
+  margin: 8px 0 0;
+  padding-left: 16px;
+  display: grid;
+  gap: 4px;
+}
+.gesture-list kbd {
+  font: 11px var(--font-code);
+  padding: 1px 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+}
+.gesture-coach {
+  position: absolute;
+  left: 20px;
+  bottom: 20px;
+  z-index: 6;
+  max-width: 360px;
+  padding: 12px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  background: var(--raised);
+  box-shadow: 0 12px 45px #0009;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.gesture-coach .gesture-list {
+  margin-top: 0;
+}
+.gesture-coach button {
+  margin-top: 10px;
+}

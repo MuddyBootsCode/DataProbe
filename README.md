@@ -142,7 +142,7 @@ available through Open dataset….
 
 Open a single `.lance` directory for schema inspection, or a local directory whose immediate children are `.lance` table directories. Table names, versions, live row counts, Arrow property types and nested fields remain useful without a graph mapping. Counts use Lance 13 `Dataset::count_rows`, which supports metadata counting while respecting deletions. Remote stores, catalogs, nonstandard LanceDB layouts and arbitrary inferred graph relationships are outside this release.
 
-To explore a graph, put a version-1 `graph-explorer.json` descriptor next to its tables, or use **Schema → Mapping** to import/edit and validate one. Importing saves application metadata outside the dataset and validates actual keys/endpoints. For example:
+To explore a graph, put a version-1 `probe.json` descriptor next to its tables (the older name `graph-explorer.json` still loads), or use **Schema → Mapping** to import/edit and validate one. Importing saves application metadata outside the dataset and validates actual keys/endpoints. For example:
 
 ```json
 {

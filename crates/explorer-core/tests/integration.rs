@@ -273,6 +273,7 @@ async fn unrelated_mapping_and_source_budget_are_enforced() -> anyhow::Result<()
         serde_json::to_vec(&mapping)?,
     )?;
     let source = source::open(&root, &directory, &root.join("config")).await?;
+    assert_eq!(source.mapping_file.as_deref(), Some("graph-explorer.json"));
     assert_eq!(
         source::sample(&source::snapshot(&source).await?.graph, 2, 500)
             .nodes

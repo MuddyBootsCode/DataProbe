@@ -522,6 +522,7 @@ pub async fn open_linked(config: &Path, mut workspace: Workspace) -> Result<Sour
         project: None,
         published_tables: Some(full),
         sample_scope: manifest.sample.map(|s| s.description),
+        mapping_file: None,
     })
 }
 

@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
-import { VisualPanel } from "./VisualPanel";
+import { VisualPanel, exampleExpression } from "./VisualPanel";
 import type { Source } from "./types";
 
 it("shows nested physical fields without pre-filling a property absent from the source", () => {
@@ -51,7 +51,23 @@ it("shows nested physical fields without pre-filling a property absent from the 
     />,
   );
   expect(html).toContain("n.research, n.research.publications");
-  expect(html).toContain("Age example (requires");
+  expect(html).not.toContain("n.age");
   expect(html).toMatch(/<textarea[^>]*><\/textarea>/);
   expect(html).toMatch(/<button disabled="">Add virtual property<\/button>/);
+});
+
+it("builds the expression example from the type's own fields", () => {
+  const field = (name: string, dataType: string) => ({
+    name,
+    dataType,
+    nullable: false,
+    children: [],
+  });
+  expect(
+    exampleExpression([field("id", "Int64"), field("age", "Int64")], "id"),
+  ).toBe("CASE WHEN n.age < 30 THEN 'Under 30' ELSE '30 and over' END");
+  expect(
+    exampleExpression([field("id", "Int64"), field("name", "Utf8")], "id"),
+  ).toBe("toUpper(n.name)");
+  expect(exampleExpression([])).toBe("");
 });
