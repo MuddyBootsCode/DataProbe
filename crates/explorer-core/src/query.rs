@@ -1,16 +1,18 @@
 //! Queries execute in a disposable process so cancel/timeout releases engine memory.
-use crate::{model::*, source, values};
+use crate::{model::*, values};
 use anyhow::{bail, ensure, Context, Result};
 use arrow::datatypes::DataType;
 use futures::TryStreamExt;
+use lance::dataset::Dataset;
 use lance_csr::{
     ast::{GraphPattern, ReadingClause, ValueExpression},
+    engine::EngineOptions,
     parser::parse_cypher_query,
     CypherEngine, EngineSource, GraphConfig,
 };
 use serde_json::Value;
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     time::Instant,
 };
 
@@ -117,46 +119,12 @@ pub async fn execute(input: QueryInput) -> Result<QueryResult> {
     let ast = parse_cypher_query(&input.query)?;
     validate_query_shape(&ast)?;
     let started = Instant::now();
-    let snapshot = source::snapshot(&input.source).await?;
     let mapping = input
         .source
         .mapping
         .as_ref()
         .context("Graph mapping missing")?;
-    let mut config = GraphConfig::builder();
-    let mut sources = HashMap::new();
-    for n in &mapping.nodes {
-        let batch = &snapshot.batches[&n.table];
-        let props = batch
-            .schema()
-            .fields()
-            .iter()
-            .filter(|f| f.name() != &n.key)
-            .map(|f| f.name().clone())
-            .collect();
-        config = config.with_node_mapping(
-            lance_csr::NodeMapping::new(&n.label, &n.key).with_properties(props),
-        );
-        sources.insert(n.label.to_lowercase(), EngineSource::Arrow(batch.clone()));
-    }
-    for e in &mapping.edges {
-        let batch = &snapshot.batches[&e.table];
-        config = config.with_relationship_mapping(
-            lance_csr::RelationshipMapping::new(&e.label, &e.source, &e.target)
-                .with_endpoints(&e.source_type, &e.target_type)
-                .with_properties(
-                    batch
-                        .schema()
-                        .fields()
-                        .iter()
-                        .map(|f| f.name().clone())
-                        .collect(),
-                ),
-        );
-        sources.insert(e.label.to_lowercase(), EngineSource::Arrow(batch.clone()));
-    }
-    // Source snapshots are capped before engine construction; no persistent CSR is created.
-    let engine = CypherEngine::new(config.build()?, sources, false).await?;
+    let engine = engine(&input.source).await?;
     let mut stream = engine
         .execute_stream(&input.query, typed_parameters(&input.parameters)?)
         .await?;
@@ -166,6 +134,7 @@ pub async fn execute(input: QueryInput) -> Result<QueryResult> {
     let mut bytes = 0;
     let mut node_ids = HashSet::new();
     let mut edge_ids = HashSet::new();
+    let mut found = HashMap::new();
     'batches: while let Some(batch) = stream.try_next().await? {
         for mut row in values::rows(&batch) {
             let size = serde_json::to_vec(&row)?.len();
@@ -180,6 +149,7 @@ pub async fn execute(input: QueryInput) -> Result<QueryResult> {
                     &input.source,
                     &mut node_ids,
                     &mut edge_ids,
+                    &mut found,
                 );
             }
             bytes += size;
@@ -224,8 +194,9 @@ pub async fn execute(input: QueryInput) -> Result<QueryResult> {
         }
     }
     let mut graph = Graph::default();
-    for e in &snapshot.graph.edges {
-        if edge_ids.contains(&e.id) {
+    lookup(&engine, &input.source, &edge_ids, false, &mut found).await?;
+    for e in edge_ids.iter().collect::<BTreeSet<_>>() {
+        if let Some(e) = found.get(e) {
             if graph.edges.len() >= input.node_limit * 2 {
                 graph.truncated = true;
                 break;
@@ -235,8 +206,9 @@ pub async fn execute(input: QueryInput) -> Result<QueryResult> {
             graph.edges.push(e.clone());
         }
     }
-    for n in &snapshot.graph.nodes {
-        if node_ids.contains(&n.id) {
+    lookup(&engine, &input.source, &node_ids, true, &mut found).await?;
+    for n in node_ids.iter().collect::<BTreeSet<_>>() {
+        if let Some(n) = found.get(n) {
             if graph.nodes.len() >= input.node_limit {
                 graph.truncated = true;
                 break;
@@ -498,12 +470,469 @@ fn project_with(clause: &lance_csr::ast::WithClause, bindings: &mut HashMap<Stri
         .collect();
 }
 
+fn mapped_table<'a>(source: &'a Source, name: &str) -> Result<&'a Table> {
+    source
+        .tables
+        .iter()
+        .find(|t| t.name == name)
+        .with_context(|| format!("Mapped table {name} is not open"))
+}
+
+/// Hand lance-csr the exact version this session opened.
+async fn pinned(table: &Table) -> Result<EngineSource> {
+    Ok(EngineSource::open_lance(&table.path, Some(table.version), HashMap::new()).await?)
+}
+
+/// An engine over the session's pinned tables, reading Lance lazily.
+///
+/// The CSR is loaded from `<table>.lance/_lance_csr/<version>.arrow` when the user or an
+/// earlier engine stored one, and built and stored there otherwise. It is a side file, not a
+/// new Lance version.
+pub async fn engine(source: &Source) -> Result<CypherEngine> {
+    let mapping = source.mapping.as_ref().context("Graph mapping missing")?;
+    let mut config = GraphConfig::builder();
+    let mut sources = HashMap::new();
+    for n in &mapping.nodes {
+        let table = mapped_table(source, &n.table)?;
+        let props = table
+            .fields
+            .iter()
+            .filter(|f| f.name != n.key)
+            .map(|f| f.name.clone())
+            .collect();
+        config = config.with_node_mapping(
+            lance_csr::NodeMapping::new(&n.label, &n.key).with_properties(props),
+        );
+        sources.insert(n.label.to_lowercase(), pinned(table).await?);
+    }
+    for e in &mapping.edges {
+        let table = mapped_table(source, &e.table)?;
+        config = config.with_relationship_mapping(
+            lance_csr::RelationshipMapping::new(&e.label, &e.source, &e.target)
+                .with_endpoints(&e.source_type, &e.target_type)
+                .with_properties(table.fields.iter().map(|f| f.name.clone()).collect()),
+        );
+        sources.insert(e.label.to_lowercase(), pinned(table).await?);
+    }
+    let options = EngineOptions {
+        use_csr: true,
+        persist_csr: true,
+        ..Default::default()
+    };
+    Ok(CypherEngine::with_options(config.build()?, sources, options).await?)
+}
+
+/// Entity properties keep the table's column names and order.
+fn entity(
+    source: &Source,
+    label: &str,
+    table: &str,
+    key: &str,
+    props: &Value,
+    ends: Option<[(&str, &str); 2]>,
+) -> Option<Entity> {
+    let key = property(props, key).filter(|k| !k.is_null())?.clone();
+    let end = |(label, column): (&str, &str)| {
+        let key = property(props, column).filter(|k| !k.is_null())?;
+        Some(entity_id(&source.source_id, label, key))
+    };
+    let (start, finish) = match ends {
+        Some([a, b]) => (Some(end(a)?), Some(end(b)?)),
+        None => (None, None),
+    };
+    Some(Entity {
+        id: entity_id(&source.source_id, label, &key),
+        label: label.into(),
+        table: table.into(),
+        key,
+        properties: mapped_table(source, table)
+            .ok()?
+            .fields
+            .iter()
+            .map(|f| {
+                (
+                    f.name.clone(),
+                    property(props, &f.name).cloned().unwrap_or(Value::Null),
+                )
+            })
+            .collect(),
+        source: start,
+        target: finish,
+    })
+}
+
+/// A Cypher identifier for a label or column, so names with spaces or that match keywords work.
+fn quote(name: &str) -> String {
+    format!("`{}`", name.replace('`', "``"))
+}
+
+/// `values` renders 64-bit integers as strings; the engine compares them as integers.
+fn key_values(source: &Source, table: &str, column: &str, keys: Vec<Value>) -> Result<Value> {
+    let integer = mapped_table(source, table)?
+        .fields
+        .iter()
+        .any(|f| f.name == column && matches!(f.data_type.as_str(), "Int64" | "UInt64"));
+    Ok(Value::Array(
+        keys.into_iter()
+            .map(|k| match (&k, integer) {
+                (Value::String(s), true) => s.parse::<i64>().map(Value::from).unwrap_or(k),
+                _ => k,
+            })
+            .collect(),
+    ))
+}
+
+async fn fetch(
+    engine: &CypherEngine,
+    query: &str,
+    params: HashMap<String, Value>,
+) -> Result<Vec<BTreeMap<String, Value>>> {
+    let batches: Vec<_> = engine
+        .execute_stream(query, params)
+        .await?
+        .try_collect()
+        .await?;
+    Ok(batches.iter().flat_map(values::rows).collect())
+}
+
+/// `RETURN x` arrives as flat `x.<column>` (node) or `x__<column>` (relationship) columns.
+fn unprefixed(row: BTreeMap<String, Value>, prefix: &str) -> Value {
+    row.into_iter()
+        .filter_map(|(k, v)| Some((k.strip_prefix(prefix)?.to_string(), v)))
+        .collect::<serde_json::Map<_, _>>()
+        .into()
+}
+
+fn parse_id(id: &str) -> Result<(String, Value)> {
+    let (_, label, key): (String, String, Value) = serde_json::from_str(id)?;
+    Ok((label, key))
+}
+
+/// Fetch entities named only by key, through the same pinned engine.
+async fn lookup(
+    engine: &CypherEngine,
+    source: &Source,
+    wanted: &HashSet<String>,
+    nodes: bool,
+    found: &mut HashMap<String, Entity>,
+) -> Result<()> {
+    let mapping = source.mapping.as_ref().context("Graph mapping missing")?;
+    let mut keys: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    for id in wanted.iter().filter(|id| !found.contains_key(*id)) {
+        let (label, key) = parse_id(id)?;
+        keys.entry(label).or_default().push(key);
+    }
+    for (label, keys) in keys {
+        let built: Vec<Entity> = if nodes {
+            let n = (mapping.nodes.iter())
+                .find(|n| n.label.eq_ignore_ascii_case(&label))
+                .context("Result entity type is not mapped")?;
+            let query = format!(
+                "MATCH (x:{}) WHERE x.{} IN $keys RETURN x",
+                quote(&n.label),
+                quote(&n.key)
+            );
+            let keys = key_values(source, &n.table, &n.key, keys)?;
+            let rows = fetch(engine, &query, HashMap::from([("keys".into(), keys)])).await?;
+            rows.into_iter()
+                .filter_map(|row| {
+                    entity(
+                        source,
+                        &n.label,
+                        &n.table,
+                        &n.key,
+                        &unprefixed(row, "x."),
+                        None,
+                    )
+                })
+                .collect()
+        } else {
+            let e = (mapping.edges.iter())
+                .find(|e| e.label.eq_ignore_ascii_case(&label))
+                .context("Result entity type is not mapped")?;
+            let query = format!(
+                "MATCH (:{})-[x:{}]->(:{}) WHERE x.{} IN $keys RETURN x",
+                quote(&e.source_type),
+                quote(&e.label),
+                quote(&e.target_type),
+                quote(&e.key)
+            );
+            let keys = key_values(source, &e.table, &e.key, keys)?;
+            let rows = fetch(engine, &query, HashMap::from([("keys".into(), keys)])).await?;
+            let ends = [(&*e.source_type, &*e.source), (&*e.target_type, &*e.target)];
+            rows.into_iter()
+                .filter_map(|row| {
+                    entity(
+                        source,
+                        &e.label,
+                        &e.table,
+                        &e.key,
+                        &unprefixed(row, "x__"),
+                        Some(ends),
+                    )
+                })
+                .collect()
+        };
+        for built in built {
+            found.entry(built.id.clone()).or_insert(built);
+        }
+    }
+    Ok(())
+}
+
+/// One entity by ID, read from the pinned source rather than trusted from the renderer.
+pub async fn inspect(engine: &CypherEngine, source: &Source, id: &str) -> Result<Entity> {
+    let mapping = source.mapping.as_ref().context("Open the graph first")?;
+    let (label, _) = parse_id(id).context("Invalid entity ID")?;
+    let node = mapping
+        .nodes
+        .iter()
+        .any(|n| n.label.eq_ignore_ascii_case(&label));
+    let mut found = HashMap::new();
+    lookup(
+        engine,
+        source,
+        &HashSet::from([id.to_string()]),
+        node,
+        &mut found,
+    )
+    .await?;
+    found
+        .remove(id)
+        .context("Entity is no longer available in this source")
+}
+
+/// Up to `count` node IDs from global row position `position` (node tables in mapping order,
+/// rows in table order), and how many rows were read.
+async fn seed_ids(
+    source: &Source,
+    mut position: usize,
+    count: usize,
+) -> Result<(usize, Vec<String>)> {
+    let mapping = source.mapping.as_ref().context("Graph mapping missing")?;
+    for n in &mapping.nodes {
+        let table = mapped_table(source, &n.table)?;
+        let rows = table.rows.unwrap_or(0);
+        if position >= rows {
+            position -= rows;
+            continue;
+        }
+        let dataset = Dataset::open(&table.path)
+            .await?
+            .checkout_version(table.version)
+            .await?;
+        let mut scan = dataset.scan();
+        scan.project(&[&n.key])?;
+        scan.limit(
+            Some(count.min(rows - position) as i64),
+            Some(position as i64),
+        )?;
+        let batches: Vec<_> = scan.try_into_stream().await?.try_collect().await?;
+        let rows: Vec<_> = batches.iter().flat_map(values::rows).collect();
+        let ids = (rows.iter())
+            .filter_map(|row| row.get(&n.key).filter(|k| !k.is_null()))
+            .map(|key| entity_id(&source.source_id, &n.label, key))
+            .collect();
+        return Ok((rows.len(), ids));
+    }
+    Ok((0, vec![]))
+}
+
+/// Neighbours of `ids` in both directions, as (from, to) pairs, at most `cap` per query.
+async fn neighbors(
+    engine: &CypherEngine,
+    source: &Source,
+    ids: &[String],
+    cap: usize,
+) -> Result<Vec<(String, String)>> {
+    let mapping = source.mapping.as_ref().context("Graph mapping missing")?;
+    let node = |label: &str| {
+        mapping
+            .nodes
+            .iter()
+            .find(|n| n.label.eq_ignore_ascii_case(label))
+    };
+    let mut keys: HashMap<String, Vec<Value>> = HashMap::new();
+    for id in ids {
+        let (label, key) = parse_id(id)?;
+        keys.entry(label.to_lowercase()).or_default().push(key);
+    }
+    let mut pairs = vec![];
+    for e in &mapping.edges {
+        let (Some(s), Some(t)) = (node(&e.source_type), node(&e.target_type)) else {
+            continue;
+        };
+        // Outgoing from a frontier source node, then incoming to a frontier target node.
+        for (from, from_var) in [(s, "a"), (t, "b")] {
+            let Some(frontier) = keys.get(&from.label.to_lowercase()) else {
+                continue;
+            };
+            let query = format!(
+                "MATCH (a:{})-[:{}]->(b:{}) WHERE {from_var}.{} IN $keys RETURN a.{} AS start_key, b.{} AS end_key LIMIT {cap}",
+                quote(&s.label),
+                quote(&e.label),
+                quote(&t.label),
+                quote(&from.key),
+                quote(&s.key),
+                quote(&t.key)
+            );
+            let params = HashMap::from([(
+                "keys".into(),
+                key_values(source, &from.table, &from.key, frontier.clone())?,
+            )]);
+            for row in fetch(engine, &query, params).await? {
+                let (Some(a), Some(b)) = (row.get("start_key"), row.get("end_key")) else {
+                    continue;
+                };
+                let (a, b) = (
+                    entity_id(&source.source_id, &s.label, a),
+                    entity_id(&source.source_id, &t.label, b),
+                );
+                pairs.push(if from_var == "a" { (a, b) } else { (b, a) });
+            }
+        }
+    }
+    Ok(pairs)
+}
+
+/// A seeded breadth-first sample, read on demand: only the sampled nodes and the edges among
+/// them are fetched. It preserves real direction and parallel edges, and continues across
+/// components until `limit` nodes are chosen; edges are capped at twice that.
+pub async fn sample(
+    engine: &CypherEngine,
+    source: &Source,
+    seed: usize,
+    limit: usize,
+) -> Result<Graph> {
+    ensure!(
+        (1..=5000).contains(&limit),
+        "Graph node limit must be between 1 and 5000"
+    );
+    let mapping = source
+        .mapping
+        .as_ref()
+        .context("Load a valid graph mapping first")?;
+    let mut total = 0;
+    for n in &mapping.nodes {
+        total += mapped_table(source, &n.table)?.rows.unwrap_or(0);
+    }
+    if total == 0 {
+        return Ok(Graph::default());
+    }
+    let (mut order, mut chosen) = (vec![], HashSet::new());
+    let (mut position, mut scanned, mut seeds) =
+        (seed % total, 0, std::collections::VecDeque::new());
+    let mut frontier: Vec<String> = vec![];
+    while order.len() < limit {
+        if frontier.is_empty() {
+            while frontier.is_empty() {
+                if seeds.is_empty() {
+                    if scanned >= total {
+                        break;
+                    }
+                    let (read, ids) =
+                        seed_ids(source, position, limit.min(total - scanned)).await?;
+                    if read == 0 {
+                        break;
+                    }
+                    (scanned, position) = (scanned + read, (position + read) % total);
+                    seeds.extend(ids);
+                }
+                if let Some(id) = seeds.pop_front().filter(|id| !chosen.contains(id)) {
+                    chosen.insert(id.clone());
+                    order.push(id.clone());
+                    frontier.push(id);
+                }
+            }
+            if frontier.is_empty() {
+                break;
+            }
+        }
+        let mut adjacent: HashMap<&str, Vec<String>> = HashMap::new();
+        let pairs = neighbors(engine, source, &frontier, limit * 2).await?;
+        for (a, b) in &pairs {
+            adjacent.entry(a).or_default().push(b.clone());
+        }
+        let mut next = vec![];
+        for id in &frontier {
+            for to in adjacent.get(id.as_str()).into_iter().flatten() {
+                if order.len() < limit && chosen.insert(to.clone()) {
+                    order.push(to.clone());
+                    next.push(to.clone());
+                }
+            }
+        }
+        frontier = next;
+    }
+    // Every edge among the chosen nodes, not only the ones the walk followed.
+    let mut keys: HashMap<String, Vec<Value>> = HashMap::new();
+    for id in &order {
+        let (label, key) = parse_id(id)?;
+        keys.entry(label.to_lowercase()).or_default().push(key);
+    }
+    let node = |label: &str| {
+        mapping
+            .nodes
+            .iter()
+            .find(|n| n.label.eq_ignore_ascii_case(label))
+    };
+    let mut edges = vec![];
+    for e in &mapping.edges {
+        let (Some(s), Some(t)) = (node(&e.source_type), node(&e.target_type)) else {
+            continue;
+        };
+        let (Some(a), Some(b)) = (
+            keys.get(&s.label.to_lowercase()),
+            keys.get(&t.label.to_lowercase()),
+        ) else {
+            continue;
+        };
+        if edges.len() > limit * 2 {
+            continue;
+        }
+        let query = format!(
+            "MATCH (a:{})-[r:{}]->(b:{}) WHERE a.{} IN $a AND b.{} IN $b RETURN r LIMIT {}",
+            quote(&s.label),
+            quote(&e.label),
+            quote(&t.label),
+            quote(&s.key),
+            quote(&t.key),
+            limit * 2 + 1 - edges.len()
+        );
+        let params = HashMap::from([
+            ("a".into(), key_values(source, &s.table, &s.key, a.clone())?),
+            ("b".into(), key_values(source, &t.table, &t.key, b.clone())?),
+        ]);
+        let ends = [(&*e.source_type, &*e.source), (&*e.target_type, &*e.target)];
+        for row in fetch(engine, &query, params).await? {
+            edges.extend(entity(
+                source,
+                &e.label,
+                &e.table,
+                &e.key,
+                &unprefixed(row, "r__"),
+                Some(ends),
+            ));
+        }
+    }
+    let mut found = HashMap::new();
+    lookup(engine, source, &chosen, true, &mut found).await?;
+    let truncated = order.len() < total || edges.len() > limit * 2;
+    edges.truncate(limit * 2);
+    Ok(Graph {
+        nodes: order.iter().filter_map(|id| found.remove(id)).collect(),
+        edges,
+        truncated,
+    })
+}
+
 fn collect_entities(
     kind: &DataType,
     value: &Value,
     source: &Source,
     nodes: &mut HashSet<String>,
     edges: &mut HashSet<String>,
+    found: &mut HashMap<String, Entity>,
 ) {
     match kind {
         DataType::Struct(fields) => {
@@ -517,27 +946,33 @@ fn collect_entities(
                     .and_then(Value::as_str);
                 let props = value.get("__lance_csr_properties");
                 if let (Some(label), Some(props), Some(mapping)) = (label, props, &source.mapping) {
-                    if entity_kind == "node" {
-                        if let Some(n) = mapping
+                    let built = if entity_kind == "node" {
+                        mapping
                             .nodes
                             .iter()
                             .find(|n| n.label.eq_ignore_ascii_case(label))
-                        {
-                            if let Some(key) = property(props, &n.key) {
-                                nodes.insert(entity_id(&source.source_id, label, key));
-                            }
-                        }
-                    }
-                    if entity_kind == "relationship" {
-                        if let Some(e) = mapping
+                            .and_then(|n| entity(source, &n.label, &n.table, &n.key, props, None))
+                    } else if entity_kind == "relationship" {
+                        mapping
                             .edges
                             .iter()
                             .find(|e| e.label.eq_ignore_ascii_case(label))
-                        {
-                            if let Some(key) = property(props, &e.key) {
-                                edges.insert(entity_id(&source.source_id, label, key));
-                            }
-                        }
+                            .and_then(|e| {
+                                let ends =
+                                    [(&*e.source_type, &*e.source), (&*e.target_type, &*e.target)];
+                                entity(source, &e.label, &e.table, &e.key, props, Some(ends))
+                            })
+                    } else {
+                        None
+                    };
+                    if let Some(built) = built {
+                        let ids = if entity_kind == "node" {
+                            &mut *nodes
+                        } else {
+                            &mut *edges
+                        };
+                        ids.insert(built.id.clone());
+                        found.entry(built.id.clone()).or_insert(built);
                     }
                 }
             }
@@ -548,13 +983,14 @@ fn collect_entities(
                     source,
                     nodes,
                     edges,
+                    found,
                 );
             }
         }
         DataType::List(f) | DataType::LargeList(f) | DataType::FixedSizeList(f, _) => {
             if let Some(values) = value.as_array() {
                 for v in values {
-                    collect_entities(f.data_type(), v, source, nodes, edges);
+                    collect_entities(f.data_type(), v, source, nodes, edges, found);
                 }
             }
         }

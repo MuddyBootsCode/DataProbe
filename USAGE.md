@@ -195,9 +195,8 @@ the editor or saved with their bound filter values.
 
 Counts distinguish full source metadata from displayed samples. The default graph
 limit is 500 nodes, configurable from 1 to 5,000; graph views allow at most twice
-as many edges. Standalone graph opening also has a 10,000 mapped-row / 64 MiB
-Arrow-buffer budget. Queries retain at most 5,000 rows, page 100 rows at a time,
-and have a 10-second worker deadline. Partial graphs and ETL samples are labeled;
+as many edges. Graph size itself is not capped: tables are read on demand. Queries retain at most 5,000 rows, page 100 rows at a time,
+and run until they finish or you cancel them; the editor shows the elapsed time. Partial graphs and ETL samples are labeled;
 these display/query limits are not a hard process-memory quota. See the
 [full limits](README.md#limits) before opening larger datasets.
 
@@ -259,7 +258,7 @@ Click **Refresh virtual properties on loaded nodes**. Successful values appear i
 the inspector as **Virtual value** and can drive grouping or label templates.
 Use `toUpper(n.name)` or `toString(n.age)` for other supported scalar examples.
 Evaluation uses the actual pinned engine in batches of at most 60 identities,
-with the existing worker deadline and Cancel support. Up to ten definitions are
+with the existing Cancel support. Up to ten definitions are
 allowed. Names must not shadow physical columns; expressions cannot refer to
 other virtual properties. Unsupported expressions produce errors. Definitions
 persist, while calculated values are transient: refresh after loading a new
@@ -471,7 +470,7 @@ History records the submitted query/typed parameters, source/publication identit
 status, elapsed time, retained counts and failures; it retains no result rows.
 History yields space to user-authored definitions within the 1 MiB workbench limit.
 The current engine does not expose execution plans/operator timings. Existing
-read-only query validation, 10-second deadline and one-active-query guard still apply.
+read-only query validation, Cancel and the one-active-query guard still apply.
 
 **Find in loaded records** and the property conditions under **Filters** (its badge
 counts active conditions) filter only already loaded records; they do not scan the dataset. Conditions support equality,

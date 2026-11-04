@@ -2,18 +2,35 @@
 use crate::{etl, expand, inspection, model::*, query, source};
 use anyhow::{bail, ensure, Context, Result};
 use fs2::FileExt;
+use lance_csr::CypherEngine;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    sync::{Mutex, Notify},
+    sync::{Mutex, Notify, OnceCell},
 };
 
 struct Session {
     source: Source,
-    snapshot: Option<source::Snapshot>,
+    /// The engine for `source.session_id`, built once in the background when a graph opens.
+    engine: (String, Arc<OnceCell<Arc<CypherEngine>>>),
     result: Option<QueryResult>,
+}
+
+impl Session {
+    fn engine(&mut self) -> (Source, Arc<OnceCell<Arc<CypherEngine>>>) {
+        if self.engine.0 != self.source.session_id {
+            self.engine = (self.source.session_id.clone(), Default::default());
+        }
+        (self.source.clone(), self.engine.1.clone())
+    }
+}
+
+/// Waits for an engine being built in the background instead of starting a second one.
+async fn ready(source: &Source, cell: &OnceCell<Arc<CypherEngine>>) -> Result<Arc<CypherEngine>> {
+    let build = || async { anyhow::Ok(Arc::new(query::engine(source).await?)) };
+    Ok(cell.get_or_try_init(build).await?.clone())
 }
 
 #[derive(Deserialize)]
@@ -50,6 +67,32 @@ impl Service {
 
     /// Dispatch typed operations; every source-specific request carries its session ID.
     pub async fn dispatch(&self, request: Value) -> Result<Value> {
+        let result = self.handle(request).await;
+        self.warm().await;
+        result
+    }
+
+    /// Build a newly opened graph's engine, and with it the stored CSR, off the async runtime
+    /// and with no query deadline, so queries and samples load the CSR instead of building it.
+    async fn warm(&self) {
+        let mut guard = self.session.lock().await;
+        let Some(session) = guard.as_mut().filter(|s| s.source.mapping.is_some()) else {
+            return;
+        };
+        if session.engine.0 == session.source.session_id {
+            return;
+        }
+        let (source, cell) = session.engine();
+        drop(guard);
+        let runtime = tokio::runtime::Handle::current();
+        tokio::task::spawn_blocking(move || {
+            if let Err(error) = runtime.block_on(ready(&source, &cell)) {
+                eprintln!("Graph engine warm-up failed: {error:#}");
+            }
+        });
+    }
+
+    async fn handle(&self, request: Value) -> Result<Value> {
         let op = request["op"].as_str().context("Missing operation")?;
         if matches!(op, "mapping" | "project-create") {
             self.cancel_all().await;
@@ -309,7 +352,7 @@ impl Service {
                 self.cancel_all().await;
                 *self.session.lock().await = Some(Session {
                     source: opened.clone(),
-                    snapshot: None,
+                    engine: Default::default(),
                     result: None,
                 });
                 Ok(json!(opened))
@@ -372,7 +415,7 @@ impl Service {
                 self.cancel_all().await;
                 *self.session.lock().await = Some(Session {
                     source: opened.clone(),
-                    snapshot: None,
+                    engine: Default::default(),
                     result: None,
                 });
                 Ok(json!(opened))
@@ -482,11 +525,6 @@ impl Service {
                 }
                 validate_appearance_for_source(&workspace, &opened)?;
                 crate::visual::validate_source(&workspace, &opened)?;
-                let snapshot = if opened.mapping.is_some() {
-                    Some(source::snapshot(&opened).await?)
-                } else {
-                    None
-                };
                 let info = ProjectInfo {
                     id: uuid::Uuid::new_v4().to_string(),
                     name,
@@ -508,7 +546,7 @@ impl Service {
                 self.cancel_all().await;
                 *self.session.lock().await = Some(Session {
                     source: opened.clone(),
-                    snapshot,
+                    engine: Default::default(),
                     result: None,
                 });
                 Ok(json!(opened))
@@ -530,7 +568,7 @@ impl Service {
                 self.cancel_all().await;
                 *self.session.lock().await = Some(Session {
                     source: opened.clone(),
-                    snapshot: None,
+                    engine: Default::default(),
                     result: None,
                 });
                 Ok(json!(opened))
@@ -686,7 +724,7 @@ impl Service {
                 let opened = source::open(&self.root, &PathBuf::from(path), &self.config).await?;
                 *self.session.lock().await = Some(Session {
                     source: opened.clone(),
-                    snapshot: None,
+                    engine: Default::default(),
                     result: None,
                 });
                 Ok(json!(opened))
@@ -708,6 +746,28 @@ impl Service {
                 Ok(Value::Null)
             }
             "query" => self.run_query(&request).await,
+            // The session lock is released while the engine reads, so other requests proceed.
+            "sample" | "inspect" => {
+                let (source, cell) = {
+                    let mut guard = self.session.lock().await;
+                    let session = guard.as_mut().context("Open a source first")?;
+                    ensure!(
+                        request["sessionId"].as_str() == Some(&session.source.session_id),
+                        "Source session changed; reopen this view"
+                    );
+                    session.engine()
+                };
+                let engine = ready(&source, &cell).await?;
+                if op == "sample" {
+                    let seed = request["seed"].as_u64().unwrap_or(0) as usize;
+                    let limit = self.source_settings(&source)?.node_limit;
+                    Ok(json!(query::sample(&engine, &source, seed, limit).await?))
+                } else {
+                    let id = request["id"].as_str().context("Missing entity ID")?;
+                    // Read from the pinned source; renderer-held records are never trusted.
+                    Ok(json!(query::inspect(&engine, &source, id).await?))
+                }
+            }
             _ => {
                 let mut guard = self.session.lock().await;
                 let session = guard.as_mut().context("Open a source first")?;
@@ -834,7 +894,6 @@ impl Service {
                         source::validate_mapping(&mapping, &session.source.tables)?;
                         let mut candidate = session.source.clone();
                         candidate.mapping = Some(mapping.clone());
-                        let snapshot = source::snapshot(&candidate).await?;
                         let mut workspace = session.source.workspace.clone();
                         workspace.mapping = Some(mapping);
                         let workspace = self.save_workspace(
@@ -846,40 +905,13 @@ impl Service {
                         candidate.session_id = uuid::Uuid::new_v4().to_string();
                         candidate.diagnostic = None;
                         session.source = candidate;
-                        session.snapshot = Some(snapshot);
                         session.result = None;
                         Ok(json!(session.source))
-                    }
-                    "sample" => {
-                        if session.snapshot.is_none() {
-                            session.snapshot = Some(source::snapshot(&session.source).await?);
-                        }
-                        Ok(json!(source::sample(
-                            &session.snapshot.as_ref().unwrap().graph,
-                            request["seed"].as_u64().unwrap_or(0) as usize,
-                            self.source_settings(&session.source)?.node_limit,
-                        )))
                     }
                     "expansion-compile" => {
                         let pattern: ExpansionPattern =
                             serde_json::from_value(request["pattern"].clone())?;
                         Ok(json!(expand::compile(&session.source, pattern)?))
-                    }
-                    "inspect" => {
-                        let id = request["id"].as_str().context("Missing entity ID")?;
-                        let graph = &session
-                            .snapshot
-                            .as_ref()
-                            .context("Open the graph first")?
-                            .graph;
-                        Ok(json!(graph
-                            .nodes
-                            .iter()
-                            .chain(&graph.edges)
-                            .find(|n| n.id == id)
-                            .context(
-                                "Entity is no longer available in this snapshot"
-                            )?))
                     }
                     "appearance" => {
                         let label = request["label"].as_str().context("Missing node type")?;
@@ -1029,7 +1061,11 @@ impl Service {
             }
             Ok::<QueryResult, anyhow::Error>(serde_json::from_value(value["ok"].clone())?)
         };
-        let result = tokio::select! {_ = notify.notified()=>Err(anyhow::anyhow!("Query cancelled")),result=tokio::time::timeout(Duration::from_secs(10),execution)=>match result {Ok(value)=>value,Err(_)=>Err(anyhow::anyhow!("Query exceeded the 10-second execution limit"))}};
+        // No deadline: a query runs until it finishes or the user cancels, which kills the worker.
+        let result = tokio::select! {
+            _ = notify.notified() => Err(anyhow::anyhow!("Query cancelled")),
+            result = execution => result,
+        };
         self.active.lock().await.remove(&id);
         let result = result?;
         let mut guard = self.session.lock().await;
@@ -1040,10 +1076,6 @@ impl Service {
             s.source.session_id == source.session_id,
             "Source changed while query was running"
         );
-        // Inspection uses the exact pinned source; it never trusts renderer-mutated records.
-        if s.snapshot.is_none() {
-            s.snapshot = Some(source::snapshot(&s.source).await?);
-        }
         let mut first = result.clone();
         first.rows.truncate(100);
         if !preview {

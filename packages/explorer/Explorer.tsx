@@ -100,6 +100,25 @@ const LAST_OPEN = "probe:last-open";
 
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 const emptyGraph: Graph = { nodes: [], edges: [], truncated: false };
+/** Time since the running query started; queries have no deadline, so this shows progress. */
+function Elapsed() {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    const start = Date.now();
+    const timer = setInterval(
+      () => setSeconds(Math.floor((Date.now() - start) / 1000)),
+      1000,
+    );
+    return () => clearInterval(timer);
+  }, []);
+  return (
+    <>
+      Running · {Math.floor(seconds / 60)}:
+      {String(seconds % 60).padStart(2, "0")}
+    </>
+  );
+}
+
 function starterQuery(mapping: Mapping | null): string {
   const edge = mapping?.edges[0],
     node = mapping?.nodes[0];
@@ -2224,9 +2243,13 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
                 Format
               </button>
               <span className="query-hint">
-                {result
-                  ? `${result.totalRows.toLocaleString()} rows · ${result.elapsedMs} ms${result.truncated ? " · truncated" : ""}`
-                  : "Read-only · 10 s execution limit"}
+                {running ? (
+                  <Elapsed key={running} />
+                ) : result ? (
+                  `${result.totalRows.toLocaleString()} rows · ${result.elapsedMs} ms${result.truncated ? " · truncated" : ""}`
+                ) : (
+                  "Read-only · runs until finished or cancelled"
+                )}
               </span>
               <InfoTip label="About Cypher in Probe">
                 <strong>Cypher in Probe</strong>

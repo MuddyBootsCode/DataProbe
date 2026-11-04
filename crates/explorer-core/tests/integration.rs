@@ -3,6 +3,11 @@ use explorer_core::{fixture, model::*, query, source, Service};
 use serde_json::json;
 use std::collections::HashSet;
 
+/// The on-demand sample the canvas shows, through the session engine.
+async fn sample(source: &Source, seed: usize, limit: usize) -> anyhow::Result<Graph> {
+    query::sample(&query::engine(source).await?, source, seed, limit).await
+}
+
 #[tokio::test]
 async fn source_list_prepares_a_demo_only_inside_its_data_root() -> anyhow::Result<()> {
     let temp = tempfile::tempdir()?;
@@ -80,7 +85,7 @@ async fn etl_publications_open_offline_and_reject_missing_or_escaping_metadata(
     let mut workspace = standalone.workspace.clone();
     workspace.etl_link = Some(link.clone());
     let linked = etl::open_linked(&config, workspace.clone()).await?;
-    assert_eq!(source::snapshot(&linked).await?.graph.nodes.len(), 36);
+    assert_eq!(sample(&linked, 0, 5000).await?.nodes.len(), 36);
     assert_eq!(linked.published_tables.as_ref().unwrap().len(), 6);
     let mut changed = manifest.clone();
     changed.tables[0].path = "../outside.lance".into();
@@ -106,12 +111,11 @@ async fn real_lance_identity_schema_and_read_only_queries() -> anyhow::Result<()
     let opened = source::open(&root, &demo, &config).await?;
     assert_eq!(opened.tables.len(), 6);
     assert!(opened.tables.iter().all(|t| t.version == 1));
-    let snapshot = source::snapshot(&opened).await?;
-    assert_eq!(snapshot.graph.nodes.len(), 36);
-    assert_eq!(snapshot.graph.edges.len(), 66);
+    let snapshot = sample(&opened, 0, 5000).await?;
+    assert_eq!(snapshot.nodes.len(), 36);
+    assert_eq!(snapshot.edges.len(), 66);
     assert_eq!(
         snapshot
-            .graph
             .nodes
             .iter()
             .map(|n| &n.id)
@@ -119,11 +123,10 @@ async fn real_lance_identity_schema_and_read_only_queries() -> anyhow::Result<()
             .len(),
         36
     );
-    assert!(snapshot.graph.edges.iter().any(|e| e.source == e.target));
-    let parallel = &snapshot.graph.edges[0];
+    assert!(snapshot.edges.iter().any(|e| e.source == e.target));
+    let parallel = &snapshot.edges[0];
     assert_eq!(
         snapshot
-            .graph
             .edges
             .iter()
             .filter(|e| e.source == parallel.source && e.target == parallel.target)
@@ -131,11 +134,11 @@ async fn real_lance_identity_schema_and_read_only_queries() -> anyhow::Result<()
         2
     );
     assert_eq!(
-        snapshot.graph.nodes[0].properties["external_id"],
+        snapshot.nodes[0].properties["external_id"],
         "9007199254740993"
     );
-    assert!(snapshot.graph.nodes[0].properties["research"].is_object());
-    let sampled = source::sample(&snapshot.graph, 0, 500);
+    assert!(snapshot.nodes[0].properties["research"].is_object());
+    let sampled = sample(&opened, 0, 500).await?;
     assert_eq!(sampled.nodes.len(), 36);
     assert_eq!(sampled.edges.len(), 66);
     let scalar = query::execute(QueryInput {
@@ -222,6 +225,8 @@ async fn real_lance_identity_schema_and_read_only_queries() -> anyhow::Result<()
     .contains("Multiple UNWIND"));
     let after = source::open(&root, &demo, &config).await?;
     assert!(after.tables.iter().all(|t| t.version == 1));
+    // Queries store the CSR beside the data, without committing a new Lance version.
+    assert!(demo.join("knows.lance/_lance_csr/1.arrow").is_file());
     assert!(source::open(&demo, &root, &config).await.is_err());
     Ok(())
 }
@@ -274,12 +279,7 @@ async fn unrelated_mapping_and_source_budget_are_enforced() -> anyhow::Result<()
     )?;
     let source = source::open(&root, &directory, &root.join("config")).await?;
     assert_eq!(source.mapping_file.as_deref(), Some("graph-explorer.json"));
-    assert_eq!(
-        source::sample(&source::snapshot(&source).await?.graph, 2, 500)
-            .nodes
-            .len(),
-        3
-    );
+    assert_eq!(sample(&source, 2, 500).await?.nodes.len(), 3);
     let result = query::execute(QueryInput {
         source: source.clone(),
         query: "MATCH (d:Device) RETURN d".into(),
@@ -320,12 +320,19 @@ async fn unrelated_mapping_and_source_budget_are_enforced() -> anyhow::Result<()
         }],
         edges: vec![],
     });
-    assert!(source::snapshot(&source)
-        .await
-        .err()
-        .unwrap()
-        .to_string()
-        .contains("safe source budget"));
+    // Only the display is bounded: a graph past the old 10,000-row cap samples and queries.
+    let large = sample(&source, 0, 500).await?;
+    assert_eq!(large.nodes.len(), 500);
+    assert!(large.truncated);
+    let count = query::execute(QueryInput {
+        source: source.clone(),
+        query: "MATCH (d:Device) RETURN count(*) AS total".into(),
+        request_id: "large".into(),
+        node_limit: 500,
+        parameters: Default::default(),
+    })
+    .await?;
+    assert_eq!(count.rows[0]["total"], "10001");
     Ok(())
 }
 
@@ -450,6 +457,17 @@ async fn settings_persist_and_graph_limits_apply_to_real_lance_data() -> anyhow:
         )?;
         assert_eq!(sample.nodes.len(), limit);
         assert!(sample.truncated);
+        // Inspection re-reads the entity from the pinned source by ID.
+        let first = &sample.nodes[0];
+        let inspected: Entity = serde_json::from_value(
+            reopened
+                .dispatch(json!({"op":"inspect","sessionId":opened.session_id,"id":first.id}))
+                .await?,
+        )?;
+        assert_eq!(
+            (&inspected.id, &inspected.properties),
+            (&first.id, &first.properties)
+        );
         let result = query::execute(QueryInput {
             source: opened.clone(),
             query: "MATCH (n:Item) RETURN n".into(),
@@ -651,15 +669,13 @@ async fn schema_expansion_binds_exact_values_and_returns_branches() -> anyhow::R
     let demo = root.join("demo");
     fixture::generate(&demo).await?;
     let opened = source::open(&root, &demo, &root.join("config")).await?;
-    let snapshot = source::snapshot(&opened).await?;
+    let snapshot = sample(&opened, 0, 5000).await?;
     let person = snapshot
-        .graph
         .nodes
         .iter()
         .find(|n| n.label == "Person" && n.key == "1")
         .unwrap();
     let edge = snapshot
-        .graph
         .edges
         .iter()
         .find(|e| e.label == "KNOWS" && e.key == "1")
@@ -1022,13 +1038,9 @@ async fn interaction_demo_executes_virtuals_neighbor_reads_and_checked_saved_que
     assert_eq!(source.tables.len(), 4);
     assert_eq!(source.workspace.saved_queries.len(), 8);
     assert!(source.workspace.visual.is_some());
-    let snapshot = source::snapshot(&source).await?;
-    assert_eq!(
-        (snapshot.graph.nodes.len(), snapshot.graph.edges.len()),
-        (14, 16)
-    );
+    let snapshot = sample(&source, 0, 5000).await?;
+    assert_eq!((snapshot.nodes.len(), snapshot.edges.len()), (14, 16));
     let people: Vec<_> = snapshot
-        .graph
         .nodes
         .iter()
         .filter(|n| n.label == "Person")
@@ -1109,7 +1121,7 @@ async fn interaction_demo_executes_virtuals_neighbor_reads_and_checked_saved_que
         bound["parameters"]["nodeKey"]["value"],
         people[0].key.as_str().unwrap()
     );
-    let mut wrong = json!({"parameters":{},"contextEntityId":snapshot.graph.nodes.iter().find(|n|n.label=="Vehicle").unwrap().id});
+    let mut wrong = json!({"parameters":{},"contextEntityId":snapshot.nodes.iter().find(|n|n.label=="Vehicle").unwrap().id});
     assert!(visual::prepare_saved(&source, "selected-person", &mut wrong).is_err());
     for table in &source.tables {
         assert_eq!(
@@ -1326,5 +1338,93 @@ async fn common_parameter_queries_use_real_lance_without_query_rewriting() -> an
             1
         );
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn key_columns_with_spaces_sample_inspect_and_resolve() -> anyhow::Result<()> {
+    use arrow::{
+        array::{ArrayRef, Int64Array, RecordBatch, RecordBatchIterator},
+        datatypes::{DataType, Field, Schema},
+    };
+    use lance::dataset::{Dataset, WriteMode, WriteParams};
+    use std::sync::Arc;
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().canonicalize()?;
+    let directory = root.join("plant");
+    std::fs::create_dir(&directory)?;
+    for (name, columns) in [
+        ("assets", vec![("asset id", vec![1, 2, 3])]),
+        (
+            "feeds",
+            vec![
+                ("link id", vec![10, 11]),
+                ("from asset", vec![1, 2]),
+                ("to asset", vec![2, 3]),
+            ],
+        ),
+    ] {
+        let schema = Arc::new(Schema::new(
+            columns
+                .iter()
+                .map(|(c, _)| Field::new(*c, DataType::Int64, false))
+                .collect::<Vec<_>>(),
+        ));
+        let arrays = columns
+            .into_iter()
+            .map(|(_, v)| Arc::new(Int64Array::from(v)) as ArrayRef)
+            .collect();
+        let batch = RecordBatch::try_new(schema.clone(), arrays)?;
+        let path = directory.join(format!("{name}.lance"));
+        let params = WriteParams {
+            mode: WriteMode::Create,
+            ..Default::default()
+        };
+        Dataset::write(
+            RecordBatchIterator::new([Ok(batch)], schema),
+            path.to_str().unwrap(),
+            Some(params),
+        )
+        .await?;
+    }
+    let mut source = source::open(&root, &directory, &root.join("config")).await?;
+    source.mapping = Some(Mapping {
+        version: 1,
+        nodes: vec![NodeMapping {
+            label: "Asset".into(),
+            table: "assets".into(),
+            key: "asset id".into(),
+            display: None,
+        }],
+        edges: vec![EdgeMapping {
+            label: "FEEDS".into(),
+            table: "feeds".into(),
+            key: "link id".into(),
+            source: "from asset".into(),
+            target: "to asset".into(),
+            source_type: "Asset".into(),
+            target_type: "Asset".into(),
+        }],
+    });
+    source::validate_mapping(source.mapping.as_ref().unwrap(), &source.tables)?;
+    // Each generated query has to quote these names; unquoted, the parser rejects them.
+    let graph = sample(&source, 0, 500).await?;
+    assert_eq!((graph.nodes.len(), graph.edges.len()), (3, 2));
+    let engine = query::engine(&source).await?;
+    let edge = query::inspect(&engine, &source, &graph.edges[0].id).await?;
+    assert_eq!(
+        edge.properties["link id"],
+        graph.edges[0].properties["link id"]
+    );
+    // A relationship-only result still brings its endpoint nodes through the lookup.
+    let result = query::execute(QueryInput {
+        source: source.clone(),
+        query: "MATCH (:Asset)-[f:FEEDS]->(:Asset) RETURN f".into(),
+        request_id: "quoted".into(),
+        node_limit: 500,
+        parameters: Default::default(),
+    })
+    .await?;
+    assert_eq!((result.graph.nodes.len(), result.graph.edges.len()), (3, 2));
     Ok(())
 }
