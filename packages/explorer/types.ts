@@ -137,6 +137,9 @@ export interface ProjectInfo {
   id: string;
   name: string;
   path: string;
+  /** Present in the project list for projects that follow a Bind publication. */
+  etlInstallationId?: string;
+  etlProjectId?: string;
 }
 export interface Settings {
   theme: "light" | "dark";
@@ -197,4 +200,6 @@ export interface Provider {
   readJsonFile?(): Promise<string | null>;
   saveJsonFile?(name: string, contents: string): Promise<boolean>;
   saveDocument?(name: string, contents: string): Promise<boolean>;
+  /** Delivers "Open in Probe" links from Bind: launch-time ones first, then later ones. */
+  onLink?(handler: (url: string) => void): void;
 }

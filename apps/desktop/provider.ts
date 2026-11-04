@@ -1,8 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import type { Provider } from "../../packages/explorer/types";
 export const nativeProvider: Provider = {
   mode: "Desktop",
+  onLink(handler) {
+    // Rust queues probe:// URLs (including the one that launched the app); drain on start and on each notice.
+    const drain = () =>
+      invoke<string[]>("take_links").then((urls) => urls.forEach(handler));
+    void listen("probe-link", drain).then(drain);
+  },
   rpc: <T>(request: Record<string, unknown>) =>
     invoke<T>("explorer_rpc", { request }),
   chooseSource: async () => {

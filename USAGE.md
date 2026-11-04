@@ -350,13 +350,30 @@ The editor must have focus. **Mod** means Command on macOS and Ctrl elsewhere.
 
 ## Discover and link a Bind project
 
-First publish a project in Bind and create a read-only pairing credential in
-its **Settings**. Then, in Probe:
+First publish a project in Bind. Then, in Probe:
 
 1. Open **Projects → Link Bind project** and choose **Discover / Refresh**.
-2. Select the installation, test its connection and pair with that credential.
+2. Select the installation and choose **Connect**. Probe shows a four-digit
+   code; Bind asks whether to allow Probe and shows the same code. Approve it
+   in Bind only if the codes match. Probe stores the read-only credential in the
+   OS credential store; no copying is needed.
 3. Select a published project. Create a Probe project or link the current one
    while preserving its appearance and query settings.
+
+**Pair with a credential instead** remains available for custom registries,
+manual URLs or older Bind versions: create a read-only pairing credential in
+Bind **Settings** and paste it there.
+
+After a successful publication, Bind's **Open in Probe** opens the linked Probe
+project, or links a new one. On desktop it uses `probe://` links; a browser
+session uses `http://127.0.0.1:3917/?bindInstallation=…&bindProject=…`. When
+Probe isn't connected to that installation yet, it opens Bind connections with
+the installation selected so you can choose **Connect**.
+
+A linked project shows its publication in the title bar (`· Bind 5579ac60`).
+When Bind has a newer publication, **Refresh publication** appears beside it.
+The graph mapping of a linked project is read-only in Probe; change it in
+Bind's Schema tab and publish again.
 
 Default registry locations are:
 

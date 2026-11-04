@@ -30,6 +30,8 @@ pub struct Service {
     config: PathBuf,
     session: Mutex<Option<Session>>,
     active: Mutex<HashMap<String, Arc<Notify>>>,
+    /// Pending same-machine pairing secrets by Bind request id; never sent to the UI.
+    pairing: Mutex<HashMap<String, (String, String)>>,
 }
 
 impl Service {
@@ -42,6 +44,7 @@ impl Service {
             config,
             session: Mutex::new(None),
             active: Mutex::new(HashMap::new()),
+            pairing: Mutex::new(HashMap::new()),
         })
     }
 
@@ -161,6 +164,42 @@ impl Service {
                 )
                 .await?;
                 Ok(json!({"paired":true}))
+            }
+            "etl-connect-start" => {
+                let id = request["installationId"]
+                    .as_str()
+                    .context("Choose an installation")?;
+                let (value, secret) = etl::connect_start(&self.config, id).await?;
+                let mut pairing = self.pairing.lock().await;
+                // shortcut: abandoned requests stay until restart; Bind expires them after 5 minutes.
+                pairing.insert(
+                    value["id"].as_str().unwrap_or_default().into(),
+                    (id.into(), secret),
+                );
+                Ok(value)
+            }
+            "etl-connect-poll" => {
+                let id = request["installationId"]
+                    .as_str()
+                    .context("Choose an installation")?;
+                let request_id = request["id"].as_str().context("Missing pairing request")?;
+                let secret = match self.pairing.lock().await.get(request_id) {
+                    Some((installation, secret)) if installation == id => secret.clone(),
+                    _ => bail!("This pairing request is no longer active; choose Connect again"),
+                };
+                let claim = etl::connect_claim(&self.config, id, request_id, &secret).await;
+                if !matches!(claim, Ok(etl::Claim::Pending)) {
+                    self.pairing.lock().await.remove(request_id);
+                }
+                Ok(match claim? {
+                    etl::Claim::Approved(token) => {
+                        etl::pair(&self.config, id, &token).await?;
+                        json!({"status":"paired"})
+                    }
+                    etl::Claim::Pending => json!({"status":"pending"}),
+                    etl::Claim::Denied => json!({"status":"denied"}),
+                    etl::Claim::Expired => json!({"status":"expired"}),
+                })
             }
             "etl-disconnect" => {
                 etl::disconnect(
@@ -346,11 +385,19 @@ impl Service {
                         let path = entry?.path();
                         if path.extension().is_some_and(|ext| ext == "json") {
                             let project: Project = source::read_json(&path)?;
-                            projects.push(project.info);
+                            let mut info = json!(project.info);
+                            // Lets a Bind "Open in Probe" link find the project already linked to it.
+                            if let Some(link) = project.workspace.etl_link.filter(|l| l.follow) {
+                                info["etlInstallationId"] = json!(link.installation_id);
+                                info["etlProjectId"] = json!(link.project_id);
+                            }
+                            projects.push(info);
                         }
                     }
                 }
-                projects.sort_by_key(|project| project.name.to_lowercase());
+                projects.sort_by_key(|project| {
+                    project["name"].as_str().unwrap_or_default().to_lowercase()
+                });
                 Ok(json!(projects))
             }
             "project-export" => {

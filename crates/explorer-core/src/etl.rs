@@ -351,6 +351,94 @@ pub async fn pair(config: &Path, id: &str, token: &str) -> Result<()> {
     Ok(())
 }
 
+/// Same-machine pairing: Bind shows a code, its user approves, and the credential goes straight to the keychain.
+pub fn pairing_secret() -> (String, String) {
+    // Two v4 UUIDs give 244 random bits from the OS generator without another dependency.
+    let secret = format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    );
+    let hash = format!("{:x}", Sha256::digest(secret.as_bytes()));
+    (secret, hash)
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Claim {
+    Pending,
+    Approved(String),
+    Denied,
+    Expired,
+}
+
+pub fn claim_status(value: &Value) -> Result<Claim> {
+    Ok(match value["status"].as_str() {
+        Some("pending") => Claim::Pending,
+        Some("approved") => Claim::Approved(
+            value["token"]
+                .as_str()
+                .context("Bind approved without a credential")?
+                .into(),
+        ),
+        Some("denied") => Claim::Denied,
+        Some("expired") => Claim::Expired,
+        _ => anyhow::bail!("Unexpected pairing response from Bind"),
+    })
+}
+
+/// Start a pairing request; the secret stays with the caller and only its hash reaches Bind.
+pub async fn connect_start(config: &Path, id: &str) -> Result<(Value, String)> {
+    let connection = installation(config, id)?;
+    health(&connection).await?;
+    let (secret, hash) = pairing_secret();
+    let response = client()?
+        .post(format!(
+            "{}/api/v1/pairing-requests",
+            connection.api_url.as_deref().unwrap()
+        ))
+        .json(&json!({"client":"Probe","secretHash":hash}))
+        .send()
+        .await?
+        .error_for_status()
+        .context("This Bind version can't pair automatically; use a credential instead")?;
+    let value: Value = serde_json::from_slice(&response_bytes(response, 65536).await?)?;
+    uuid::Uuid::parse_str(value["id"].as_str().context("Missing pairing request id")?)?;
+    ensure!(
+        value["code"]
+            .as_str()
+            .is_some_and(|c| c.len() == 4 && c.chars().all(|c| c.is_ascii_digit())),
+        "Unexpected pairing code from Bind"
+    );
+    Ok((
+        json!({"id":value["id"],"code":value["code"],"expiresAt":value["expiresAt"]}),
+        secret,
+    ))
+}
+
+pub async fn connect_claim(config: &Path, id: &str, request: &str, secret: &str) -> Result<Claim> {
+    let connection = installation(config, id)?;
+    let request = uuid::Uuid::parse_str(request)?;
+    let response = client()?
+        .post(format!(
+            "{}/api/v1/pairing-requests/{request}/claim",
+            connection
+                .api_url
+                .as_deref()
+                .context("Bind is not running")?
+        ))
+        .json(&json!({"secret":secret}))
+        .send()
+        .await?;
+    ensure!(
+        response.status() != reqwest::StatusCode::FORBIDDEN,
+        "Bind rejected this pairing request"
+    );
+    let response = response.error_for_status()?;
+    claim_status(&serde_json::from_slice(
+        &response_bytes(response, 65536).await?,
+    )?)
+}
+
 pub fn disconnect(config: &Path, id: &str) -> Result<()> {
     match credential(id)?.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => {}
@@ -373,7 +461,7 @@ pub async fn get(config: &Path, id: &str, path: &str) -> Result<Value> {
     );
     let token = credential(id)?
         .get_password()
-        .context("Pair Graph Explorer with this ETL installation first")?;
+        .context("Pair Probe with this Bind installation first")?;
     let response = client()?
         .get(format!("{}{path}", connection.api_url.as_deref().unwrap()))
         .bearer_auth(token)
@@ -549,6 +637,39 @@ fn write_json(path: &Path, value: &impl Serialize) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pairing_secret_is_random_hex_and_hash_matches() {
+        let (secret, hash) = pairing_secret();
+        let (other, _) = pairing_secret();
+        assert_eq!(secret.len(), 64);
+        assert!(secret.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(secret, other);
+        assert_eq!(hash, format!("{:x}", Sha256::digest(secret.as_bytes())));
+        assert_eq!(hash.len(), 64);
+    }
+
+    #[test]
+    fn claim_responses_map_to_states() {
+        assert_eq!(
+            claim_status(&json!({"status":"pending"})).unwrap(),
+            Claim::Pending
+        );
+        assert_eq!(
+            claim_status(&json!({"status":"approved","token":"t"})).unwrap(),
+            Claim::Approved("t".into())
+        );
+        assert_eq!(
+            claim_status(&json!({"status":"denied"})).unwrap(),
+            Claim::Denied
+        );
+        assert_eq!(
+            claim_status(&json!({"status":"expired"})).unwrap(),
+            Claim::Expired
+        );
+        assert!(claim_status(&json!({"status":"approved"})).is_err());
+        assert!(claim_status(&json!({})).is_err());
+    }
+
     #[tokio::test]
     async fn discovery_handles_absence_late_installs_multiple_offline_and_invalid_files(
     ) -> Result<()> {

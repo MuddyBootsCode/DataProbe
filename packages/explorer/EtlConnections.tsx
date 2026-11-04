@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Provider, Source } from "./types";
 import { ErrorText } from "./ErrorText";
+import { connectMessage, keepPolling, type ConnectStatus } from "./bind-link";
 
 interface Installation {
   version: number;
@@ -29,10 +30,15 @@ export function EtlConnections({
   provider,
   source,
   onAction,
+  initialInstallation,
+  onCatalog,
 }: {
   provider: Provider;
   source: Source | null;
   onAction: (op: string, args: Record<string, unknown>) => Promise<void>;
+  /** Preselects the installation named by an "Open in Probe" link. */
+  initialInstallation?: string;
+  onCatalog?: (projects: any[]) => void;
 }) {
   const [discovery, setDiscovery] = useState<Discovery | null>(null),
     [selected, setSelected] = useState(""),
@@ -45,22 +51,64 @@ export function EtlConnections({
     [manual, setManual] = useState(false),
     [url, setUrl] = useState(""),
     [root, setRoot] = useState(""),
-    [existing, setExisting] = useState(false);
+    [existing, setExisting] = useState(false),
+    [connect, setConnect] = useState<{
+      installationId: string;
+      id: string;
+      code: string;
+      expiresAt?: string;
+    } | null>(null),
+    polling = useRef(false);
   async function refresh() {
     const result = await provider.rpc<Discovery>({ op: "etl-discover" });
     setDiscovery(result);
     setDirectory(result.directory);
-    setSelected((id) =>
-      result.installations.some((v) => v.installation.installationId === id)
+    setSelected((id) => {
+      const known = (value?: string) =>
+        result.installations.some(
+          (v) => v.installation.installationId === value,
+        );
+      return known(id)
         ? id
-        : result.installations.length === 1
-          ? result.installations[0].installation.installationId
-          : "",
-    );
+        : known(initialInstallation)
+          ? initialInstallation!
+          : result.installations.length === 1
+            ? result.installations[0].installation.installationId
+            : "";
+    });
   }
   useEffect(() => {
     refresh().catch((e) => setError(String(e)));
   }, [provider]);
+  useEffect(() => {
+    if (!connect) return;
+    const timer = setInterval(async () => {
+      if (polling.current) return;
+      polling.current = true;
+      try {
+        const { status } = await provider.rpc<{ status: ConnectStatus }>({
+          op: "etl-connect-poll",
+          installationId: connect.installationId,
+          id: connect.id,
+        });
+        if (status === "paired") {
+          setConnect(null);
+          await refresh();
+          await catalog(connect.installationId);
+          setStatus(connectMessage(status));
+        } else if (!keepPolling(status, connect.expiresAt)) {
+          setConnect(null);
+          setError(connectMessage(status === "pending" ? "expired" : status));
+        }
+      } catch (e) {
+        setConnect(null);
+        setError(String(e));
+      } finally {
+        polling.current = false;
+      }
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [connect, provider]);
   async function act(fn: () => Promise<unknown>) {
     setBusy(true);
     setError("");
@@ -87,13 +135,13 @@ export function EtlConnections({
   const connection = discovery?.installations.find(
     (v) => v.installation.installationId === selected,
   );
-  async function catalog() {
-    setProjects(
-      await provider.rpc<any[]>({
-        op: "etl-projects",
-        installationId: selected,
-      }),
-    );
+  async function catalog(installationId = selected) {
+    const list = await provider.rpc<any[]>({
+      op: "etl-projects",
+      installationId,
+    });
+    setProjects(list);
+    onCatalog?.(list);
     setStatus("Project catalog refreshed");
   }
   const link = source?.workspace.etlLink;
@@ -247,6 +295,7 @@ export function EtlConnections({
             setSelected(value.installation.installationId);
             setProjects([]);
             setCredential("");
+            setConnect(null);
           }}
         >
           <span>
@@ -304,8 +353,43 @@ export function EtlConnections({
               Disconnect
             </button>
           </div>
+          {!connection.paired && connect && (
+            <div className="etl-connect" role="status">
+              <p>
+                Confirm code{" "}
+                <strong className="pair-code">{connect.code}</strong> in Bind…
+              </p>
+              <p className="small muted">
+                Bind asks whether to allow Probe. Approve only if it shows the
+                same code.
+              </p>
+              <button onClick={() => setConnect(null)}>Cancel</button>
+            </div>
+          )}
+          {!connection.paired && !connect && (
+            <button
+              className="primary"
+              disabled={busy || !connection.online}
+              title={
+                connection.online ? undefined : "Start Bind to connect to it"
+              }
+              onClick={() =>
+                act(async () => {
+                  const request = await provider.rpc<{
+                    id: string;
+                    code: string;
+                    expiresAt?: string;
+                  }>({ op: "etl-connect-start", installationId: selected });
+                  setConnect({ installationId: selected, ...request });
+                })
+              }
+            >
+              Connect
+            </button>
+          )}
           {!connection.paired && (
-            <div className="etl-pair">
+            <details className="etl-pair">
+              <summary>Pair with a credential instead</summary>
               <label className="field-label">
                 Read-only credential from Bind → Settings
                 <input
@@ -333,12 +417,12 @@ export function EtlConnections({
               >
                 Pair Probe
               </button>
-            </div>
+            </details>
           )}
           {connection.paired && (
             <button
               disabled={busy || !connection.online}
-              onClick={() => act(catalog)}
+              onClick={() => act(() => catalog())}
             >
               List Bind projects
             </button>

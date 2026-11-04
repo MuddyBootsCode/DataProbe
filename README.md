@@ -51,8 +51,10 @@ URLs from the selected directory on each integration request. Bind Settings
 provides **Copy registry directory**. Registry selection is separate from source
 selection and leaves existing datasets, projects and appearance settings intact.
 
-Select an installation, test it, then pair using a read-only credential created in
-Bind Settings. Credentials are stored in the OS credential store, separately
+Select an installation and choose **Connect**: Probe shows a four-digit code,
+and you approve the same code in Bind, which hands Probe a read-only credential.
+**Pair with a credential instead** accepts one created in Bind Settings.
+Credentials are stored in the OS credential store, separately
 from non-secret registry files. **Choose registry / publication JSON** and
 **Enter URL** provide manual fallbacks. Offline publication import asks for its
 managed host data root and needs no registered/running ETL installation.

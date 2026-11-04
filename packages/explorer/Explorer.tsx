@@ -92,6 +92,9 @@ import {
 import { ErrorText } from "./ErrorText";
 import { InfoTip } from "./InfoTip";
 import { graphConfigSnippet } from "./graph-config";
+import { parseBindLink } from "./bind-link";
+
+const APP_VERSION = "0.1.0";
 
 const LAST_OPEN = "probe:last-open";
 
@@ -132,7 +135,9 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
     [view, setView] = useState<"graph" | "schema" | "table">("graph");
   const [sources, setSources] = useState<Sources | null>(null),
     [openDialog, setOpenDialog] = useState(false),
-    [mappingDialog, setMappingDialog] = useState(false);
+    [mappingDialog, setMappingDialog] = useState(false),
+    [etlFocus, setEtlFocus] = useState<string>(),
+    [newerPublication, setNewerPublication] = useState<string | null>(null);
   const [projectsOpen, setProjectsOpen] = useState(false),
     [etlOpen, setEtlOpen] = useState(false),
     [savedQueriesOpen, setSavedQueriesOpen] = useState(false),
@@ -289,6 +294,18 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
       void run();
     }
   }, [view, busy, running, source?.sessionId]);
+  const openLink = source?.workspace.etlLink;
+  useEffect(() => {
+    setNewerPublication(null);
+    if (!openLink?.follow) return;
+    provider
+      .rpc<any[]>({
+        op: "etl-projects",
+        installationId: openLink.installationId,
+      })
+      .then(noteCatalog)
+      .catch(() => {}); // Bind may be offline; the cached publication still opens.
+  }, [openLink?.installationId, openLink?.publicationId]);
   useEffect(() => {
     provider
       .rpc<Settings>({ op: "settings" })
@@ -297,6 +314,9 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
         defaultSettings.current = value;
         setSettingsReady(true);
         void reopenLast();
+        provider.onLink?.((url) => {
+          openBindLink(url).catch((e) => setError(String(e)));
+        });
       })
       .catch((e) => setError(String(e)));
     provider
@@ -431,6 +451,45 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
     autoExplore.current = !value.workspace.query && !!value.mapping;
   }
   /** Reopen the last dataset or project silently; a moved or deleted one leaves the empty state. */
+  /** "Open in Probe" from Bind: reuse the linked project, link a new one, or offer Connect. */
+  async function openBindLink(url: string) {
+    const link = parseBindLink(url);
+    if (!link) return;
+    const discovery = await provider.rpc<{
+      installations: {
+        installation: { installationId: string };
+        paired: boolean;
+      }[];
+    }>({ op: "etl-discover" });
+    const paired = discovery.installations.some(
+      (v) => v.installation.installationId === link.installationId && v.paired,
+    );
+    if (!paired) {
+      setEtlFocus(link.installationId);
+      setEtlOpen(true);
+      return;
+    }
+    const projects = await provider.rpc<ProjectInfo[]>({ op: "projects" });
+    const existing = projects.find(
+      (p) =>
+        p.etlInstallationId === link.installationId &&
+        p.etlProjectId === link.projectId,
+    );
+    await (existing
+      ? projectAction("project-open", { id: existing.id })
+      : projectAction("etl-link", { ...link }));
+  }
+  /** Compare the open link with Bind's catalog so a newer publication can be offered. */
+  function noteCatalog(projects: any[]) {
+    const link = sourceRef.current?.workspace.etlLink;
+    const latest = link?.follow
+      ? projects.find((p) => p.id === link.projectId)?.publication
+          ?.publicationId
+      : undefined;
+    setNewerPublication(
+      latest && latest !== link?.publicationId ? latest : null,
+    );
+  }
   async function reopenLast() {
     let last: { project?: string; path?: string } | null = null;
     try {
@@ -1253,7 +1312,29 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
           <span>
             {source?.project?.name ?? source?.name ?? "No dataset open"}
           </span>
+          {openLink?.follow && (
+            <span
+              className="bind-crumb"
+              title={`Bind publication ${openLink.publicationId}`}
+            >
+              · Bind {openLink.publicationId.slice(0, 8)}
+            </span>
+          )}
           {source && <span className="read-only">Read only</span>}
+          {openLink?.follow && newerPublication && (
+            <button
+              className="bind-refresh"
+              disabled={!!busy || !!running}
+              title={`Open Bind publication ${newerPublication.slice(0, 8)}`}
+              onClick={() =>
+                projectAction("etl-refresh", {}).catch((e) =>
+                  setError(String(e)),
+                )
+              }
+            >
+              Refresh publication
+            </button>
+          )}
         </div>
         <button
           className="icon theme-toggle"
@@ -1634,10 +1715,9 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
               )}
               {source && view === "schema" && (
                 <button
-                  disabled={source.workspace.etlLink?.follow}
                   title={
                     source.workspace.etlLink?.follow
-                      ? "Schema is managed by Bind"
+                      ? "View the mapping from Bind"
                       : "Edit graph mapping"
                   }
                   onClick={() => setMappingDialog(true)}
@@ -2272,7 +2352,7 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
               ? source.sampleScope
                 ? "Sample scope · queries cover sampled data only"
                 : source.workspace.etlLink?.follow
-                  ? `ETL publication ${source.workspace.etlLink.publicationId.slice(0, 8)}`
+                  ? `Bind publication ${source.workspace.etlLink.publicationId.slice(0, 8)}`
                   : "Mapping OK"
               : "Schema only"
             : "Ready to open a dataset"}
@@ -2283,7 +2363,7 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
             : "Lance + lance-csr"}
           <span className="footer-divider">|</span>
           {provider.mode}
-          <span className="footer-divider">|</span>v0.1.0
+          <span className="footer-divider">|</span>v{APP_VERSION}
         </span>
       </footer>
       {localPanel && source && (
@@ -2393,11 +2473,19 @@ export function GraphExplorer({ provider }: { provider: Provider }) {
         />
       )}
       {etlOpen && (
-        <Modal title="Bind connections" onClose={() => setEtlOpen(false)}>
+        <Modal
+          title="Bind connections"
+          onClose={() => {
+            setEtlOpen(false);
+            setEtlFocus(undefined);
+          }}
+        >
           <EtlConnections
             provider={provider}
             source={source}
             onAction={projectAction}
+            initialInstallation={etlFocus}
+            onCatalog={noteCatalog}
           />
         </Modal>
       )}
@@ -3069,6 +3157,38 @@ function SettingsDialog({
       <section className="settings-connections">
         <h3>Connections</h3>
         <button onClick={onEtl}>Bind connections…</button>
+      </section>
+      <section className="settings-about">
+        <h3>About Probe</h3>
+        <p className="small muted">
+          Version {APP_VERSION}. Explores Lance datasets as graphs with
+          read-only Cypher, powered by{" "}
+          <a
+            href="https://lance-csr.hdclabs.ai/"
+            target="_blank"
+            rel="noreferrer"
+          >
+            lance-csr
+          </a>
+          . Ingest and publish data with Bind, then open it here.
+        </p>
+        <p className="small muted">
+          <a
+            href="https://github.com/hyperdimensionalcomputingai/tauri-graph-ui"
+            target="_blank"
+            rel="noreferrer"
+          >
+            Source on GitHub
+          </a>{" "}
+          · Maintained by{" "}
+          <a
+            href="https://www.hyperdimensionalcomputing.ai"
+            target="_blank"
+            rel="noreferrer"
+          >
+            HDC Labs
+          </a>
+        </p>
       </section>
       <div className="settings-transfer">
         <button
@@ -3855,13 +3975,17 @@ function MappingDialog({
       ),
     ),
     [error, setError] = useState(""),
-    [busy, setBusy] = useState(false);
+    [busy, setBusy] = useState(false),
+    linked = source.workspace.etlLink?.follow
+      ? source.workspace.etlLink
+      : undefined;
   return (
     <Modal title="Graph mapping" onClose={onClose}>
       <div className="parameter-help-heading">
         <p className="muted">
-          Explicitly map table keys and relationship endpoints. Validation
-          checks real source data before saving.
+          {linked
+            ? "This project's graph mapping comes from its Bind publication."
+            : "Explicitly map table keys and relationship endpoints. Validation checks real source data before saving."}
         </p>
         <InfoTip label="How this maps to lance-csr" below>
           <strong>Same graph in lance-csr</strong>
@@ -3877,28 +4001,47 @@ function MappingDialog({
           </pre>
         </InfoTip>
       </div>
-      <p className="small muted">
-        {source.mappingFile
-          ? `From ${source.mappingFile}`
-          : "Not saved to a file"}
-      </p>
-      <label className="field-label" htmlFor="mapping-file">
-        Import descriptor
-      </label>
-      <input
-        id="mapping-file"
-        type="file"
-        accept=".json,application/json"
-        onChange={async (e) => {
-          const file = e.target.files?.[0];
-          if (file) setText(await file.text());
-        }}
-      />
+      {linked ? (
+        <div className="parameter-help-heading">
+          <p className="small muted">
+            From Bind publication {linked.publicationId.slice(0, 8)} · edit in
+            Bind
+          </p>
+          <InfoTip label="Why this mapping is read-only">
+            <p>
+              This project follows a Bind publication, so its graph mapping
+              comes from Bind. Change node and relationship roles in Bind's
+              Schema tab, publish, then use Refresh publication here.
+            </p>
+          </InfoTip>
+        </div>
+      ) : (
+        <>
+          <p className="small muted">
+            {source.mappingFile
+              ? `From ${source.mappingFile}`
+              : "Not saved to a file"}
+          </p>
+          <label className="field-label" htmlFor="mapping-file">
+            Import descriptor
+          </label>
+          <input
+            id="mapping-file"
+            type="file"
+            accept=".json,application/json"
+            onChange={async (e) => {
+              const file = e.target.files?.[0];
+              if (file) setText(await file.text());
+            }}
+          />
+        </>
+      )}
       <details className="mapping-editor" open>
         <summary>Mapping JSON</summary>
         <textarea
           aria-label="Graph mapping JSON"
           spellCheck={false}
+          readOnly={!!linked}
           value={text}
           onChange={(e) => setText(e.target.value)}
         />
@@ -3909,24 +4052,26 @@ function MappingDialog({
         </p>
       )}
       <div className="dialog-actions">
-        <button onClick={onClose}>Cancel</button>
-        <button
-          className="primary"
-          disabled={busy}
-          onClick={async () => {
-            setBusy(true);
-            setError("");
-            try {
-              await onApply(JSON.parse(text) as Mapping);
-            } catch (e) {
-              setError(String(e));
-            } finally {
-              setBusy(false);
-            }
-          }}
-        >
-          {busy ? "Validating…" : "Validate and save"}
-        </button>
+        <button onClick={onClose}>{linked ? "Close" : "Cancel"}</button>
+        {!linked && (
+          <button
+            className="primary"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              setError("");
+              try {
+                await onApply(JSON.parse(text) as Mapping);
+              } catch (e) {
+                setError(String(e));
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            {busy ? "Validating…" : "Validate and save"}
+          </button>
+        )}
       </div>
     </Modal>
   );

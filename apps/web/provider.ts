@@ -4,6 +4,15 @@ export function browserProvider(): Provider {
   let credential: Promise<string> | undefined;
   return {
     mode: "Chrome",
+    onLink(handler) {
+      const url = new URL(window.location.href);
+      if (!url.searchParams.has("bindInstallation")) return;
+      const link = url.toString();
+      url.searchParams.delete("bindInstallation");
+      url.searchParams.delete("bindProject");
+      history.replaceState(null, "", url);
+      handler(link);
+    },
     async rpc<T>(request: Record<string, unknown>): Promise<T> {
       credential ??= fetch("/api/session")
         .then(async (r) => {
