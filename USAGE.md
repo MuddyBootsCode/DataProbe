@@ -105,6 +105,33 @@ data and does not build a persistent CSR index. Standalone source sessions pin
 opened table versions; reopen the source to refresh them. Linked Bind projects use
 the publication's schema and exact version set instead.
 
+On a source without a mapping, **Schema → Mapping** opens with a starter built
+from column names: a table with `src` and `dst` columns becomes a relationship,
+and any other table with an `id` column becomes a node. Fill in each
+relationship's `sourceType`, `targetType` and `key`, then **Validate and save**.
+
+## Write `probe.json` with an agent
+
+The `explorer-server` binary has two commands for writing a descriptor without
+opening the app. Both read only the directory you pass and ignore saved
+workspaces. From a checkout:
+
+```sh
+cargo run -p explorer-server -- --describe <dir>   # tables, row counts, columns and Arrow types, as JSON
+cargo run -p explorer-server -- --check <dir>      # validate <dir>/probe.json; exits non-zero with the error
+```
+
+A descriptor has `"version": 1`, a `nodes` list and an `edges` list. Each node
+has `label`, `table` (the `.lance` directory name without its extension), `key`
+and an optional `display` column. Each relationship has `label`, `table`, `key`,
+`source` and `target` (its endpoint columns) and `sourceType` and `targetType`
+(the node labels they point to). Endpoint columns must have the same type as
+the node key they point to.
+
+Run `--describe`, write `probe.json` beside the tables, run `--check`, and fix
+whatever it reports until it passes. `--check` reads schemas, not rows, so it
+doesn't catch repeated keys or endpoints with no matching node.
+
 ## Save a project and customize its appearance
 
 After opening a source, open **Projects** and use **Create from current source**.

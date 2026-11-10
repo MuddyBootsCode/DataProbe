@@ -1,4 +1,5 @@
 //! Same-origin loopback host for the shared React explorer.
+use anyhow::Context;
 use axum::{
     extract::{DefaultBodyLimit, State},
     http::{HeaderMap, StatusCode},
@@ -31,6 +32,29 @@ async fn main() -> anyhow::Result<()> {
     explorer_core::apply_env_aliases();
     if std::env::args().any(|a| a == "--query-worker") {
         return explorer_core::query::worker_main().await;
+    }
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(i) = args
+        .iter()
+        .position(|a| a == "--describe" || a == "--check")
+    {
+        let directory = PathBuf::from(
+            args.get(i + 1)
+                .with_context(|| format!("{} needs a directory of Lance tables", args[i]))?,
+        );
+        if args[i] == "--describe" {
+            let (tables, descriptor) = explorer_core::source::describe(&directory).await?;
+            let descriptor =
+                descriptor.and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&json!({"tables": tables, "descriptor": descriptor}))?
+            );
+        } else {
+            let file = explorer_core::source::check_descriptor(&directory).await?;
+            println!("{} is valid", file.display());
+        }
+        return Ok(());
     }
     let root =
         PathBuf::from(std::env::var("GRAPH_EXPLORER_ROOT").unwrap_or(".runtime/data".into()));

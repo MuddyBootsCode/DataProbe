@@ -80,42 +80,7 @@ pub(crate) async fn open_with_workspace(
     } else {
         Workspace::default()
     };
-    let paths = if path.extension().is_some_and(|s| s == "lance") {
-        vec![path.clone()]
-    } else {
-        let mut paths = vec![];
-        for entry in std::fs::read_dir(&path)? {
-            let entry = entry?;
-            if entry.path().extension().is_some_and(|s| s == "lance") && entry.path().is_dir() {
-                paths.push(contained(root, &entry.path())?);
-            }
-        }
-        paths.sort();
-        paths
-    };
-    ensure!(
-        paths.len() <= 64,
-        "At most 64 tables may be opened in one workspace"
-    );
-    ensure!(!paths.is_empty(),"No .lance tables found. This release supports local Lance directories, not remote catalogs.");
-    let mut tables = vec![];
-    for uri in paths {
-        let dataset = lance_csr::open_lance_dataset(
-            uri.to_str().context("Source path must be UTF-8")?,
-            None,
-            &Default::default(),
-        )
-        .await?;
-        let schema: arrow::datatypes::Schema = dataset.schema().into();
-        let count = Some(dataset.count_rows(None).await?);
-        tables.push(Table {
-            name: uri.file_stem().unwrap().to_string_lossy().into(),
-            path: uri.to_string_lossy().into(),
-            version: dataset.version().version,
-            rows: count,
-            fields: schema.fields().iter().map(|f| values::field(f)).collect(),
-        });
-    }
+    let tables = tables(root, &path).await?;
     let descriptor = if path.extension().is_some_and(|s| s == "lance") {
         None
     } else {
@@ -159,6 +124,67 @@ pub(crate) async fn open_with_workspace(
         mapping_file,
         diagnostic,
     })
+}
+
+/// A directory's tables and the descriptor beside them, ignoring saved workspaces, for writing a descriptor by hand.
+pub async fn describe(directory: &Path) -> Result<(Vec<Table>, Option<PathBuf>)> {
+    let path = directory
+        .canonicalize()
+        .context("Source does not exist or cannot be read")?;
+    ensure!(path.is_dir(), "Choose a directory of Lance tables");
+    let descriptor = descriptor_path(&path);
+    Ok((tables(&path, &path).await?, descriptor))
+}
+
+/// Validate the descriptor beside a directory of tables, ignoring saved workspaces; returns its path.
+pub async fn check_descriptor(directory: &Path) -> Result<PathBuf> {
+    let (tables, descriptor) = describe(directory).await?;
+    let file = descriptor
+        .with_context(|| format!("No {} beside the tables", DESCRIPTOR_FILES.join(" or ")))?;
+    let mapping: Mapping = read_json(&file).context("Incompatible graph descriptor")?;
+    validate_mapping(&mapping, &tables)?;
+    Ok(file)
+}
+
+/// Schema and row count of each `.lance` table at `path`: the table itself, or its immediate children.
+async fn tables(root: &Path, path: &Path) -> Result<Vec<Table>> {
+    let paths = if path.extension().is_some_and(|s| s == "lance") {
+        vec![path.to_path_buf()]
+    } else {
+        let mut paths = vec![];
+        for entry in std::fs::read_dir(&path)? {
+            let entry = entry?;
+            if entry.path().extension().is_some_and(|s| s == "lance") && entry.path().is_dir() {
+                paths.push(contained(root, &entry.path())?);
+            }
+        }
+        paths.sort();
+        paths
+    };
+    ensure!(
+        paths.len() <= 64,
+        "At most 64 tables may be opened in one workspace"
+    );
+    ensure!(!paths.is_empty(),"No .lance tables found. This release supports local Lance directories, not remote catalogs.");
+    let mut tables = vec![];
+    for uri in paths {
+        let dataset = lance_csr::open_lance_dataset(
+            uri.to_str().context("Source path must be UTF-8")?,
+            None,
+            &Default::default(),
+        )
+        .await?;
+        let schema: arrow::datatypes::Schema = dataset.schema().into();
+        let count = Some(dataset.count_rows(None).await?);
+        tables.push(Table {
+            name: uri.file_stem().unwrap().to_string_lossy().into(),
+            path: uri.to_string_lossy().into(),
+            version: dataset.version().version,
+            rows: count,
+            fields: schema.fields().iter().map(|f| values::field(f)).collect(),
+        });
+    }
+    Ok(tables)
 }
 
 fn column<'a>(table: &'a Table, name: &str) -> Result<&'a Field> {

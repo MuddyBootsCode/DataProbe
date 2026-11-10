@@ -91,7 +91,7 @@ import {
 } from "./local-work";
 import { ErrorText } from "./ErrorText";
 import { InfoTip } from "./InfoTip";
-import { graphConfigSnippet } from "./graph-config";
+import { graphConfigSnippet, starterMapping } from "./graph-config";
 import { parseBindLink } from "./bind-link";
 
 const APP_VERSION = "0.1.0";
@@ -3992,7 +3992,10 @@ function MappingDialog({
 }) {
   const [text, setText] = useState(
       JSON.stringify(
-        source.mapping ?? { version: 1, nodes: [], edges: [] },
+        source.mapping ??
+          (source.workspace.etlLink
+            ? { version: 1, nodes: [], edges: [] }
+            : starterMapping(source.tables)),
         null,
         2,
       ),
