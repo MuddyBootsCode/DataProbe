@@ -1,12 +1,14 @@
 # Native build/test/publish flow follows lance-csr's checked artifact pipeline.
+# Installers build on tags, by hand and nightly; ci.yml checks every change.
 name: Desktop Installers
 on:
   push:
-    branches: [main, 'codex/desktop-installers']
     tags: ['v*']
-    paths-ignore: ['docs/**', 'README.md']
   pull_request:
-    paths: ['apps/**', 'packages/**', 'crates/**', 'scripts/**', 'Cargo.*', 'package*.json', '.github/workflows/desktop-build.yml']
+    # Changes that can break native compilation or packaging but not the Linux checks in ci.yml.
+    paths: ['apps/desktop/**', 'scripts/desktop_release*.py', 'Cargo.lock', 'package-lock.json', '.github/workflows/desktop-build.yml']
+  schedule:
+    - cron: '0 3 * * *'
   workflow_dispatch:
     inputs:
       mode:
@@ -25,7 +27,23 @@ env:
   CARGO_INCREMENTAL: '0'
   CARGO_BUILD_JOBS: '2'
 jobs:
+  changes:
+    # The nightly build runs only when main changed outside the generated build docs in the last day.
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    outputs:
+      recent: ${{ steps.log.outputs.recent }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 100
+      - id: log
+        run: |
+          commit=$(git log -1 --since='25 hours ago' --format=%H -- . ':!docs' ':!README.md')
+          echo "recent=$([ -n "$commit" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
   build:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result == 'skipped' || needs.changes.outputs.recent == 'true') }}
     strategy:
       fail-fast: false
       matrix:

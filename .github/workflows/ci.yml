@@ -1,0 +1,54 @@
+# Fast checks for every change; native installers live in desktop-build.yml.
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_JOBS: '2'
+jobs:
+  check:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@1.95.0
+        with:
+          components: rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ci-linux
+          cache-on-failure: true
+      - name: Linux prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y protobuf-compiler libprotobuf-dev clang libclang-dev pkg-config libssl-dev
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Frontend tests and build
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+          npm run build
+      - name: Release metadata
+        run: |
+          python scripts/desktop_release.py check
+          python scripts/desktop_release_test.py
+      # Default members are the core library and browser host; the desktop crate builds in desktop-build.yml.
+      - name: Rust tests
+        run: cargo test --locked

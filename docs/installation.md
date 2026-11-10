@@ -86,9 +86,14 @@ macOS `hdiutil` Resource busy eject race; validation failures still block public
 A clean Probe release compiles Lance/DataFusion; CI allows up to three hours
 per native target and reuses dependency caches for later builds.
 
-- Pull requests compile and self-test the desktop executable without distributing installers.
-- Main/installer-feature pushes and manual `mode=dry_run` produce verified internal
-  installer artifacts without publishing a release.
+- Every pull request and push to `main` runs the fast **CI** workflow on Linux:
+  formatting, frontend tests and build, release metadata checks and the Rust tests.
+- Pull requests that change the desktop app, release scripts, lockfiles or the
+  installer workflow also compile and self-test the desktop executable on every
+  platform, without distributing installers.
+- A nightly run, when `main` changed outside the generated build docs in the last
+  day, and manual `mode=dry_run` produce verified internal installer artifacts
+  without publishing a release.
 - A `vX.Y.Z` tag matching the npm, npm lock, desktop Cargo and Tauri versions builds
   all installers, verifies them, then publishes a clearly labeled internal release.
 - Manual `mode=release` must also run on that matching tag. Existing release assets
