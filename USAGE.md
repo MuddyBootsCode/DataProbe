@@ -90,10 +90,14 @@ lance-csr `GraphConfig`. This example expects
 }
 ```
 
-Keys must be non-null and unique within their type. Relationship endpoints must
-match the mapped key types and existing nodes. Missing columns, duplicate keys
-and dangling endpoints fail validation. Equal IDs in different types remain
-distinct. Nested values and wide integers retain their types; 64-bit values can
+Relationship endpoint columns must have the same type as the mapped node keys.
+Missing columns, nested or null-typed keys and mismatched endpoint types fail
+validation. Validation reads schemas, not data, so it doesn't check that key
+values are non-null or unique, or that endpoints reference existing nodes. Keep
+keys unique within each type: Probe identifies nodes and relationships by key,
+and repeated keys make different rows look like one. A relationship table
+without its own ID column can use `src` or `dst` as its key when that column has
+no repeats. Equal IDs in different types remain distinct. Nested values and wide integers retain their types; 64-bit values can
 appear as exact decimal strings.
 
 Mappings are application metadata. Probe does not rewrite source schemas or
