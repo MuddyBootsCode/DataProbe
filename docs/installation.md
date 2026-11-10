@@ -10,7 +10,6 @@ repository is not needed to build or install Probe.
 | System | Download | Installation |
 |---|---|---|
 | macOS 11+ Apple Silicon | `aarch64-apple-darwin.dmg` | Open the DMG and drag Probe into Applications. |
-| macOS 11+ Intel | `x86_64-apple-darwin.dmg` | Open the DMG and drag Probe into Applications. |
 | Windows 10/11 x64 | `x86_64-pc-windows-msvc.exe` | Run the NSIS installer for the current user. It installs WebView2 if needed. |
 | Linux x64 | `x86_64-unknown-linux-gnu.deb` | On Ubuntu 22.04+ / compatible Debian systems, use `sudo apt install ./<download>.deb`. |
 | Linux x64 | `x86_64-unknown-linux-gnu.AppImage` | Mark executable with `chmod +x <download>.AppImage`, then run it. FUSE 2 may be required; `--appimage-extract-and-run` is an alternative. |
@@ -77,8 +76,9 @@ a development shortcut into a checkout's `target/debug` is not a release install
 ## Build and publication policy
 
 The pipeline uses native matrices, locked dependencies, artifact inspection,
-checksums and validation before publication. It builds four native
-Rust targets: Apple Silicon, Intel Mac, Windows x64 and Linux x64. Linux produces
+checksums and validation before publication. It builds three native
+Rust targets: Apple Silicon, Windows x64 and Linux x64. Intel Macs are not
+supported. Linux produces
 both AppImage and DEB. Native binaries have a `--self-test` mode; CI checks the real
 bundle/installed package without writing to an existing user workspace.
 Compilation and packaging are separate. Packaging retries once only for the known

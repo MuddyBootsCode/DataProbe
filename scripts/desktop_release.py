@@ -20,7 +20,6 @@ ROOT = Path(__file__).resolve().parent.parent
 CONFIG = ROOT / 'apps/desktop/src-tauri/tauri.conf.json'
 TARGETS = {
     'aarch64-apple-darwin': ('macOS Apple Silicon', 'dmg'),
-    'x86_64-apple-darwin': ('macOS Intel', 'dmg'),
     'x86_64-pc-windows-msvc': ('Windows x64', 'nsis'),
     'x86_64-unknown-linux-gnu': ('Linux x64', 'appimage,deb'),
 }
@@ -293,7 +292,7 @@ def summarize(directory, publish=False):
         run(['git','push',*lease,'origin',f'HEAD:{branch}'])
     body = ROOT/'.runtime/desktop-docs-pr.md'
     body.parent.mkdir(exist_ok=True)
-    body.write_text(f"Update installer downloads and build records for source `{records[0]['commit']}`.\n\nAll four native desktop checks passed in [GitHub build](https://github.com/{repo}/actions/runs/{run_id}). These are internal builds without verified publisher signing.\n\nOnly README and documentation files change. Application code is excluded. This PR is not merged automatically.\n")
+    body.write_text(f"Update installer downloads and build records for source `{records[0]['commit']}`.\n\nAll native desktop checks passed in [GitHub build](https://github.com/{repo}/actions/runs/{run_id}). These are internal builds without verified publisher signing.\n\nOnly README and documentation files change. Application code is excluded. This PR is not merged automatically.\n")
     title = f'docs: update desktop build ({records[0]["version"]})'
     if opened:
         run(['gh','pr','edit',str(opened[0]['number']),'--repo',repo,'--title',title,'--body-file',body])

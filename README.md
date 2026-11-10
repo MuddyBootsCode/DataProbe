@@ -18,7 +18,7 @@ and Bind linking. The [local tools walkthrough](USAGE.md#local-query-and-explora
 [Desktop builds](https://github.com/hyperdimensionalcomputingai/tauri-graph-ui/actions/workflows/desktop-build.yml) · [Latest build and downloads](https://github.com/hyperdimensionalcomputingai/tauri-graph-ui/blob/main/docs/latest-build.md) · [Installation guide](docs/installation.md)
 
 <!-- desktop-build:start -->
-Native GitHub builds produce Apple Silicon/Intel DMGs, Windows x64 NSIS installers,
+Native GitHub builds produce Apple Silicon DMGs, Windows x64 NSIS installers,
 and Linux x64 AppImage/DEB packages. These are internal builds without verified
 publisher signing. Successful builds open or update a documentation-only PR from
 `codex/desktop-build-docs`; it is never merged automatically. Download checksums
