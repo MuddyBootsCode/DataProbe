@@ -470,8 +470,11 @@ fn project_with(clause: &lance_csr::ast::WithClause, bindings: &mut HashMap<Stri
 }
 
 fn mapped_table<'a>(source: &'a Source, name: &str) -> Result<&'a Table> {
-    source
-        .tables
+    mapped_table_in(&source.tables, name)
+}
+
+fn mapped_table_in<'a>(tables: &'a [Table], name: &str) -> Result<&'a Table> {
+    tables
         .iter()
         .find(|t| t.name == name)
         .with_context(|| format!("Mapped table {name} is not open"))
@@ -480,6 +483,99 @@ fn mapped_table<'a>(source: &'a Source, name: &str) -> Result<&'a Table> {
 /// Hand lance-csr the exact version this session opened.
 async fn pinned(table: &Table) -> Result<EngineSource> {
     Ok(EngineSource::open_lance(&table.path, Some(table.version), HashMap::new()).await?)
+}
+
+/// Null or repeated keys and endpoints with no matching node, one sentence each.
+///
+/// Scans whole key and endpoint columns of the pinned tables, so run it on request, never on open or save.
+pub async fn data_findings(mapping: &Mapping, tables: &[Table]) -> Result<Vec<String>> {
+    let ident = |name: &str| format!("\"{}\"", name.replace('"', "\"\""));
+    // Tables register under t0, t1, … so names like `Order` never meet SQL keywords.
+    let mut alias = HashMap::new();
+    let mut sources = HashMap::new();
+    for name in
+        (mapping.nodes.iter().map(|n| &n.table)).chain(mapping.edges.iter().map(|e| &e.table))
+    {
+        let table = mapped_table_in(tables, name)?;
+        let id = format!("t{}", alias.len());
+        sources.insert(id.clone(), pinned(table).await?);
+        alias.insert(name.as_str(), id);
+    }
+    let sql =
+        SqlEngine::with_graph(GraphConfig::default(), sources, EngineOptions::default()).await?;
+    let count = |query: String| {
+        let sql = &sql;
+        async move {
+            let batch = sql.execute(&query, HashMap::new()).await?;
+            (0..batch.num_columns())
+                .map(|i| {
+                    let column = arrow::compute::cast(batch.column(i), &DataType::Int64)?;
+                    Ok(column
+                        .as_any()
+                        .downcast_ref::<arrow::array::Int64Array>()
+                        .context("Count is not an integer")?
+                        .value(0))
+                })
+                .collect::<Result<Vec<i64>>>()
+        }
+    };
+    let mut findings = vec![];
+    let keys = (mapping.nodes.iter().map(|n| (&n.table, &n.key)))
+        .chain(mapping.edges.iter().map(|e| (&e.table, &e.key)));
+    for (table, key) in keys {
+        let (t, k) = (&alias[table.as_str()], ident(key));
+        let c = count(format!(
+            "SELECT COUNT(*), COUNT({k}), COUNT(DISTINCT {k}) FROM {t}"
+        ))
+        .await?;
+        let (total, present, distinct) = (c[0], c[1], c[2]);
+        if total > present {
+            findings.push(format!(
+                "`{table}.{key}`: {} of {total} keys are null",
+                total - present
+            ));
+        }
+        if present > distinct {
+            findings.push(format!(
+                "`{table}.{key}`: {} of {total} rows repeat another row's key",
+                present - distinct
+            ));
+        }
+    }
+    for e in &mapping.edges {
+        for (column, label) in [(&e.source, &e.source_type), (&e.target, &e.target_type)] {
+            let node = (mapping.nodes.iter())
+                .find(|n| n.label.eq_ignore_ascii_case(label))
+                .context("Relationship endpoint type is not mapped")?;
+            let (t, n, c, k) = (
+                &alias[e.table.as_str()],
+                &alias[node.table.as_str()],
+                ident(column),
+                ident(&node.key),
+            );
+            let totals = count(format!("SELECT COUNT(*), COUNT({c}) FROM {t}")).await?;
+            let missing = count(format!(
+                "SELECT COUNT(*) FROM {t} e WHERE e.{c} IS NOT NULL \
+                 AND NOT EXISTS (SELECT 1 FROM {n} n WHERE n.{k} = e.{c})"
+            ))
+            .await?[0];
+            let (total, present) = (totals[0], totals[1]);
+            if total > present {
+                findings.push(format!(
+                    "`{}.{column}`: {} of {total} values are null",
+                    e.table,
+                    total - present
+                ));
+            }
+            if missing > 0 {
+                findings.push(format!(
+                    "`{}.{column}`: {missing} of {total} values are not in `{}.{}`",
+                    e.table, node.table, node.key
+                ));
+            }
+        }
+    }
+    Ok(findings)
 }
 
 /// An engine over the session's pinned tables, reading Lance lazily.

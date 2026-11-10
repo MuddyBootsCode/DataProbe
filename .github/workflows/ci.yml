@@ -13,13 +13,18 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: '0'
-  CARGO_BUILD_JOBS: '2'
+  # Line tables keep backtraces readable while shrinking the target directory the cache stores.
+  RUSTFLAGS: '-C debuginfo=line-tables-only'
+  RUST_BACKTRACE: '1'
 jobs:
   check:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # Caches npm's download cache, keyed on package-lock.json.
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -33,11 +38,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: ci-linux
+          # Pull requests restore main's cache but don't save copies that crowd it out.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: true
-      - name: Linux prerequisites
+      # The core library and browser host need only protoc; the desktop prerequisites live in desktop-build.yml.
+      - name: Install protoc
         run: |
           sudo apt-get update
-          sudo apt-get install -y protobuf-compiler libprotobuf-dev clang libclang-dev pkg-config libssl-dev
+          sudo apt-get install -y protobuf-compiler
       - name: Format
         run: cargo fmt --all -- --check
       - name: Frontend tests and build
@@ -50,5 +58,7 @@ jobs:
           python scripts/desktop_release.py check
           python scripts/desktop_release_test.py
       # Default members are the core library and browser host; the desktop crate builds in desktop-build.yml.
-      - name: Rust tests
+      - name: Build Rust tests
+        run: cargo test --locked --no-run
+      - name: Run Rust tests
         run: cargo test --locked

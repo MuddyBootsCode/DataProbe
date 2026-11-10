@@ -92,9 +92,10 @@ lance-csr `GraphConfig`. This example expects
 
 Relationship endpoint columns must have the same type as the mapped node keys.
 Missing columns, nested or null-typed keys and mismatched endpoint types fail
-validation. Validation reads schemas, not data, so it doesn't check that key
-values are non-null or unique, or that endpoints reference existing nodes. Keep
-keys unique within each type: Probe identifies nodes and relationships by key,
+validation. Validation reads schemas, not data. To check that keys are
+non-null and unique and that every endpoint names an existing node, run
+**Tools → Check data access**; it scans the key and endpoint columns and lists
+what it finds. Keep keys unique within each type: Probe identifies nodes and relationships by key,
 and repeated keys make different rows look like one. A relationship table
 without its own ID column can use `src` or `dst` as its key when that column has
 no repeats. Equal IDs in different types remain distinct. Nested values and wide integers retain their types; 64-bit values can
@@ -129,8 +130,10 @@ and an optional `display` column. Each relationship has `label`, `table`, `key`,
 the node key they point to.
 
 Run `--describe`, write `probe.json` beside the tables, run `--check`, and fix
-whatever it reports until it passes. `--check` reads schemas, not rows, so it
-doesn't catch repeated keys or endpoints with no matching node.
+whatever it reports until it passes. `--check` also scans the key and endpoint
+columns, and reports null or repeated keys and endpoint values with no matching
+node. A wrong `sourceType` or `targetType` usually shows up as endpoints that
+are not in the node table.
 
 ## Save a project and customize its appearance
 
@@ -485,7 +488,12 @@ limits are recorded in the [installation and qualification records](docs/install
 Each item in the **Tools** menu carries a one-line description of what it does.
 
 After opening a source, **Tools → Check data access** reads its exact pinned
-Lance versions, counts and physical Arrow fields. Graph mapping is a separate
+Lance versions, counts and physical Arrow fields. With a mapping, it also scans
+every key and endpoint column and lists each problem with its table, column and
+count: null keys, rows that repeat another row's key, null endpoints and endpoint
+values with no matching node, such as "`knows.dst`: 12 of 4000 values are not in
+`people.id`". These scans read whole columns, so the check runs only when you
+press the button, never when a source opens or a mapping is saved. Graph mapping is a separate
 interpretation layer; linked mappings come from the Bind publication and remain
 read-only. No mapping still permits table/schema browsing. **Review publication
 changes** fetches the latest linked manifest, compares schemas/mappings/versions/

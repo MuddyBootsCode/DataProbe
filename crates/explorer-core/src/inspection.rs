@@ -34,6 +34,24 @@ pub async fn inspect(source: &Source) -> Result<Value> {
     steps.push(json!({"name":"Pinned table access","status":"ready"}));
     steps.push(json!({"name":"Physical Arrow schema","status":"ready"}));
     steps.push(json!({"name":"Graph mapping fields","status":if source.mapping.is_some(){"ready"}else{"unconfigured"}}));
+    if let Some(mapping) = &source.mapping {
+        match crate::query::data_findings(mapping, &source.tables).await {
+            Ok(findings) if findings.is_empty() => {
+                steps.push(json!({"name":"Keys and endpoints","status":"ready"}))
+            }
+            Ok(findings) => {
+                steps.push(json!({"name":"Keys and endpoints","status":format!("{} findings", findings.len())}));
+                steps.extend(
+                    findings
+                        .into_iter()
+                        .map(|f| json!({"name":f,"status":"check data"})),
+                );
+            }
+            Err(e) => {
+                steps.push(json!({"name":format!("Keys and endpoints: {e}"),"status":"failed"}))
+            }
+        }
+    }
     Ok(
         json!({"version":1,"ready":true,"steps":steps,"tables":tables,"mappingOrigin":if source.workspace.etl_link.as_ref().is_some_and(|l|l.follow){"Bind publication"}else{"Local interpretation metadata"},"diagnostic":source.diagnostic,"scope":source.sample_scope.as_deref().unwrap_or("Pinned local table versions; graph-query budgets apply separately"),"publicationId":source.workspace.etl_link.as_ref().map(|l|&l.publication_id)}),
     )

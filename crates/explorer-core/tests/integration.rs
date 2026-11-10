@@ -1431,3 +1431,98 @@ async fn key_columns_with_spaces_sample_inspect_and_resolve() -> anyhow::Result<
     assert_eq!((result.graph.nodes.len(), result.graph.edges.len()), (3, 2));
     Ok(())
 }
+
+#[tokio::test]
+async fn data_check_reports_null_and_repeated_keys_and_dangling_endpoints() -> anyhow::Result<()> {
+    use arrow::{
+        array::{ArrayRef, Int64Array, RecordBatch, RecordBatchIterator},
+        datatypes::{DataType, Field, Schema},
+    };
+    use lance::dataset::{Dataset, WriteParams};
+    use std::sync::Arc;
+    async fn write(
+        path: std::path::PathBuf,
+        columns: Vec<(&str, Vec<Option<i64>>)>,
+    ) -> anyhow::Result<()> {
+        let schema = Arc::new(Schema::new(
+            (columns.iter())
+                .map(|(n, _)| Field::new(*n, DataType::Int64, true))
+                .collect::<Vec<_>>(),
+        ));
+        let arrays = (columns.into_iter())
+            .map(|(_, v)| Arc::new(Int64Array::from(v)) as ArrayRef)
+            .collect();
+        let batch = RecordBatch::try_new(schema.clone(), arrays)?;
+        Dataset::write(
+            RecordBatchIterator::new([Ok(batch)], schema),
+            path.to_str().unwrap(),
+            Some(WriteParams::default()),
+        )
+        .await?;
+        Ok(())
+    }
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path().canonicalize()?.join("broken");
+    std::fs::create_dir(&dir)?;
+    write(
+        dir.join("people.lance"),
+        vec![("id", vec![Some(1), Some(1), Some(2), None])],
+    )
+    .await?;
+    write(
+        dir.join("knows.lance"),
+        vec![
+            ("edge_id", vec![Some(1), Some(2), Some(3)]),
+            ("src", vec![Some(1), Some(2), Some(5)]),
+            ("dst", vec![Some(2), None, Some(1)]),
+        ],
+    )
+    .await?;
+    std::fs::write(
+        dir.join("probe.json"),
+        json!({"version":1,"nodes":[{"label":"Person","table":"people","key":"id"}],"edges":[{"label":"KNOWS","table":"knows","key":"edge_id","source":"src","target":"dst","sourceType":"Person","targetType":"Person"}]}).to_string(),
+    )?;
+    let expected = [
+        "`people.id`: 1 of 4 keys are null",
+        "`people.id`: 1 of 4 rows repeat another row's key",
+        "`knows.src`: 1 of 3 values are not in `people.id`",
+        "`knows.dst`: 1 of 3 values are null",
+    ];
+
+    let source = source::open(&dir, &dir, &temp.path().join("config")).await?;
+    let mapping = source.mapping.as_ref().context("descriptor loads")?;
+    assert_eq!(
+        query::data_findings(mapping, &source.tables).await?,
+        expected
+    );
+
+    let report = explorer_core::inspection::inspect(&source).await?;
+    let steps: Vec<String> = (report["steps"].as_array().unwrap().iter())
+        .map(|s| {
+            format!(
+                "{}: {}",
+                s["name"].as_str().unwrap(),
+                s["status"].as_str().unwrap()
+            )
+        })
+        .collect();
+    assert!(steps.contains(&"Keys and endpoints: 4 findings".to_string()));
+    assert!(steps.contains(&format!("{}: check data", expected[2])));
+
+    let error = source::check_descriptor(&dir)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert_eq!(error, expected.join("\n"));
+
+    let demo = temp.path().canonicalize()?.join("demo");
+    fixture::generate(&demo).await?;
+    let source = source::open(&demo, &demo, &temp.path().join("config")).await?;
+    assert!(
+        query::data_findings(source.mapping.as_ref().unwrap(), &source.tables)
+            .await?
+            .is_empty()
+    );
+    source::check_descriptor(&demo).await?;
+    Ok(())
+}

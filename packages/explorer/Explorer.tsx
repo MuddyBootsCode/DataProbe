@@ -4011,7 +4011,7 @@ function MappingDialog({
         <p className="muted">
           {linked
             ? "This project's graph mapping comes from its Bind publication."
-            : "Explicitly map table keys and relationship endpoints. Validation checks real source data before saving."}
+            : "Explicitly map table keys and relationship endpoints. Validate and save checks column names and types; Tools → Check data access checks keys and endpoints against the data."}
         </p>
         <InfoTip label="How this maps to lance-csr" below>
           <strong>Same graph in lance-csr</strong>

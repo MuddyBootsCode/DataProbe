@@ -143,6 +143,8 @@ pub async fn check_descriptor(directory: &Path) -> Result<PathBuf> {
         .with_context(|| format!("No {} beside the tables", DESCRIPTOR_FILES.join(" or ")))?;
     let mapping: Mapping = read_json(&file).context("Incompatible graph descriptor")?;
     validate_mapping(&mapping, &tables)?;
+    let findings = crate::query::data_findings(&mapping, &tables).await?;
+    ensure!(findings.is_empty(), "{}", findings.join("\n"));
     Ok(file)
 }
 

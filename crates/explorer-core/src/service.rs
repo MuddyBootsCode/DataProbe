@@ -113,13 +113,17 @@ impl Service {
                 if let Some(path) = request["path"].as_str() {
                     return inspection::readiness(&self.root, &self.config, path).await;
                 }
-                let guard = self.session.lock().await;
-                let session = guard.as_ref().context("Open a source first")?;
-                ensure!(
-                    request["sessionId"].as_str() == Some(&session.source.session_id),
-                    "Source session changed"
-                );
-                inspection::inspect(&session.source).await
+                // Release the session before the key and endpoint scans so other requests keep running.
+                let source = {
+                    let guard = self.session.lock().await;
+                    let session = guard.as_ref().context("Open a source first")?;
+                    ensure!(
+                        request["sessionId"].as_str() == Some(&session.source.session_id),
+                        "Source session changed"
+                    );
+                    session.source.clone()
+                };
+                inspection::inspect(&source).await
             }
             "etl-change-review" => {
                 let old = {
