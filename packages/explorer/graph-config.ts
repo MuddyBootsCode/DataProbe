@@ -1,27 +1,6 @@
-import type { Mapping, Table } from "./types";
+import type { Mapping } from "./types";
 
 const quote = (value: string) => JSON.stringify(value);
-
-/** A mapping to start from, using lance-csr's usual column names: `src` and `dst` mark a relationship table, `id` a node table. Endpoint types and relationship keys aren't in the tables, so they stay blank. */
-export function starterMapping(tables: Table[]): Mapping {
-  const has = (t: Table, name: string) => t.fields.some((f) => f.name === name);
-  const edges = tables.filter((t) => has(t, "src") && has(t, "dst"));
-  return {
-    version: 1,
-    nodes: tables
-      .filter((t) => !edges.includes(t) && has(t, "id"))
-      .map((t) => ({ label: t.name, table: t.name, key: "id", display: null })),
-    edges: edges.map((t) => ({
-      label: t.name,
-      table: t.name,
-      key: "",
-      source: "src",
-      target: "dst",
-      sourceType: "",
-      targetType: "",
-    })),
-  };
-}
 
 /** The lance-csr Python setup equivalent to a Probe mapping; labels name the datasets, as lance-csr expects. */
 export function graphConfigSnippet(mapping: Mapping | null): string {

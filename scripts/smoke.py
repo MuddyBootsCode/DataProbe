@@ -133,7 +133,7 @@ def main():
             assert rpc({'op': 'expansion-compile', 'sessionId': sid, 'pattern': pattern})[0] == 400
             assert query('MATCH (p:Person) DELETE p')[0] == 400
 
-            expensive = 'UNWIND range(1, 10000000) AS x RETURN sum(sin(x)) AS total'
+            expensive = 'UNWIND range(1, 10000000) AS x RETURN sum(sqrt(x)) AS total'
             with ThreadPoolExecutor(max_workers=1) as pool:
                 future = pool.submit(query, expensive, 'cancel-test')
                 for _ in range(100):

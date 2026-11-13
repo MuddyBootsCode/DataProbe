@@ -1,0 +1,146 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { ProbeApp } from "./Explorer";
+import type { Provider, Source } from "./types";
+
+// These checks exercise opening decisions; canvas drawing and editor layout need a browser.
+vi.mock("./GraphCanvas", () => ({
+  GraphCanvas: () => <div>Graph canvas</div>,
+}));
+vi.mock("./QueryEditor", () => ({
+  QueryEditor: ({ value }: { value: string }) => (
+    <textarea aria-label="Cypher query" value={value} readOnly />
+  ),
+}));
+const source: Source = {
+  sessionId: "opened",
+  sourceId: "data",
+  name: "demo",
+  path: "/data/demo",
+  diagnostic: null,
+  tables: [
+    {
+      name: "people",
+      path: "/data/demo/people.lance",
+      rows: 2,
+      version: 1,
+      fields: [
+        { name: "id", dataType: "Int64", nullable: false, children: [] },
+      ],
+    },
+  ],
+  mapping: {
+    version: 1,
+    nodes: [{ label: "Person", table: "people", key: "id", display: null }],
+    edges: [],
+  },
+  workspace: { revision: 0, mapping: null, appearance: {} },
+};
+let container: HTMLDivElement, root: Root;
+beforeEach(() => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  vi.stubGlobal("matchMedia", () => ({
+    matches: false,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+  localStorage.clear();
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  container.remove();
+  vi.unstubAllGlobals();
+});
+const button = (name: string) =>
+  [...container.querySelectorAll("button")].find(
+    (b) => b.textContent?.trim() === name,
+  )!;
+function transport(prepare: Promise<unknown>) {
+  const rpc = vi.fn(async (request: Record<string, unknown>) => {
+    switch (request.op) {
+      case "settings":
+        return { theme: "dark", nodeLimit: 500, nodeDistance: 30 };
+      case "sources":
+        return {
+          root: "/data",
+          sources: [{ name: "demo", path: "/data/demo" }],
+        };
+      case "open":
+        return source;
+      case "review-status":
+        return { validated: request.sessionId === "accepted", newTables: [] };
+      case "review-prepare":
+        return prepare;
+      case "review-accept":
+        return { ...source, sessionId: "accepted" };
+      case "sample":
+        return { nodes: [], edges: [] };
+      case "cancel":
+        return { cancelled: true };
+      default:
+        throw new Error(`Unexpected operation ${request.op}`);
+    }
+  });
+  return { rpc, provider: { mode: "Chrome", rpc } as Provider };
+}
+async function open(provider: Provider) {
+  await act(async () => root.render(<ProbeApp provider={provider} />));
+  await act(async () => button("Explore demo").click());
+}
+
+it("opens a clean mapping directly without mounting review", async () => {
+  const { provider, rpc } = transport(
+    Promise.resolve({
+      mapping: source.mapping,
+      findings: [],
+      validationId: "clean",
+    }),
+  );
+  await open(provider);
+  expect(rpc.mock.calls.filter(([r]) => r.op === "review-accept")).toHaveLength(
+    1,
+  );
+  expect(rpc.mock.calls.filter(([r]) => r.op === "sample")).toHaveLength(1);
+  expect(rpc.mock.calls.some(([r]) => r.op === "review-discover")).toBe(false);
+  expect(container.querySelector("dialog")).toBeNull();
+});
+
+it.each(["success", "error"])(
+  "cancelling an opening check stays in schema when its response is a late %s",
+  async (outcome) => {
+    let resolve!: (value: unknown) => void, reject!: (error: Error) => void;
+    const pending = new Promise((yes, no) => {
+      resolve = yes;
+      reject = no;
+    });
+    const { provider, rpc } = transport(pending);
+    await open(provider);
+    expect(button("Cancel check")).toBeDefined();
+    await act(async () => button("Cancel check").click());
+    await act(async () => {
+      if (outcome === "success")
+        resolve({
+          mapping: source.mapping,
+          findings: [],
+          validationId: "late",
+        });
+      else reject(new Error("Operation cancelled"));
+    });
+    expect(container.textContent).toContain("Understand your graph");
+    expect(container.querySelector("dialog")).toBeNull();
+    expect(
+      rpc.mock.calls.some(
+        ([r]) =>
+          r.op === "review-accept" ||
+          r.op === "review-discover" ||
+          r.op === "sample",
+      ),
+    ).toBe(false);
+    expect(button("Cancel check")).toBeUndefined();
+  },
+);

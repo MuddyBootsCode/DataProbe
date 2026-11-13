@@ -30,6 +30,9 @@ fn outdated(started: std::time::SystemTime) -> bool {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     explorer_core::apply_env_aliases();
+    if std::env::args().any(|a| a == "--review-worker") {
+        return explorer_core::discovery::worker_main().await;
+    }
     if std::env::args().any(|a| a == "--query-worker") {
         return explorer_core::query::worker_main().await;
     }

@@ -23,7 +23,7 @@ export interface NodeMapping {
 export interface EdgeMapping {
   label: string;
   table: string;
-  key: string;
+  key?: string | null;
   source: string;
   target: string;
   sourceType: string;
@@ -34,6 +34,14 @@ export interface Mapping {
   nodes: NodeMapping[];
   edges: EdgeMapping[];
 }
+export interface DataFinding {
+  kind: "null-key" | "duplicate-key" | "null-endpoint" | "missing-endpoint";
+  table: string;
+  column: string;
+  nodeType?: string;
+  message: string;
+  examples: Value[];
+}
 export interface Appearance {
   icon: string;
   color: string;
@@ -43,6 +51,12 @@ export interface Appearance {
   subtitleTemplate?: string | null;
 }
 export interface Workspace {
+  review?: {
+    inventory: Record<string, string>;
+    checks: Record<string, string>;
+    excluded: string[];
+    warnings?: DataFinding[];
+  } | null;
   visual?: import("./graph-interactions").VisualSettings;
   workbench?: import("./local-work").LocalWork;
   revision: number;
@@ -158,7 +172,6 @@ export interface Source {
   project?: ProjectInfo | null;
   publishedTables?: Table[] | null;
   sampleScope?: string | null;
-  mappingFile?: string | null;
 }
 export interface Entity {
   id: string;

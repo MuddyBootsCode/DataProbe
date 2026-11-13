@@ -30,7 +30,7 @@ async fn source_list_prepares_a_demo_only_inside_its_data_root() -> anyhow::Resu
     let other_config = root.join("other-config");
     let service = Service::new(restricted.canonicalize()?, other_config.clone())?;
     let sources = service.dispatch(json!({"op":"sources"})).await?;
-    assert_eq!(sources["sources"].as_array().unwrap().len(), 1);
+    assert!(sources["sources"].as_array().unwrap().is_empty());
     assert!(!other_config.join("demo").exists());
     Ok(())
 }
@@ -277,11 +277,11 @@ async fn unrelated_mapping_and_source_budget_are_enforced() -> anyhow::Result<()
         edges: vec![],
     };
     std::fs::write(
-        directory.join("graph-explorer.json"),
-        serde_json::to_vec(&mapping)?,
+        directory.join("hdc-demo-workspace.json"),
+        serde_json::to_vec(&json!({"revision":0,"mapping":mapping,"appearance":{}}))?,
     )?;
     let source = source::open(&root, &directory, &root.join("config")).await?;
-    assert_eq!(source.mapping_file.as_deref(), Some("graph-explorer.json"));
+    assert_eq!(source.mapping.as_ref().unwrap().nodes[0].label, "Device");
     assert_eq!(sample(&source, 2, 500).await?.nodes.len(), 3);
     let result = query::execute(QueryInput {
         source: source.clone(),
@@ -436,8 +436,8 @@ async fn settings_persist_and_graph_limits_apply_to_real_lance_data() -> anyhow:
         edges: vec![],
     };
     std::fs::write(
-        directory.join("graph-explorer.json"),
-        serde_json::to_vec(&mapping)?,
+        directory.join("hdc-demo-workspace.json"),
+        serde_json::to_vec(&json!({"revision":0,"mapping":mapping,"appearance":{}}))?,
     )?;
     let opened: Source = serde_json::from_value(
         reopened
@@ -1402,7 +1402,7 @@ async fn key_columns_with_spaces_sample_inspect_and_resolve() -> anyhow::Result<
         edges: vec![EdgeMapping {
             label: "FEEDS".into(),
             table: "feeds".into(),
-            key: "link id".into(),
+            key: Some("link id".into()),
             source: "from asset".into(),
             target: "to asset".into(),
             source_type: "Asset".into(),
@@ -1479,8 +1479,8 @@ async fn data_check_reports_null_and_repeated_keys_and_dangling_endpoints() -> a
     )
     .await?;
     std::fs::write(
-        dir.join("probe.json"),
-        json!({"version":1,"nodes":[{"label":"Person","table":"people","key":"id"}],"edges":[{"label":"KNOWS","table":"knows","key":"edge_id","source":"src","target":"dst","sourceType":"Person","targetType":"Person"}]}).to_string(),
+        dir.join("hdc-demo-workspace.json"),
+        json!({"revision":0,"appearance":{},"mapping":{"version":1,"nodes":[{"label":"Person","table":"people","key":"id"}],"edges":[{"label":"KNOWS","table":"knows","key":"edge_id","source":"src","target":"dst","sourceType":"Person","targetType":"Person"}]}}).to_string(),
     )?;
     let expected = [
         "`people.id`: 1 of 4 keys are null",
@@ -1490,7 +1490,7 @@ async fn data_check_reports_null_and_repeated_keys_and_dangling_endpoints() -> a
     ];
 
     let source = source::open(&dir, &dir, &temp.path().join("config")).await?;
-    let mapping = source.mapping.as_ref().context("descriptor loads")?;
+    let mapping = source.mapping.as_ref().context("saved mapping loads")?;
     assert_eq!(
         query::data_findings(mapping, &source.tables).await?,
         expected
@@ -1509,6 +1509,7 @@ async fn data_check_reports_null_and_repeated_keys_and_dangling_endpoints() -> a
     assert!(steps.contains(&"Keys and endpoints: 4 findings".to_string()));
     assert!(steps.contains(&format!("{}: check data", expected[2])));
 
+    std::fs::write(dir.join("probe.json"), serde_json::to_vec(mapping)?)?;
     let error = source::check_descriptor(&dir)
         .await
         .unwrap_err()

@@ -66,13 +66,17 @@ query; press **Run query** when you're ready.
 
 ## Configure a graph mapping
 
-A graph mapping identifies node tables/keys and relationship tables/keys with
-typed endpoints. Place a version-one `probe.json` beside the tables, or
-use **Schema → Mapping** to import/edit and validate one. Probe still loads the
-older name `graph-explorer.json`; `probe.json` wins when both exist. The Mapping
-dialog names the file it read, and its info icon shows the same graph as a
-lance-csr `GraphConfig`. This example expects
-`people.lance` and `knows.lance` with the named columns:
+Open a directory of Lance tables. Probe profiles candidate keys and endpoints,
+then validates complete selected columns. A complete, clean mapping opens the
+graph directly. **Edit mapping** opens the review when you want to change it;
+ambiguous candidates or invalid identities open the review automatically.
+
+Probe's local workspace owns the mapping. A `probe.json` or
+`graph-explorer.json` beside the data is **not** loaded or watched by the app.
+Use **Edit mapping → Advanced → Import or export mapping JSON** to import one
+explicitly. Later file edits take effect only when you import again. Probe does
+not create or rewrite a descriptor in the source directory. Named projects keep
+independent mappings. This example expects `people.lance` and `knows.lance`:
 
 ```json
 {
@@ -90,26 +94,35 @@ lance-csr `GraphConfig`. This example expects
 }
 ```
 
-Relationship endpoint columns must have the same type as the mapped node keys.
-Missing columns, nested or null-typed keys and mismatched endpoint types fail
-validation. Validation reads schemas, not data. To check that keys are
-non-null and unique and that every endpoint names an existing node, run
-**Tools → Check data access**; it scans the key and endpoint columns and lists
-what it finds. Keep keys unique within each type: Probe identifies nodes and relationships by key,
-and repeated keys make different rows look like one. A relationship table
-without its own ID column can use `src` or `dst` as its key when that column has
-no repeats. Equal IDs in different types remain distinct. Nested values and wide integers retain their types; 64-bit values can
-appear as exact decimal strings.
+Relationship endpoint columns must have the same type as their mapped node keys.
+Missing columns, unsupported identity types, null/duplicate identity keys and
+unsigned identities beyond signed 64-bit range block opening. UUID strings and
+exact integers are supported; binary UUID identities are not yet supported.
 
-Mappings are application metadata. Probe does not rewrite source schemas or
-data and does not build a persistent CSR index. Standalone source sessions pin
-opened table versions; reopen the source to refresh them. Linked Bind projects use
-the publication's schema and exact version set instead.
+Missing or null relationship endpoints produce warnings. Review their example
+values and either correct the mapping or choose **Open graph with warnings**.
+The graph displays valid connections, keeps a warning notice, and leaves all
+original data unchanged. Cached checks retain acknowledged warnings. Unchanged
+table versions and manifest/schema fingerprints reuse previous checks; new
+tables produce a nonblocking notice and can be mapped or explicitly excluded.
 
-On a source without a mapping, **Schema → Mapping** opens with a starter built
-from column names: a table with `src` and `dst` columns becomes a relationship,
-and any other table with an `id` column becomes a node. Fill in each
-relationship's `sourceType`, `targetType` and `key`, then **Validate and save**.
+A relationship record identity is optional. Without one, equal source,
+destination and type triples appear as one logical relationship. Its graph
+properties contain the endpoint columns; other properties belong to individual
+records in the inspector's pager. Raw Cypher filters and counts retain record
+semantics. Choose **Individual records → Record identity (optional)** to keep parallel relationships
+and their properties separate. Record lookup remains available during queries.
+
+**Open graph** checks a changed mapping and saves it in one
+step when clean. **Done** closes an unchanged mapping without rescanning or replacing the displayed result. Changing a mapping invalidates the previous validation token.
+Mappings that would invalidate saved virtual properties are rejected before
+saving; update those definitions first. **Tools → Check data access** remains
+available for an explicit complete data check.
+
+Standalone sessions pin opened table versions; reopen to refresh. Linked Bind
+projects follow their publication's mapping and exact versions. Unlinking keeps
+those versions while allowing local mapping edits. Portable project imports keep
+mapping/exclusion choices but revalidate against the destination's data.
 
 ## Write `probe.json` with an agent
 
@@ -124,16 +137,28 @@ cargo run -p explorer-server -- --check <dir>      # validate <dir>/probe.json; 
 
 A descriptor has `"version": 1`, a `nodes` list and an `edges` list. Each node
 has `label`, `table` (the `.lance` directory name without its extension), `key`
-and an optional `display` column. Each relationship has `label`, `table`, `key`,
+and an optional `display` column. Each relationship has `label`, `table`, an optional `key`,
 `source` and `target` (its endpoint columns) and `sourceType` and `targetType`
 (the node labels they point to). Endpoint columns must have the same type as
 the node key they point to.
 
-Run `--describe`, write `probe.json` beside the tables, run `--check`, and fix
+Run `--describe`, write `probe.json` beside the tables for CLI validation, run
+`--check`, and fix
 whatever it reports until it passes. `--check` also scans the key and endpoint
 columns, and reports null or repeated keys and endpoint values with no matching
 node. A wrong `sourceType` or `targetType` usually shows up as endpoints that
-are not in the node table.
+are not in the node table. Import the checked document through **Edit mapping**;
+placing it beside the data does not load it into the app.
+
+## Discover and review a graph
+
+Open a directory of Lance tables. **Review graph** proposes table roles and keys without requiring a descriptor file or conventional column names. Choose **Nodes**, **Relationships**, or **Exclude** for each table; revise labels, node identities, and relationship endpoint columns/types. The review starts with a compact summary. New or unresolved tables and tables with findings expand automatically; established mappings stay collapsed. **Individual records** and **Display name** hold optional settings. **Why this mapping?** shows sampled evidence and alternatives. Sampling does not prove uniqueness or referential integrity.
+
+Complete, clean mappings open automatically. Use **Open graph** for manual changes; resolve identity errors or explicitly acknowledge endpoint warnings. The mapping is stored in Probe's local workspace. Reopening unchanged tables reuses validation. Added tables produce a nonblocking **Review mappings** notice; changed mapped tables and their dependent checks need revalidation. Excluded tables remain excluded. Use **Refresh source** to check for changes while the app is open. **Cancel check** stops the automatic opening check and leaves the schema available without starting another review.
+
+New relationship mappings need no ID column. Equal source/destination/type triples appear as one relationship; select it and use **Records** to inspect each original row, including rows with different properties. Pages contain up to 100 records. Raw query rows and counts retain their original meaning. Existing explicitly keyed mappings continue to keep parallel relationships separate. Integer and text identities, including UUID strings, are supported; binary UUID identities and unsigned identities above signed 64-bit range require another representation. Source data is never rewritten.
+
+JSON examples below remain available for advanced import and existing integrations. For keyless relationships, omit `key` from each relationship entry.
 
 ## Save a project and customize its appearance
 

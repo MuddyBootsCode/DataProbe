@@ -1,3 +1,4 @@
+import { GraphReview, type ReviewDraft } from "./GraphReview";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
@@ -91,7 +92,7 @@ import {
 } from "./local-work";
 import { ErrorText } from "./ErrorText";
 import { InfoTip } from "./InfoTip";
-import { graphConfigSnippet, starterMapping } from "./graph-config";
+import { graphConfigSnippet } from "./graph-config";
 import { parseBindLink } from "./bind-link";
 
 const APP_VERSION = "0.1.0";
@@ -155,6 +156,8 @@ export function ProbeApp({ provider }: { provider: Provider }) {
   const [sources, setSources] = useState<Sources | null>(null),
     [openDialog, setOpenDialog] = useState(false),
     [mappingDialog, setMappingDialog] = useState(false),
+    [reviewDraft, setReviewDraft] = useState<ReviewDraft | null>(null),
+    [reviewRequestId, setReviewRequestId] = useState<string | null>(null),
     [etlFocus, setEtlFocus] = useState<string>(),
     [newerPublication, setNewerPublication] = useState<string | null>(null);
   const [projectsOpen, setProjectsOpen] = useState(false),
@@ -167,6 +170,10 @@ export function ProbeApp({ provider }: { provider: Provider }) {
       Partial<Record<"schema" | "explore", Layout>>
     >({});
   const defaultSettings = useRef(settings);
+  const [reviewStatus, setReviewStatus] = useState<{
+    validated: boolean;
+    newTables: string[];
+  } | null>(null);
   const [selection, setSelection] = useState<Selection>(null),
     [inspector, setInspector] = useState(true),
     [query, setQuery] = useState(""),
@@ -276,6 +283,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
   queryRef.current = query;
   const queryParametersRef = useRef(queryParameters),
     autoExplore = useRef(false);
+  const cancelledReview = useRef<string | null>(null);
   queryParametersRef.current = queryParameters;
   const effective = useMemo(
     () =>
@@ -310,9 +318,68 @@ export function ProbeApp({ provider }: { provider: Provider }) {
       source?.mapping
     ) {
       autoExplore.current = false;
-      void run();
+      void sample();
     }
-  }, [view, busy, running, source?.sessionId]);
+  }, [view, busy, running, source?.sessionId, reviewStatus?.validated]);
+  useEffect(() => {
+    setReviewStatus(null);
+    setReviewDraft(null);
+    setReviewRequestId(null);
+    if (!source || source.workspace.etlLink?.follow) return;
+    let cancelled = false;
+    const requestId = crypto.randomUUID();
+    const rpc = <T,>(op: string, extra: Record<string, unknown> = {}) =>
+      provider.rpc<T>({ op, sessionId: source.sessionId, ...extra });
+    void (async () => {
+      try {
+        const status = await rpc<{ validated: boolean; newTables: string[] }>(
+          "review-status",
+        );
+        if (cancelled) return;
+        setReviewStatus(status);
+        if (status.validated) {
+          setView("graph");
+          return;
+        }
+        setReviewRequestId(requestId);
+        const draft = await rpc<ReviewDraft>("review-prepare", { requestId });
+        if (cancelled) return;
+        if (cancelledReview.current === requestId) {
+          setView("schema");
+          return;
+        }
+        if (draft.validationId && !draft.findings?.length) {
+          setReviewRequestId(null);
+          const accepted = await rpc<Source>("review-accept", {
+            validationId: draft.validationId,
+          });
+          if (!cancelled) {
+            setMappingDialog(false);
+            acceptSource(accepted);
+          }
+        } else {
+          setReviewDraft(draft);
+          setView("schema");
+          setMappingDialog(true);
+        }
+      } catch (e) {
+        if (!cancelled) {
+          if (cancelledReview.current === requestId) {
+            setView("schema");
+            return;
+          }
+          setError(String(e));
+          setMappingDialog(true);
+        }
+      } finally {
+        if (!cancelled) setReviewRequestId(null);
+      }
+    })();
+    return () => {
+      cancelled = true;
+      void rpc("cancel", { requestId });
+    };
+  }, [source?.sessionId]);
   const openLink = source?.workspace.etlLink;
   useEffect(() => {
     setNewerPublication(null);
@@ -573,7 +640,21 @@ export function ProbeApp({ provider }: { provider: Provider }) {
         ].includes(op)
       ) {
         generation.current++;
-        acceptSource(value as Source);
+        if (op === "project-create" || op === "etl-unlink") {
+          const next = value as Source;
+          sourceRef.current = next;
+          setSource(next);
+          try {
+            localStorage.setItem(
+              LAST_OPEN,
+              JSON.stringify({ project: next.project!.id }),
+            );
+          } catch {
+            /* Reopening is optional when browser storage is unavailable. */
+          }
+        } else {
+          acceptSource(value as Source);
+        }
         setProjectsOpen(false);
         setEtlOpen(false);
       } else if (op === "project-import") {
@@ -1111,6 +1192,14 @@ export function ProbeApp({ provider }: { provider: Provider }) {
       scheduleSave("layouts", "preferences", { layouts });
   }
   async function sample() {
+    if (
+      sourceRef.current &&
+      !sourceRef.current.workspace.etlLink &&
+      !reviewStatus?.validated
+    ) {
+      setMappingDialog(true);
+      return;
+    }
     const ticket = generation.current;
     setBusy("Loading graph");
     setError("");
@@ -1140,7 +1229,12 @@ export function ProbeApp({ provider }: { provider: Provider }) {
       contextEntityId?: string;
     },
   ) {
-    if (running || busy || !sourceRef.current?.mapping) return;
+    if (running || busy || reviewRequestId || !sourceRef.current?.mapping)
+      return;
+    if (!sourceRef.current.workspace.etlLink && !reviewStatus?.validated) {
+      setMappingDialog(true);
+      return;
+    }
     autoExplore.current = false;
     const ticket = generation.current,
       id = crypto.randomUUID(),
@@ -1318,6 +1412,39 @@ export function ProbeApp({ provider }: { provider: Provider }) {
   };
   return (
     <div className={`app-shell${navCollapsed ? " nav-collapsed" : ""}`}>
+      <div className="review-notices">
+        {reviewRequestId && (
+          <div className="review-notice" role="status">
+            Checking graph keys and endpoints…{" "}
+            <button
+              onClick={() => {
+                cancelledReview.current = reviewRequestId;
+                setMappingDialog(false);
+                void request("cancel", { requestId: reviewRequestId }).catch(
+                  (e) => setError(String(e)),
+                );
+              }}
+            >
+              Cancel check
+            </button>
+          </div>
+        )}
+        {!!reviewStatus?.newTables.length && (
+          <div className="review-notice" role="status">
+            New tables found · {reviewStatus.newTables.length}
+            <button onClick={() => setMappingDialog(true)}>
+              Review mappings
+            </button>
+          </div>
+        )}
+        {!!source?.workspace.review?.warnings?.length && (
+          <div className="review-notice" role="status">
+            Some relationships have missing endpoints; the graph shows the valid
+            portion.
+            <button onClick={() => setMappingDialog(true)}>Edit mapping</button>
+          </div>
+        )}
+      </div>
       <header className="topbar">
         <div className="brand">
           <div className="brand-mark">
@@ -1621,6 +1748,13 @@ export function ProbeApp({ provider }: { provider: Provider }) {
                       <strong className="menu-heading">
                         Property conditions
                       </strong>
+                      {source.mapping.edges.some((e) => !e.key) && (
+                        <p className="small muted">
+                          Grouped relationships expose endpoint columns. Filter
+                          individual record properties in Cypher, or choose a
+                          record identity in Edit mapping.
+                        </p>
+                      )}
                       <input
                         aria-label="Loaded property name"
                         placeholder="Property name"
@@ -1733,6 +1867,29 @@ export function ProbeApp({ provider }: { provider: Provider }) {
                 </button>
               )}
               {source && view === "schema" && (
+                <>
+                  {!!reviewStatus?.newTables.length && (
+                    <span role="status">
+                      New tables found · {reviewStatus.newTables.length}
+                    </span>
+                  )}
+                  {!source.workspace.etlLink && (
+                    <button
+                      disabled={!!busy || !!running}
+                      onClick={() =>
+                        source.project
+                          ? void projectAction("project-open", {
+                              id: source.project.id,
+                            })
+                          : void openSource(source.path)
+                      }
+                    >
+                      Refresh source
+                    </button>
+                  )}
+                </>
+              )}
+              {source && view === "schema" && (
                 <button
                   title={
                     source.workspace.etlLink?.follow
@@ -1741,7 +1898,10 @@ export function ProbeApp({ provider }: { provider: Provider }) {
                   }
                   onClick={() => setMappingDialog(true)}
                 >
-                  <FontAwesomeIcon icon={faSliders} /> Mapping
+                  <FontAwesomeIcon icon={faSliders} />{" "}
+                  {reviewStatus?.newTables.length
+                    ? "Review new tables"
+                    : "Edit mapping"}
                 </button>
               )}
               {selectedIds.length > 0 && view === "graph" && (
@@ -2108,6 +2268,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
                   source={effective}
                   entity={selection.entity}
                   virtualValues={visualValues[selection.entity.id]}
+                  rpc={request}
                 />
               ) : selection.kind === "table" ? (
                 <>
@@ -2627,39 +2788,66 @@ export function ProbeApp({ provider }: { provider: Provider }) {
           <p className="small muted">
             Data root: {sources?.root ?? "Connecting…"}
           </p>
+          {error && (
+            <p className="form-error" role="alert">
+              {error}
+            </p>
+          )}
           <SourcePath onOpen={openSource} busy={!!busy} />
         </Modal>
       )}
-      {mappingDialog && source && (
-        <MappingDialog
-          source={source}
-          onClose={() => setMappingDialog(false)}
-          onApply={async (mapping) => {
-            setBusy("Validating mapping");
-            try {
-              await flushSaves();
-              const value = await request<Source>("mapping", { mapping });
-              setSource(value);
-              sourceRef.current = value;
-              generation.current++;
-              setRunning(null);
-              setDrafts({});
-              setHiddenTypes([]);
-              changeQuery(starterQuery(value.mapping));
-              autoExplore.current = true;
-              setMappingDialog(false);
-              setGraph(emptyGraph);
-              setExpandedGraph(false);
-              setResult(null);
-              setSelection(null);
-            } catch (e) {
-              setError(String(e));
-              throw e;
-            } finally {
-              setBusy("");
+      {mappingDialog &&
+        !reviewRequestId &&
+        source &&
+        !source.workspace.etlLink?.follow && (
+          <Modal
+            title={
+              reviewStatus?.newTables.length
+                ? "Review new tables"
+                : reviewStatus?.validated
+                  ? "Edit mapping"
+                  : "Review graph"
             }
-          }}
-        />
+            className="graph-review-modal"
+            onClose={() => setMappingDialog(false)}
+          >
+            <GraphReview
+              source={source}
+              rpc={request}
+              validated={reviewStatus?.validated}
+              initial={reviewDraft}
+              onClose={() => setMappingDialog(false)}
+              onAccepted={(value) => {
+                acceptSource(value);
+                setMappingDialog(false);
+              }}
+            />
+          </Modal>
+        )}
+      {mappingDialog && source && source.workspace.etlLink?.follow && (
+        <Modal
+          title="Bind graph mapping"
+          onClose={() => setMappingDialog(false)}
+        >
+          <p>
+            This mapping follows its Bind publication. Edit it in Bind, then
+            refresh the publication here.
+          </p>
+          <details open>
+            <summary>Mapping JSON</summary>
+            <textarea
+              aria-label="Graph mapping JSON"
+              readOnly
+              value={JSON.stringify(source.mapping, null, 2)}
+            />
+          </details>
+          <details>
+            <summary>Use this graph in lance-csr</summary>
+            <pre className="mapping-snippet">
+              {graphConfigSnippet(source.mapping)}
+            </pre>
+          </details>
+        </Modal>
       )}
     </div>
   );
@@ -3400,11 +3588,21 @@ function RelationshipInspector({
         </div>
       </div>
       <p className="small muted">
-        {edge.table} · key: {edge.key}
+        {edge.table} ·{" "}
+        {edge.key
+          ? `record key: ${edge.key}`
+          : "grouped by source, destination, and type"}
       </p>
       <p className="small muted">
         Endpoints: {edge.source} → {edge.target}
       </p>
+      {!edge.key && (
+        <p className="small muted">
+          Only endpoint columns apply to the grouped relationship. Inspect its
+          underlying records for other properties, or choose a record identity
+          in Edit mapping.
+        </p>
+      )}
       <Fields fields={table.fields} />
     </>
   );
@@ -3573,7 +3771,9 @@ function EntityInspector({
   entity,
   source,
   virtualValues,
+  rpc,
 }: {
+  rpc: (op: string, body?: Record<string, unknown>) => Promise<any>;
   entity: Entity;
   source: Source;
   virtualValues?: Record<string, Value>;
@@ -3602,8 +3802,19 @@ function EntityInspector({
       <div className="source-context">
         <FontAwesomeIcon icon={faTable} />
         {entity.table}
-        <span>ID {String(entity.key)}</span>
+        <span>
+          {entity.source && Array.isArray(entity.key)
+            ? "Grouped by source and destination"
+            : `ID ${String(entity.key)}`}
+        </span>
       </div>
+      {entity.source && Array.isArray(entity.key) && (
+        <RelationshipRecords
+          key={`${source.sessionId}:${entity.id}`}
+          entity={entity}
+          rpc={rpc}
+        />
+      )}
       <div className="property-list">
         {Object.entries({ ...entity.properties, ...virtualValues }).map(
           ([key, value]) => (
@@ -3627,6 +3838,89 @@ function EntityInspector({
     </>
   );
 }
+export function RelationshipRecords({
+  entity,
+  rpc,
+}: {
+  entity: Entity;
+  rpc: (op: string, body?: Record<string, unknown>) => Promise<any>;
+}) {
+  const [offset, setOffset] = useState(0),
+    [page, setPage] = useState<any>(null),
+    [selected, setSelected] = useState(0),
+    [error, setError] = useState("");
+  useEffect(() => {
+    let cancelled = false;
+    const requestId = crypto.randomUUID();
+    setPage(null);
+    setError("");
+    rpc("relationship-records", { id: entity.id, offset, requestId })
+      .then((value) => {
+        if (!cancelled) {
+          setPage(value);
+          setSelected(0);
+        }
+      })
+      .catch((e) => {
+        if (!cancelled) setError(String(e));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [entity.id, offset]);
+  return (
+    <section aria-label="Underlying relationship records">
+      <h3>Records {page ? `· ${page.totalRows}` : ""}</h3>
+      <p className="small muted">
+        These records share the same source, destination, and type. Select a
+        record to inspect its properties.
+      </p>
+      {error && <p role="alert">{error}</p>}
+      {!page && !error && <p role="status">Loading records…</p>}
+      {page && (
+        <>
+          <label>
+            Record
+            <select
+              value={selected}
+              onChange={(e) => setSelected(Number(e.target.value))}
+            >
+              {page.rows.map((_: unknown, i: number) => (
+                <option key={i} value={i}>
+                  Record {offset + i + 1}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="dialog-actions">
+            <button
+              disabled={!offset}
+              onClick={() => setOffset(Math.max(0, offset - 100))}
+            >
+              Previous 100
+            </button>
+            <button
+              disabled={offset + page.rows.length >= page.totalRows}
+              onClick={() => setOffset(offset + 100)}
+            >
+              Next 100
+            </button>
+          </div>
+          {Object.entries(page.rows[selected] ?? {}).map(([name, value]) => (
+            <div className="property" key={name}>
+              <div className="property-key">
+                <strong>{name}</strong>
+                <Copy value={value as Value} />
+              </div>
+              <ValueView value={value as Value} />
+            </div>
+          ))}
+        </>
+      )}
+    </section>
+  );
+}
+
 function Copy({ value }: { value: Value }) {
   const [copied, setCopied] = useState(false);
   return (
@@ -3978,127 +4272,5 @@ function Modal({
       </div>
       {children}
     </dialog>
-  );
-}
-
-function MappingDialog({
-  source,
-  onClose,
-  onApply,
-}: {
-  source: Source;
-  onClose: () => void;
-  onApply: (mapping: Mapping) => Promise<void>;
-}) {
-  const [text, setText] = useState(
-      JSON.stringify(
-        source.mapping ??
-          (source.workspace.etlLink
-            ? { version: 1, nodes: [], edges: [] }
-            : starterMapping(source.tables)),
-        null,
-        2,
-      ),
-    ),
-    [error, setError] = useState(""),
-    [busy, setBusy] = useState(false),
-    linked = source.workspace.etlLink?.follow
-      ? source.workspace.etlLink
-      : undefined;
-  return (
-    <Modal title="Graph mapping" onClose={onClose}>
-      <div className="parameter-help-heading">
-        <p className="muted">
-          {linked
-            ? "This project's graph mapping comes from its Bind publication."
-            : "Explicitly map table keys and relationship endpoints. Validate and save checks column names and types; Tools → Check data access checks keys and endpoints against the data."}
-        </p>
-        <InfoTip label="How this maps to lance-csr" below>
-          <strong>Same graph in lance-csr</strong>
-          <p>
-            Each node entry is <code>node_table(label, key)</code>; each edge is{" "}
-            <code>
-              rel_table(label, sourceType, targetType, source, target)
-            </code>
-            . lance-csr names each dataset after its label.
-          </p>
-          <pre className="mapping-snippet">
-            {graphConfigSnippet(source.mapping)}
-          </pre>
-        </InfoTip>
-      </div>
-      {linked ? (
-        <div className="parameter-help-heading">
-          <p className="small muted">
-            From Bind publication {linked.publicationId.slice(0, 8)} · edit in
-            Bind
-          </p>
-          <InfoTip label="Why this mapping is read-only">
-            <p>
-              This project follows a Bind publication, so its graph mapping
-              comes from Bind. Change node and relationship roles in Bind's
-              Schema tab, publish, then use Refresh publication here.
-            </p>
-          </InfoTip>
-        </div>
-      ) : (
-        <>
-          <p className="small muted">
-            {source.mappingFile
-              ? `From ${source.mappingFile}`
-              : "Not saved to a file"}
-          </p>
-          <label className="field-label" htmlFor="mapping-file">
-            Import descriptor
-          </label>
-          <input
-            id="mapping-file"
-            type="file"
-            accept=".json,application/json"
-            onChange={async (e) => {
-              const file = e.target.files?.[0];
-              if (file) setText(await file.text());
-            }}
-          />
-        </>
-      )}
-      <details className="mapping-editor" open>
-        <summary>Mapping JSON</summary>
-        <textarea
-          aria-label="Graph mapping JSON"
-          spellCheck={false}
-          readOnly={!!linked}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-        />
-      </details>
-      {error && (
-        <p role="alert" className="form-error">
-          <ErrorText message={error} />
-        </p>
-      )}
-      <div className="dialog-actions">
-        <button onClick={onClose}>{linked ? "Close" : "Cancel"}</button>
-        {!linked && (
-          <button
-            className="primary"
-            disabled={busy}
-            onClick={async () => {
-              setBusy(true);
-              setError("");
-              try {
-                await onApply(JSON.parse(text) as Mapping);
-              } catch (e) {
-                setError(String(e));
-              } finally {
-                setBusy(false);
-              }
-            }}
-          >
-            {busy ? "Validating…" : "Validate and save"}
-          </button>
-        )}
-      </div>
-    </Modal>
   );
 }

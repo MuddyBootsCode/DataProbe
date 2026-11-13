@@ -16,6 +16,8 @@ struct Session {
     /// The engine for `source.session_id`, built once in the background when a graph opens.
     engine: (String, Arc<OnceCell<Arc<CypherEngine>>>),
     result: Option<QueryResult>,
+    validation: Option<(String, Mapping, crate::discovery::AcceptedReview)>,
+    review_ready: bool,
 }
 
 impl Session {
@@ -78,7 +80,9 @@ impl Service {
     /// Warm the pinned engine and its in-memory CSR off the async runtime, without a query deadline.
     async fn warm(&self) {
         let mut guard = self.session.lock().await;
-        let Some(session) = guard.as_mut().filter(|s| s.source.mapping.is_some()) else {
+        let Some(session) = guard.as_mut().filter(|s| {
+            s.source.mapping.is_some() && (s.review_ready || s.source.workspace.etl_link.is_some())
+        }) else {
             return;
         };
         if session.engine.0 == session.source.session_id {
@@ -96,10 +100,76 @@ impl Service {
 
     async fn handle(&self, request: Value) -> Result<Value> {
         let op = request["op"].as_str().context("Missing operation")?;
-        if matches!(op, "mapping" | "project-create") {
+        if op == "project-create" {
             self.cancel_all().await;
         }
         match op {
+            "review-status"
+            | "review-discover"
+            | "review-prepare"
+            | "review-validate"
+            | "relationship-records" => self.review_operation(op, &request).await,
+            "review-accept" => {
+                self.cancel_all().await;
+                let mut guard = self.session.lock().await;
+                let session = guard.as_mut().context("Open a source first")?;
+                ensure!(
+                    request["sessionId"].as_str() == Some(&session.source.session_id),
+                    "Source session changed"
+                );
+                let (id, mapping, receipt) = session
+                    .validation
+                    .as_ref()
+                    .context("Validate the mapping before opening the graph")?;
+                ensure!(
+                    request["validationId"].as_str() == Some(id),
+                    "Mapping validation changed"
+                );
+                ensure!(
+                    receipt.warnings.is_empty() || request["acknowledgeWarnings"] == true,
+                    "Review and acknowledge the incomplete relationship warnings before opening"
+                );
+                ensure!(
+                    !session
+                        .source
+                        .workspace
+                        .etl_link
+                        .as_ref()
+                        .is_some_and(|l| l.follow),
+                    "Edit linked mappings in Bind"
+                );
+                let tables = if session.source.workspace.etl_link.is_some() {
+                    session.source.tables.clone()
+                } else {
+                    source::describe(std::path::Path::new(&session.source.path))
+                        .await?
+                        .0
+                };
+                ensure!(
+                    crate::discovery::inventory(&tables).await? == receipt.inventory,
+                    "Source tables changed; refresh and validate again"
+                );
+                let mut workspace = session.source.workspace.clone();
+                workspace.mapping = Some(mapping.clone());
+                workspace.review = Some(receipt.clone());
+                let mut candidate = session.source.clone();
+                candidate.mapping = workspace.mapping.clone();
+                crate::visual::validate_source(&workspace, &candidate)
+                    .context("This mapping would invalidate virtual properties. Update or remove them before changing their node types")?;
+                let workspace = self.save_workspace(
+                    &session.source,
+                    &workspace,
+                    session.source.workspace.revision,
+                )?;
+                session.source.mapping = workspace.mapping.clone();
+                session.source.workspace = workspace;
+                session.source.session_id = uuid::Uuid::new_v4().to_string();
+                session.source.diagnostic = None;
+                session.validation = None;
+                session.review_ready = true;
+                session.result = None;
+                Ok(json!(session.source))
+            }
             "neighbor-compile" | "visual-compile" => {
                 let guard = self.session.lock().await;
                 let source = &guard.as_ref().context("Open a source first")?.source;
@@ -357,6 +427,8 @@ impl Service {
                     source: opened.clone(),
                     engine: Default::default(),
                     result: None,
+                    validation: None,
+                    review_ready: false,
                 });
                 Ok(json!(opened))
             }
@@ -420,6 +492,8 @@ impl Service {
                     source: opened.clone(),
                     engine: Default::default(),
                     result: None,
+                    validation: None,
+                    review_ready: false,
                 });
                 Ok(json!(opened))
             }
@@ -499,6 +573,7 @@ impl Service {
                                 | "layouts"
                                 | "workbench"
                                 | "visual"
+                                | "review"
                         )),
                     "Unknown project setting"
                 );
@@ -508,6 +583,12 @@ impl Service {
                     .unwrap()
                     .insert("revision".into(), json!(0));
                 let mut workspace: Workspace = serde_json::from_value(workspace_value)?;
+                if let Some(review) = &mut workspace.review {
+                    // Imported choices travel; validation belongs to the destination's data.
+                    review.inventory.clear();
+                    review.checks.clear();
+                    review.warnings.clear();
+                }
                 if workspace.settings.is_none() {
                     workspace.settings = Some(self.settings()?);
                 }
@@ -551,6 +632,8 @@ impl Service {
                     source: opened.clone(),
                     engine: Default::default(),
                     result: None,
+                    validation: None,
+                    review_ready: false,
                 });
                 Ok(json!(opened))
             }
@@ -566,13 +649,19 @@ impl Service {
                     Some(project.workspace),
                 )
                 .await?;
-                crate::visual::validate_source(&opened.workspace, &opened)?;
+                if let Err(error) = crate::visual::validate_source(&opened.workspace, &opened) {
+                    opened.diagnostic = Some(format!(
+                        "Update the saved virtual properties or mapping: {error}"
+                    ));
+                }
                 opened.project = Some(project.info);
                 self.cancel_all().await;
                 *self.session.lock().await = Some(Session {
                     source: opened.clone(),
                     engine: Default::default(),
                     result: None,
+                    validation: None,
+                    review_ready: false,
                 });
                 Ok(json!(opened))
             }
@@ -690,9 +779,10 @@ impl Service {
                 Ok(json!(self.settings()?))
             }
             "sources" => {
-                let mut entries = vec![
-                    json!({"name":self.root.file_name().unwrap_or_default().to_string_lossy(),"path":self.root}),
-                ];
+                let mut entries = vec![];
+                if source::has_tables(&self.root) {
+                    entries.push(json!({"name":self.root.file_name().unwrap_or_default().to_string_lossy(),"path":self.root}));
+                }
                 let demo = self.config.join("demo");
                 if std::env::var_os("GRAPH_EXPLORER_ROOT").is_none()
                     && self.config.canonicalize()?.starts_with(&self.root)
@@ -714,6 +804,9 @@ impl Service {
                     let e = e?;
                     if e.path().is_dir() && !e.file_name().to_string_lossy().starts_with('.') {
                         if let Ok(path) = source::contained(&self.root, &e.path()) {
+                            if !source::has_tables(&path) {
+                                continue;
+                            }
                             entries
                                 .push(json!({"name":e.file_name().to_string_lossy(),"path":path}));
                         }
@@ -729,6 +822,8 @@ impl Service {
                     source: opened.clone(),
                     engine: Default::default(),
                     result: None,
+                    validation: None,
+                    review_ready: false,
                 });
                 Ok(json!(opened))
             }
@@ -846,7 +941,7 @@ impl Service {
                         session.source.workspace = workspace;
                         session.source.project = Some(info);
                         session.source.session_id = uuid::Uuid::new_v4().to_string();
-                        session.result = None;
+                        // Naming the current workspace does not replace its retained result.
                         Ok(json!(session.source))
                     }
                     "preferences" => {
@@ -890,26 +985,6 @@ impl Service {
                                 .context("Missing workspace revision")?,
                         )?;
                         Ok(json!(session.source.workspace))
-                    }
-                    "mapping" => {
-                        ensure!(!session.source.workspace.etl_link.as_ref().is_some_and(|link|link.follow),"The linked schema is managed by Bind. Detach the snapshot before editing its graph mapping.");
-                        let mapping: Mapping = serde_json::from_value(request["mapping"].clone())?;
-                        source::validate_mapping(&mapping, &session.source.tables)?;
-                        let mut candidate = session.source.clone();
-                        candidate.mapping = Some(mapping.clone());
-                        let mut workspace = session.source.workspace.clone();
-                        workspace.mapping = Some(mapping);
-                        let workspace = self.save_workspace(
-                            &candidate,
-                            &workspace,
-                            session.source.workspace.revision,
-                        )?;
-                        candidate.workspace = workspace;
-                        candidate.session_id = uuid::Uuid::new_v4().to_string();
-                        candidate.diagnostic = None;
-                        session.source = candidate;
-                        session.result = None;
-                        Ok(json!(session.source))
                     }
                     "expansion-compile" => {
                         let pattern: ExpansionPattern =
@@ -1085,6 +1160,134 @@ impl Service {
             s.result = Some(result);
         }
         Ok(json!(first))
+    }
+
+    async fn review_operation(&self, op: &str, request: &Value) -> Result<Value> {
+        let source = {
+            let guard = self.session.lock().await;
+            let session = guard.as_ref().context("Open a source first")?;
+            ensure!(
+                request["sessionId"].as_str() == Some(&session.source.session_id),
+                "Source session changed"
+            );
+            session.source.clone()
+        };
+        if op == "review-status" {
+            let value = crate::discovery::status(&source).await?;
+            let mut guard = self.session.lock().await;
+            if let Some(session) = guard
+                .as_mut()
+                .filter(|s| s.source.session_id == source.session_id)
+            {
+                session.review_ready = value["validated"] == true;
+            }
+            return Ok(value);
+        }
+        if op == "relationship-records" {
+            let value = tokio::time::timeout(
+                Duration::from_secs(30),
+                crate::discovery::records(
+                    &source,
+                    request["id"].as_str().context("Missing relationship ID")?,
+                    request["offset"].as_u64().unwrap_or(0).try_into()?,
+                ),
+            )
+            .await
+            .context("Record lookup timed out; try a smaller table or add an endpoint index")??;
+            ensure!(
+                self.session
+                    .lock()
+                    .await
+                    .as_ref()
+                    .is_some_and(|s| s.source.session_id == source.session_id),
+                "Source changed during record lookup"
+            );
+            return Ok(value);
+        }
+        if matches!(op, "review-validate" | "review-prepare") {
+            if let Some(session) = self.session.lock().await.as_mut() {
+                session.validation = None;
+            }
+        }
+        let id = request["requestId"]
+            .as_str()
+            .context("Missing request ID")?
+            .to_string();
+        let notify = Arc::new(Notify::new());
+        {
+            let mut active = self.active.lock().await;
+            ensure!(active.is_empty(), "Cancel the running operation first");
+            active.insert(id.clone(), notify.clone());
+        }
+        let execution = async {
+            let mut child = tokio::process::Command::new(std::env::current_exe()?)
+                .arg("--review-worker")
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null())
+                .kill_on_drop(true)
+                .spawn()?;
+            let mut stdin = child.stdin.take().unwrap();
+            stdin
+                .write_all(&serde_json::to_vec(
+                    &json!({"source":source,"request":request}),
+                )?)
+                .await?;
+            drop(stdin);
+            let mut output = vec![];
+            child
+                .stdout
+                .take()
+                .unwrap()
+                .take((query::RESULT_BYTES + 1) as u64)
+                .read_to_end(&mut output)
+                .await?;
+            ensure!(
+                output.len() <= query::RESULT_BYTES,
+                "Review response exceeds 10 MiB; select fewer columns"
+            );
+            ensure!(child.wait().await?.success(), "Review worker failed");
+            let value: Value = serde_json::from_slice(&output)?;
+            if let Some(error) = value["error"].as_str() {
+                bail!("{error}");
+            }
+            anyhow::Ok(value["ok"].clone())
+        };
+        let result = tokio::select! { _ = notify.notified() => Err(anyhow::anyhow!("Operation cancelled")), result = execution => result };
+        self.active.lock().await.remove(&id);
+        let mut value = result?;
+        let mut guard = self.session.lock().await;
+        let session = guard.as_mut().context("Source closed")?;
+        ensure!(
+            session.source.session_id == source.session_id,
+            "Source changed during review"
+        );
+        if matches!(op, "review-validate" | "review-prepare") {
+            session.validation = None;
+            if value["receipt"].is_object()
+                && value["findings"].as_array().is_some_and(|fs| {
+                    fs.iter().all(|f| {
+                        matches!(
+                            f["kind"].as_str(),
+                            Some("null-endpoint" | "missing-endpoint")
+                        )
+                    })
+                })
+            {
+                let token = uuid::Uuid::new_v4().to_string();
+                session.validation = Some((
+                    token.clone(),
+                    serde_json::from_value(if op == "review-prepare" {
+                        value["mapping"].clone()
+                    } else {
+                        request["mapping"].clone()
+                    })?,
+                    serde_json::from_value(value["receipt"].take())?,
+                ));
+                value["validationId"] = json!(token);
+            }
+        }
+        Ok(value)
     }
 
     fn settings(&self) -> Result<Settings> {

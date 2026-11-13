@@ -17,6 +17,25 @@ env:
   RUSTFLAGS: '-C debuginfo=line-tables-only'
   RUST_BACKTRACE: '1'
 jobs:
+  released-engine:
+    name: Released lance-csr dependency
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Require the published optional-key API before merge
+        run: |
+          python - <<'PY'
+          import pathlib, tomllib
+          root = tomllib.loads(pathlib.Path('Cargo.toml').read_text())
+          engine = next(p for p in tomllib.loads(pathlib.Path('Cargo.lock').read_text())['package'] if p['name'] == 'lance-csr')
+          assert 'lance-csr' not in root.get('patch', {}).get('crates-io', {}), 'Waiting for lance-csr 0.10.0: remove the development Git patch after publication'
+          assert engine.get('source', '').startswith('registry+') and tuple(map(int, engine['version'].split('.')[:2])) >= (0, 10), 'Use the published lance-csr 0.10.0 API'
+          PY
   check:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -62,3 +81,5 @@ jobs:
         run: cargo test --locked --no-run
       - name: Run Rust tests
         run: cargo test --locked
+      - name: Graph review and concurrent record inspection
+        run: python scripts/discovery-smoke.py target/debug/explorer-server

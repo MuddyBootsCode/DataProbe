@@ -173,6 +173,16 @@ fn main() {
         }
         return;
     }
+    if std::env::args().any(|a| a == "--review-worker") {
+        if let Err(e) = tokio::runtime::Runtime::new()
+            .expect("review runtime")
+            .block_on(explorer_core::discovery::worker_main())
+        {
+            eprintln!("{e:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if std::env::args().any(|a| a == "--query-worker") {
         let runtime = tokio::runtime::Runtime::new().expect("query runtime");
         if let Err(e) = runtime.block_on(explorer_core::query::worker_main()) {

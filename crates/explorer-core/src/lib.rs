@@ -69,3 +69,5 @@ mod env_aliases {
         );
     }
 }
+
+pub mod discovery;

@@ -72,6 +72,8 @@ pub struct Workspace {
     pub visual: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub etl_link: Option<crate::etl::EtlLink>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<crate::discovery::AcceptedReview>,
 }
 
 /// String-encoded scalar preserves integer precision across both JavaScript hosts.
@@ -197,9 +199,6 @@ pub struct Source {
     pub published_tables: Option<Vec<Table>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sample_scope: Option<String>,
-    /// File name the mapping was read from, when it came from a descriptor beside the tables.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mapping_file: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

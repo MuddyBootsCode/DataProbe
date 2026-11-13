@@ -40,7 +40,16 @@ fn strings(values: impl IntoIterator<Item = String>) -> ArrayRef {
 
 /// Repeated startup preserves an existing fixture; incomplete directories fail clearly.
 pub async fn generate(path: &Path) -> Result<()> {
-    if crate::source::descriptor_path(path).is_some() {
+    if let Some(descriptor) = crate::source::descriptor_path(path) {
+        if !path.join("hdc-demo-workspace.json").exists() {
+            let mapping: Mapping = serde_json::from_slice(&std::fs::read(descriptor)?)?;
+            std::fs::write(
+                path.join("hdc-demo-workspace.json"),
+                serde_json::to_vec(
+                    &serde_json::json!({"revision":0,"mapping":mapping,"appearance":{}}),
+                )?,
+            )?;
+        }
         return Ok(());
     }
     ensure!(
@@ -235,7 +244,7 @@ pub async fn generate(path: &Path) -> Result<()> {
             EdgeMapping {
                 label: "KNOWS".into(),
                 table: "knows".into(),
-                key: "edge_id".into(),
+                key: Some("edge_id".into()),
                 source: "src".into(),
                 target: "dst".into(),
                 source_type: "Person".into(),
@@ -244,7 +253,7 @@ pub async fn generate(path: &Path) -> Result<()> {
             EdgeMapping {
                 label: "WORKS_ON".into(),
                 table: "works_on".into(),
-                key: "edge_id".into(),
+                key: Some("edge_id".into()),
                 source: "src".into(),
                 target: "dst".into(),
                 source_type: "Person".into(),
@@ -253,7 +262,7 @@ pub async fn generate(path: &Path) -> Result<()> {
             EdgeMapping {
                 label: "AUTHORED".into(),
                 table: "authored".into(),
-                key: "edge_id".into(),
+                key: Some("edge_id".into()),
                 source: "src".into(),
                 target: "dst".into(),
                 source_type: "Person".into(),
@@ -264,6 +273,10 @@ pub async fn generate(path: &Path) -> Result<()> {
     std::fs::write(
         path.join("probe.json"),
         serde_json::to_vec_pretty(&mapping)?,
+    )?;
+    std::fs::write(
+        path.join("hdc-demo-workspace.json"),
+        serde_json::to_vec(&serde_json::json!({"revision":0,"mapping":mapping,"appearance":{}}))?,
     )?;
     Ok(())
 }
@@ -347,7 +360,7 @@ pub async fn interaction_demo(path: &Path) -> Result<()> {
         serde_json::to_vec_pretty(&mapping)?,
     )?;
     let hdc: serde_json::Value = serde_json::from_str(include_str!("hdc-style.json"))?;
-    let workspace = serde_json::json!({"revision":0,"mapping":null,"appearance":{"Person":{"icon":"person","color":hdc["palette"][0],"size":12,"display":"name","subtitleTemplate":"{city} · {age}"},"Vehicle":{"icon":"car","color":hdc["palette"][1],"size":12,"display":"model","displayTemplate":"{make} {model}","subtitleTemplate":"{year}"}},"savedQueries":[
+    let workspace = serde_json::json!({"revision":0,"mapping":mapping,"appearance":{"Person":{"icon":"person","color":hdc["palette"][0],"size":12,"display":"name","subtitleTemplate":"{city} · {age}"},"Vehicle":{"icon":"car","color":hdc["palette"][1],"size":12,"display":"model","displayTemplate":"{make} {model}","subtitleTemplate":"{year}"}},"savedQueries":[
  {"id":"people-age","name":"People in an age range","query":"MATCH (a:Person) WHERE a.age >= $minAge AND a.age <= $maxAge RETURN a LIMIT 50","parameters":{"minAge":{"type":"integer","value":"18"},"maxAge":{"type":"integer","value":"65"}},"prompt":{"title":"Choose an age range","fields":{"minAge":{"title":"Minimum age","type":"integer","min":"0","max":"120"},"maxAge":{"title":"Maximum age","type":"integer","min":"0","max":"120"}}}},
  {"id":"selected-person","name":"This person's connections","nodeType":"Person","query":"MATCH (a:Person)-[r]-(b) WHERE a.id = $nodeKey RETURN a,r,b LIMIT 50","parameters":{},"prompt":{"title":"Connections from selected person","fields":{}}},
  {"id":"selected-vehicle","name":"Owners of this vehicle","nodeType":"Vehicle","query":"MATCH (a:Person)-[r:OWNS]->(v:Vehicle) WHERE v.id = $nodeKey RETURN a,r,v LIMIT 50","parameters":{},"prompt":{"title":"Vehicle owners","fields":{}}},

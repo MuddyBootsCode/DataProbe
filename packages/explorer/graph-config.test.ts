@@ -1,48 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { graphConfigSnippet, starterMapping } from "./graph-config";
-import type { Table } from "./types";
-
-const table = (name: string, columns: string[]): Table => ({
-  name,
-  path: `${name}.lance`,
-  version: 1,
-  rows: 0,
-  fields: columns.map((c) => ({
-    name: c,
-    dataType: "Int64",
-    nullable: false,
-    children: [],
-  })),
-});
-
-describe("starterMapping", () => {
-  it("maps id tables to nodes, src/dst tables to relationships, and skips the rest", () => {
-    expect(
-      starterMapping([
-        table("Customer", ["id", "name"]),
-        table("PLACED", ["id", "src", "dst"]),
-        table("notes", ["text"]),
-      ]),
-    ).toEqual({
-      version: 1,
-      nodes: [
-        { label: "Customer", table: "Customer", key: "id", display: null },
-      ],
-      edges: [
-        {
-          label: "PLACED",
-          table: "PLACED",
-          key: "",
-          source: "src",
-          target: "dst",
-          sourceType: "",
-          targetType: "",
-        },
-      ],
-    });
-  });
-});
-
+import { graphConfigSnippet } from "./graph-config";
 describe("graphConfigSnippet", () => {
   it("maps nodes and relationships onto the lance-csr builder", () => {
     const text = graphConfigSnippet({

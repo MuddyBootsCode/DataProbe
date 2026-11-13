@@ -81,25 +81,8 @@ pub(crate) async fn open_with_workspace(
         Workspace::default()
     };
     let tables = tables(root, &path).await?;
-    let descriptor = if path.extension().is_some_and(|s| s == "lance") {
-        None
-    } else {
-        descriptor_path(&path)
-    };
     let mut diagnostic = None;
-    let mut mapping_file = None;
     let mut mapping = workspace.mapping.clone();
-    if mapping.is_none() {
-        if let Some(p) = descriptor {
-            match contained(root, &p).and_then(|p| read_json::<Mapping>(&p)) {
-                Ok(m) => {
-                    mapping = Some(m);
-                    mapping_file = p.file_name().map(|n| n.to_string_lossy().into_owned());
-                }
-                Err(e) => diagnostic = Some(format!("Incompatible graph descriptor: {e}")),
-            }
-        }
-    }
     if let Some(m) = &mapping {
         if let Err(e) = validate_mapping(m, &tables) {
             diagnostic = Some(e.to_string());
@@ -121,7 +104,6 @@ pub(crate) async fn open_with_workspace(
         project: None,
         published_tables: None,
         sample_scope: None,
-        mapping_file,
         diagnostic,
     })
 }
@@ -146,6 +128,17 @@ pub async fn check_descriptor(directory: &Path) -> Result<PathBuf> {
     let findings = crate::query::data_findings(&mapping, &tables).await?;
     ensure!(findings.is_empty(), "{}", findings.join("\n"));
     Ok(file)
+}
+
+/// A source is a Lance directory or a directory with immediate Lance children.
+pub fn has_tables(path: &Path) -> bool {
+    path.is_dir()
+        && (path.extension().is_some_and(|s| s == "lance")
+            || std::fs::read_dir(path).is_ok_and(|entries| {
+                entries.filter_map(Result::ok).any(|e| {
+                    e.path().is_dir() && e.path().extension().is_some_and(|s| s == "lance")
+                })
+            }))
 }
 
 /// Schema and row count of each `.lance` table at `path`: the table itself, or its immediate children.
@@ -211,7 +204,13 @@ fn key<'a>(table: &'a Table, name: &str) -> Result<&'a Field> {
 
 pub fn validate_mapping(mapping: &Mapping, tables: &[Table]) -> Result<()> {
     mapping.validate()?;
-    for table in tables {
+    let used: HashSet<_> = mapping
+        .nodes
+        .iter()
+        .map(|n| &n.table)
+        .chain(mapping.edges.iter().map(|e| &e.table))
+        .collect();
+    for table in tables.iter().filter(|t| used.contains(&t.name)) {
         ensure!(
             table
                 .fields
@@ -239,7 +238,7 @@ pub fn validate_mapping(mapping: &Mapping, tables: &[Table]) -> Result<()> {
             .iter()
             .find(|t| t.name == e.table)
             .context("Mapped relationship table not found")?;
-        for name in [&e.key, &e.source, &e.target] {
+        for name in e.key.iter().chain([&e.source, &e.target]) {
             key(t, name)?;
         }
         for (label, key) in [(&e.source_type, &e.source), (&e.target_type, &e.target)] {

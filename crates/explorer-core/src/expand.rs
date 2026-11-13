@@ -218,13 +218,46 @@ pub fn compile(source: &Source, pattern: ExpansionPattern) -> Result<CompiledExp
                 .iter()
                 .find(|m| m.label == edge.label)
                 .unwrap();
-            let key_field = field(source, &mapping_edge.table, &mapping_edge.key)?;
-            let name = format!("anchor_r{index}");
-            parameters.insert(
-                name.clone(),
-                anchor_parameter(source, &edge.label, entity_id, &key_field.data_type)?,
-            );
-            conditions.push(format!("r{index}.{} = ${name}", mapping_edge.key));
+            let columns: Vec<(&str, String)> = if let Some(key) = &mapping_edge.key {
+                vec![(key, entity_id.clone())]
+            } else {
+                let (namespace, label, pair): (String, String, serde_json::Value) =
+                    serde_json::from_str(entity_id)?;
+                ensure!(
+                    namespace == source.source_id && label == edge.label.to_lowercase(),
+                    "Selected relationship belongs to another source or type"
+                );
+                let pair = pair
+                    .as_array()
+                    .filter(|p| p.len() == 2)
+                    .context("Invalid relationship endpoints")?;
+                vec![
+                    (
+                        &mapping_edge.source,
+                        serde_json::to_string(&(
+                            namespace.clone(),
+                            label.clone(),
+                            pair[0].clone(),
+                        ))?,
+                    ),
+                    (
+                        &mapping_edge.target,
+                        serde_json::to_string(&(namespace, label, pair[1].clone()))?,
+                    ),
+                ]
+            };
+            for (endpoint, (column, id)) in columns.iter().enumerate() {
+                let key_field = field(source, &mapping_edge.table, column)?;
+                let name = format!("anchor_r{index}_{endpoint}");
+                parameters.insert(
+                    name.clone(),
+                    anchor_parameter(source, &edge.label, id, &key_field.data_type)?,
+                );
+                conditions.push(format!(
+                    "r{index}.`{}` = ${name}",
+                    column.replace('`', "``")
+                ));
+            }
         }
     }
     for (index, filter) in pattern.filters.iter().enumerate() {

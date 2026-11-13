@@ -177,7 +177,21 @@ pub async fn execute(input: QueryInput) -> Result<QueryResult> {
                 if let Some(binding) = bindings.get(&variable.to_lowercase()) {
                     let name = item.alias.as_ref().unwrap_or(variable).to_lowercase();
                     let separator = if binding.node { "." } else { "__" };
-                    let column = format!("{name}{separator}{}", binding.key.to_lowercase());
+                    let Some(key_column) = &binding.key else {
+                        let e = mapping
+                            .edges
+                            .iter()
+                            .find(|e| e.label == binding.label)
+                            .unwrap();
+                        for row in &rows {
+                            let props = unprefixed(row.clone(), &format!("{name}__"));
+                            if let Some(value) = edge_entity(&input.source, e, &props) {
+                                edge_ids.insert(value.id);
+                            }
+                        }
+                        continue;
+                    };
+                    let column = format!("{name}{separator}{}", key_column.to_lowercase());
                     for row in &rows {
                         if let Some(key) = row.get(&column).filter(|key| !key.is_null()) {
                             let id = entity_id(&input.source.source_id, &binding.label, key);
@@ -351,7 +365,7 @@ fn validate_query_shape(query: &lance_csr::ast::CypherQuery) -> Result<()> {
 #[derive(Clone)]
 struct Binding {
     label: String,
-    key: String,
+    key: Option<String>,
     node: bool,
 }
 
@@ -375,7 +389,7 @@ fn bind_node(
                 variable.to_lowercase(),
                 Binding {
                     label: n.label.clone(),
-                    key: n.key.clone(),
+                    key: Some(n.key.clone()),
                     node: true,
                 },
             );
@@ -485,10 +499,42 @@ async fn pinned(table: &Table) -> Result<EngineSource> {
     Ok(EngineSource::open_lance(&table.path, Some(table.version), HashMap::new()).await?)
 }
 
-/// Null or repeated keys and endpoints with no matching node, one sentence each.
-///
-/// Scans whole key and endpoint columns of the pinned tables, so run it on request, never on open or save.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq)]
+#[serde(rename_all = "kebab-case")]
+pub enum FindingKind {
+    NullKey,
+    DuplicateKey,
+    NullEndpoint,
+    MissingEndpoint,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DataFinding {
+    pub kind: FindingKind,
+    pub table: String,
+    pub column: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_type: Option<String>,
+    pub message: String,
+    #[serde(default)]
+    pub examples: Vec<Value>,
+}
+
+/// Complete checks over pinned key and endpoint columns.
 pub async fn data_findings(mapping: &Mapping, tables: &[Table]) -> Result<Vec<String>> {
+    Ok(data_findings_skipping(mapping, tables, &HashSet::new())
+        .await?
+        .into_iter()
+        .map(|f| f.message)
+        .collect())
+}
+
+pub async fn data_findings_skipping(
+    mapping: &Mapping,
+    tables: &[Table],
+    skip: &HashSet<String>,
+) -> Result<Vec<DataFinding>> {
     let ident = |name: &str| format!("\"{}\"", name.replace('"', "\"\""));
     // Tables register under t0, t1, … so names like `Order` never meet SQL keywords.
     let mut alias = HashMap::new();
@@ -520,9 +566,24 @@ pub async fn data_findings(mapping: &Mapping, tables: &[Table]) -> Result<Vec<St
         }
     };
     let mut findings = vec![];
-    let keys = (mapping.nodes.iter().map(|n| (&n.table, &n.key)))
-        .chain(mapping.edges.iter().map(|e| (&e.table, &e.key)));
+    let finding = |kind, table: &str, column: &str, node_type: Option<&str>, message| DataFinding {
+        kind,
+        table: table.into(),
+        column: column.into(),
+        node_type: node_type.map(str::to_owned),
+        message,
+        examples: vec![],
+    };
+    let keys = (mapping.nodes.iter().map(|n| (&n.table, &n.key))).chain(
+        mapping
+            .edges
+            .iter()
+            .filter_map(|e| e.key.as_ref().map(|k| (&e.table, k))),
+    );
     for (table, key) in keys {
+        if skip.contains(&format!("key:{table}:{key}")) {
+            continue;
+        }
         let (t, k) = (&alias[table.as_str()], ident(key));
         let c = count(format!(
             "SELECT COUNT(*), COUNT({k}), COUNT(DISTINCT {k}) FROM {t}"
@@ -530,20 +591,35 @@ pub async fn data_findings(mapping: &Mapping, tables: &[Table]) -> Result<Vec<St
         .await?;
         let (total, present, distinct) = (c[0], c[1], c[2]);
         if total > present {
-            findings.push(format!(
-                "`{table}.{key}`: {} of {total} keys are null",
-                total - present
+            findings.push(finding(
+                FindingKind::NullKey,
+                table,
+                key,
+                None,
+                format!(
+                    "`{table}.{key}`: {} of {total} keys are null",
+                    total - present
+                ),
             ));
         }
         if present > distinct {
-            findings.push(format!(
-                "`{table}.{key}`: {} of {total} rows repeat another row's key",
-                present - distinct
+            findings.push(finding(
+                FindingKind::DuplicateKey,
+                table,
+                key,
+                None,
+                format!(
+                    "`{table}.{key}`: {} of {total} rows repeat another row's key",
+                    present - distinct
+                ),
             ));
         }
     }
     for e in &mapping.edges {
         for (column, label) in [(&e.source, &e.source_type), (&e.target, &e.target_type)] {
+            if skip.contains(&format!("end:{}:{column}:{label}", e.table)) {
+                continue;
+            }
             let node = (mapping.nodes.iter())
                 .find(|n| n.label.eq_ignore_ascii_case(label))
                 .context("Relationship endpoint type is not mapped")?;
@@ -561,16 +637,28 @@ pub async fn data_findings(mapping: &Mapping, tables: &[Table]) -> Result<Vec<St
             .await?[0];
             let (total, present) = (totals[0], totals[1]);
             if total > present {
-                findings.push(format!(
-                    "`{}.{column}`: {} of {total} values are null",
-                    e.table,
-                    total - present
+                findings.push(finding(
+                    FindingKind::NullEndpoint,
+                    &e.table,
+                    column,
+                    Some(label),
+                    format!(
+                        "`{}.{column}`: {} of {total} values are null",
+                        e.table,
+                        total - present
+                    ),
                 ));
             }
             if missing > 0 {
-                findings.push(format!(
-                    "`{}.{column}`: {missing} of {total} values are not in `{}.{}`",
-                    e.table, node.table, node.key
+                findings.push(finding(
+                    FindingKind::MissingEndpoint,
+                    &e.table,
+                    column,
+                    Some(label),
+                    format!(
+                        "`{}.{column}`: {missing} of {total} values are not in `{}.{}`",
+                        e.table, node.table, node.key
+                    ),
                 ));
             }
         }
@@ -603,6 +691,36 @@ pub async fn engine(source: &Source) -> Result<CypherEngine> {
         ..Default::default()
     };
     Ok(CypherEngine::with_options(config, sources, options).await?)
+}
+
+/// A keyless group's only common properties are its endpoints; row properties live in the pager.
+fn edge_entity(source: &Source, edge: &EdgeMapping, props: &Value) -> Option<Entity> {
+    let ends = [
+        (&*edge.source_type, &*edge.source),
+        (&*edge.target_type, &*edge.target),
+    ];
+    if let Some(key) = &edge.key {
+        return entity(source, &edge.label, &edge.table, key, props, Some(ends));
+    }
+    let a = property(props, &edge.source)
+        .filter(|v| !v.is_null())?
+        .clone();
+    let b = property(props, &edge.target)
+        .filter(|v| !v.is_null())?
+        .clone();
+    let pair = serde_json::json!([a, b]);
+    Some(Entity {
+        id: entity_id(&source.source_id, &edge.label, &pair),
+        label: edge.label.clone(),
+        table: edge.table.clone(),
+        key: pair,
+        properties: BTreeMap::from([
+            (edge.source.clone(), a.clone()),
+            (edge.target.clone(), b.clone()),
+        ]),
+        source: Some(entity_id(&source.source_id, &edge.source_type, &a)),
+        target: Some(entity_id(&source.source_id, &edge.target_type, &b)),
+    })
 }
 
 /// Entity properties keep the table's column names and order.
@@ -733,27 +851,62 @@ async fn lookup(
             let e = (mapping.edges.iter())
                 .find(|e| e.label.eq_ignore_ascii_case(&label))
                 .context("Result entity type is not mapped")?;
+            if e.key.is_none() {
+                let from = mapping
+                    .nodes
+                    .iter()
+                    .find(|n| n.label.eq_ignore_ascii_case(&e.source_type))
+                    .context("Source type missing")?;
+                let to = mapping
+                    .nodes
+                    .iter()
+                    .find(|n| n.label.eq_ignore_ascii_case(&e.target_type))
+                    .context("Target type missing")?;
+                for chunk in keys.chunks(64) {
+                    let mut conditions = vec![];
+                    let mut params = HashMap::new();
+                    for (i, key) in chunk.iter().enumerate() {
+                        let pair = key
+                            .as_array()
+                            .filter(|v| v.len() == 2)
+                            .context("Invalid relationship endpoints")?;
+                        params.insert(
+                            format!("a{i}"),
+                            key_values(source, &from.table, &from.key, vec![pair[0].clone()])?[0]
+                                .clone(),
+                        );
+                        params.insert(
+                            format!("b{i}"),
+                            key_values(source, &to.table, &to.key, vec![pair[1].clone()])?[0]
+                                .clone(),
+                        );
+                        conditions.push(format!(
+                            "(x.{} = $a{i} AND x.{} = $b{i})",
+                            quote(&e.source),
+                            quote(&e.target)
+                        ));
+                    }
+                    let text = format!("MATCH (:{})-[x:{}]->(:{}) WHERE {} RETURN DISTINCT x.{} AS from_key, x.{} AS to_key",quote(&e.source_type),quote(&e.label),quote(&e.target_type),conditions.join(" OR "),quote(&e.source),quote(&e.target));
+                    for row in fetch(engine, &text, params).await? {
+                        let props = serde_json::json!({e.source.clone():row.get("from_key"),e.target.clone():row.get("to_key")});
+                        if let Some(value) = edge_entity(source, e, &props) {
+                            found.entry(value.id.clone()).or_insert(value);
+                        }
+                    }
+                }
+                continue;
+            }
             let query = format!(
                 "MATCH (:{})-[x:{}]->(:{}) WHERE x.{} IN $keys RETURN x",
                 quote(&e.source_type),
                 quote(&e.label),
                 quote(&e.target_type),
-                quote(&e.key)
+                quote(e.key.as_ref().unwrap())
             );
-            let keys = key_values(source, &e.table, &e.key, keys)?;
+            let keys = key_values(source, &e.table, e.key.as_ref().unwrap(), keys)?;
             let rows = fetch(engine, &query, HashMap::from([("keys".into(), keys)])).await?;
-            let ends = [(&*e.source_type, &*e.source), (&*e.target_type, &*e.target)];
             rows.into_iter()
-                .filter_map(|row| {
-                    entity(
-                        source,
-                        &e.label,
-                        &e.table,
-                        &e.key,
-                        &unprefixed(row, "x__"),
-                        Some(ends),
-                    )
-                })
+                .filter_map(|row| edge_entity(source, e, &unprefixed(row, "x__")))
                 .collect()
         };
         for built in built {
@@ -859,7 +1012,7 @@ async fn neighbors(
                 continue;
             };
             let query = format!(
-                "MATCH (a:{})-[:{}]->(b:{}) WHERE {from_var}.{} IN $keys RETURN a.{} AS start_key, b.{} AS end_key LIMIT {cap}",
+                "MATCH (a:{})-[:{}]->(b:{}) WHERE {from_var}.{} IN $keys RETURN DISTINCT a.{} AS start_key, b.{} AS end_key LIMIT {cap}",
                 quote(&s.label),
                 quote(&e.label),
                 quote(&t.label),
@@ -981,31 +1134,34 @@ pub async fn sample(
         if edges.len() > limit * 2 {
             continue;
         }
+        let projection = if e.key.is_none() {
+            format!(
+                "DISTINCT r.{} AS from_key, r.{} AS to_key",
+                quote(&e.source),
+                quote(&e.target)
+            )
+        } else {
+            "r".into()
+        };
         let query = format!(
-            "MATCH (a:{})-[r:{}]->(b:{}) WHERE a.{} IN $a AND b.{} IN $b RETURN r LIMIT {}",
-            quote(&s.label),
-            quote(&e.label),
-            quote(&t.label),
-            quote(&s.key),
-            quote(&t.key),
-            limit * 2 + 1 - edges.len()
+            "MATCH (a:{})-[r:{}]->(b:{}) WHERE a.{} IN $a AND b.{} IN $b RETURN {projection} LIMIT {}",
+            quote(&s.label), quote(&e.label), quote(&t.label), quote(&s.key), quote(&t.key), limit * 2 + 1 - edges.len()
         );
         let params = HashMap::from([
             ("a".into(), key_values(source, &s.table, &s.key, a.clone())?),
             ("b".into(), key_values(source, &t.table, &t.key, b.clone())?),
         ]);
-        let ends = [(&*e.source_type, &*e.source), (&*e.target_type, &*e.target)];
         for row in fetch(engine, &query, params).await? {
-            edges.extend(entity(
-                source,
-                &e.label,
-                &e.table,
-                &e.key,
-                &unprefixed(row, "r__"),
-                Some(ends),
-            ));
+            let props = if e.key.is_none() {
+                serde_json::json!({e.source.clone():row.get("from_key"),e.target.clone():row.get("to_key")})
+            } else {
+                unprefixed(row, "r__")
+            };
+            edges.extend(edge_entity(source, e, &props));
         }
     }
+    let mut seen = HashSet::new();
+    edges.retain(|e| seen.insert(e.id.clone()));
     let mut found = HashMap::new();
     lookup(engine, source, &chosen, true, &mut found).await?;
     let truncated = order.len() < total || edges.len() > limit * 2;
@@ -1048,11 +1204,7 @@ fn collect_entities(
                             .edges
                             .iter()
                             .find(|e| e.label.eq_ignore_ascii_case(label))
-                            .and_then(|e| {
-                                let ends =
-                                    [(&*e.source_type, &*e.source), (&*e.target_type, &*e.target)];
-                                entity(source, &e.label, &e.table, &e.key, props, Some(ends))
-                            })
+                            .and_then(|e| edge_entity(source, e, props))
                     } else {
                         None
                     };
