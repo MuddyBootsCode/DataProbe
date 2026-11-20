@@ -8,8 +8,8 @@ anyhow.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["arbitrary_precision"] }
 tokio.workspace = true
-lance-csr = "=0.10.0"
-lance = "=13.0.0"
+lance-csr = "=0.13.1"
+lance = "=14.0.3"
 arrow = { version = "58", features = ["json"] }
 futures = "0.3"
 fs2 = "0.4"
