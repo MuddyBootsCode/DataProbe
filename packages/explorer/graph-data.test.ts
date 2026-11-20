@@ -6,9 +6,25 @@ import {
   linkArrow,
   graphBounds,
   mergeGraph,
+  nodeBadgeCenter,
 } from "./graph-data";
 import { entityName, typeStyle } from "./appearance";
 import type { Entity, Graph, Source } from "./types";
+
+it("places node count badges outside small nodes", () => {
+  const node = { x: 10, y: 10 };
+  for (const [nodeRadius, badgeRadius] of [
+    [4, 24],
+    [30, 12],
+  ]) {
+    const centre = nodeBadgeCenter(node, nodeRadius, badgeRadius);
+    const gap = Math.hypot(centre.x - node.x, centre.y - node.y);
+    // Overlap is a tenth of the badge, never more, so the node stays visible.
+    expect(gap).toBeCloseTo(nodeRadius + badgeRadius * 0.9, 6);
+    expect(centre.x).toBeGreaterThan(node.x);
+    expect(centre.y).toBeLessThan(node.y);
+  }
+});
 
 it("fits complete relationship curves and self-loops rather than just their endpoint nodes", () => {
   const source = { x: 0, y: 0 },

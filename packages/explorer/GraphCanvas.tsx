@@ -8,7 +8,13 @@ import type {
 import type { Entity, Graph, Source } from "./types";
 import { displayLabel, entityName, iconFor, typeStyle } from "./appearance";
 import { forceCollide } from "d3-force-3d";
-import { graphData, linkMidpoint, linkArrow, graphBounds } from "./graph-data";
+import {
+  graphData,
+  linkMidpoint,
+  linkArrow,
+  graphBounds,
+  nodeBadgeCenter,
+} from "./graph-data";
 import { layouts, layoutPositions, graphScope } from "./layouts";
 import type { Layout } from "./layouts";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
@@ -65,13 +71,17 @@ type Link = LinkObject<Node> & {
   __controlPoints?: number[] | null;
 };
 
-/** Counts stay legible in screen pixels while anchored to graph coordinates. */
+/** Counts stay legible in screen pixels while anchored to graph coordinates.
+ *
+ * With `nodeRadius`, (x, y) is the node centre and the badge sits outside that node; otherwise it is centred on (x, y).
+ */
 function countBadge(
   ctx: CanvasRenderingContext2D,
   count: number | undefined,
   x: number,
   y: number,
   scale: number,
+  nodeRadius?: number,
 ) {
   if (count === undefined) return;
   const text = count.toLocaleString();
@@ -81,6 +91,8 @@ function countBadge(
     10 / scale,
     ctx.measureText(text).width / 2 + 5 / scale,
   );
+  if (nodeRadius !== undefined)
+    ({ x, y } = nodeBadgeCenter({ x, y }, nodeRadius, radius));
   ctx.beginPath();
   ctx.arc(x, y, radius, 0, Math.PI * 2);
   ctx.fillStyle = "#0A0A0D";
@@ -832,7 +844,7 @@ export function GraphCanvas({
               ctx.restore();
             }
             if (schema || n.group)
-              countBadge(ctx, n.schemaCount, x + r * 0.72, y - r * 0.72, scale);
+              countBadge(ctx, n.schemaCount, x, y, scale, r);
           }}
           nodePointerAreaPaint={(n, color, ctx) => {
             ctx.fillStyle = color;

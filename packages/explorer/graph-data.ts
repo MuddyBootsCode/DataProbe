@@ -46,6 +46,16 @@ export function filterGraph(
   };
 }
 
+/** Badge centre on the node's upper-right diagonal, overlapping the rim by a tenth of the badge so it stays attached without covering the node. */
+export function nodeBadgeCenter(
+  node: { x: number; y: number },
+  nodeRadius: number,
+  badgeRadius: number,
+) {
+  const offset = (nodeRadius + badgeRadius * 0.9) * Math.SQRT1_2;
+  return { x: node.x + offset, y: node.y - offset };
+}
+
 /** Follow the renderer's quadratic/cubic curve so relationship badges sit on the link. */
 export function linkMidpoint(
   a: { x: number; y: number },
