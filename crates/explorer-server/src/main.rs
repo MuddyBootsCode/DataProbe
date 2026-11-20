@@ -33,9 +33,6 @@ async fn main() -> anyhow::Result<()> {
     if std::env::args().any(|a| a == "--review-worker") {
         return explorer_core::discovery::worker_main().await;
     }
-    if std::env::args().any(|a| a == "--query-worker") {
-        return explorer_core::query::worker_main().await;
-    }
     let args: Vec<String> = std::env::args().collect();
     if let Some(i) = args
         .iter()

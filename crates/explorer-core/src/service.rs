@@ -29,6 +29,19 @@ impl Session {
     }
 }
 
+/// Queries run on their own runtime so CPU-bound execution never starves the host's requests,
+/// including the Cancel that stops it. Static, so it is never dropped inside an async context.
+fn query_runtime() -> &'static tokio::runtime::Runtime {
+    static RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+    RUNTIME.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .thread_name("probe-query")
+            .enable_all()
+            .build()
+            .expect("query runtime")
+    })
+}
+
 /// Waits for an engine being built in the background instead of starting a second one.
 async fn ready(source: &Source, cell: &OnceCell<Arc<CypherEngine>>) -> Result<Arc<CypherEngine>> {
     let build = || async { anyhow::Ok(Arc::new(query::engine(source).await?)) };
@@ -1057,14 +1070,14 @@ impl Service {
     }
 
     async fn run_query(&self, request: &Value) -> Result<Value> {
-        let source = {
-            let guard = self.session.lock().await;
-            let s = guard.as_ref().context("Open a source first")?;
+        let (source, cell) = {
+            let mut guard = self.session.lock().await;
+            let s = guard.as_mut().context("Open a source first")?;
             ensure!(
                 request["sessionId"].as_str() == Some(&s.source.session_id),
                 "Source session changed"
             );
-            s.source.clone()
+            s.engine()
         };
         let id = request["requestId"]
             .as_str()
@@ -1101,48 +1114,27 @@ impl Service {
             );
             active.insert(id.clone(), notify.clone());
         }
-        let execution = async {
-            let mut child = tokio::process::Command::new(std::env::current_exe()?)
-                .arg("--query-worker")
-                .stdin(std::process::Stdio::piped())
-                .stdout(std::process::Stdio::piped())
-                .stderr(std::process::Stdio::null())
-                .kill_on_drop(true)
-                .spawn()?;
-            let input = QueryInput {
-                source: source.clone(),
-                query,
-                request_id: id.clone(),
-                node_limit,
-                parameters,
-            };
-            let mut stdin = child.stdin.take().unwrap();
-            stdin.write_all(&serde_json::to_vec(&input)?).await?;
-            drop(stdin);
-            let mut output = vec![];
-            child
-                .stdout
-                .take()
-                .unwrap()
-                .take((query::RESULT_BYTES + 1024) as u64)
-                .read_to_end(&mut output)
-                .await?;
-            ensure!(
-                output.len() <= query::RESULT_BYTES,
-                "Query response exceeds 10 MiB"
-            );
-            ensure!(child.wait().await?.success(), "Query worker failed");
-            let value: Value = serde_json::from_slice(&output)
-                .context("Query worker returned an invalid response")?;
-            if let Some(error) = value["error"].as_str() {
-                bail!("{error}");
-            }
-            Ok::<QueryResult, anyhow::Error>(serde_json::from_value(value["ok"].clone())?)
+        // The session's engine and its in-memory CSR are reused, so only the first query waits for them.
+        // A task turns an engine panic into an error, so the query slot below is always freed.
+        let input = QueryInput {
+            source: source.clone(),
+            query,
+            request_id: id.clone(),
+            node_limit,
+            parameters,
         };
-        // No deadline: a query runs until it finishes or the user cancels, which kills the worker.
+        let task = query_runtime().spawn(async move {
+            let engine = ready(&input.source, &cell).await?;
+            query::run(input, &engine).await
+        });
+        let abort = task.abort_handle();
+        // No deadline: a query runs until it finishes or the user cancels, which drops its stream.
         let result = tokio::select! {
-            _ = notify.notified() => Err(anyhow::anyhow!("Query cancelled")),
-            result = execution => result,
+            _ = notify.notified() => {
+                abort.abort();
+                Err(anyhow::anyhow!("Query cancelled"))
+            }
+            result = task => result.unwrap_or_else(|e| Err(anyhow::anyhow!("Query engine failed: {e}"))),
         };
         self.active.lock().await.remove(&id);
         let result = result?;

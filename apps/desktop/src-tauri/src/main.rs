@@ -149,7 +149,7 @@ fn desktop_self_test() -> Result<(), Box<dyn std::error::Error>> {
             .as_array()
             .is_none_or(Vec::is_empty)
         {
-            return Err(anyhow::anyhow!("Packaged query worker returned no nodes"));
+            return Err(anyhow::anyhow!("Packaged query returned no nodes"));
         }
         Ok::<_, anyhow::Error>(())
     });
@@ -178,14 +178,6 @@ fn main() {
             .expect("review runtime")
             .block_on(explorer_core::discovery::worker_main())
         {
-            eprintln!("{e:#}");
-            std::process::exit(1);
-        }
-        return;
-    }
-    if std::env::args().any(|a| a == "--query-worker") {
-        let runtime = tokio::runtime::Runtime::new().expect("query runtime");
-        if let Err(e) = runtime.block_on(explorer_core::query::worker_main()) {
             eprintln!("{e:#}");
             std::process::exit(1);
         }

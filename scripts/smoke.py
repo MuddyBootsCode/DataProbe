@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the real HTTP host, query workers and Lance files in an isolated directory."""
+"""Exercise the real HTTP host, its query engine and Lance files in an isolated directory."""
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
@@ -264,7 +264,7 @@ def main():
             assert rpc({'op': 'project-delete', 'id': imported['project']['id']})[0] == 200
             assert rpc({'op': 'project-delete', 'id': project_id})[0] == 200
             assert inventory(root / 'data') == before, 'Browsing changed source files'
-            print('PASS: HTTP credentials/origin/path scope, project CRUD/import/export/saved queries, anonymous default LIMIT 50, typed exact parameters, schema expansion branches, isolated previews and retained paging, graph limits, read-only enforcement, worker cancellation, scoped query forms, exact node-context binding, virtual projections, visual metadata portability, named graph styles, and unchanged source checksums.')
+            print('PASS: HTTP credentials/origin/path scope, project CRUD/import/export/saved queries, anonymous default LIMIT 50, typed exact parameters, schema expansion branches, isolated previews and retained paging, graph limits, read-only enforcement, query cancellation, scoped query forms, exact node-context binding, virtual projections, visual metadata portability, named graph styles, and unchanged source checksums.')
         finally:
             process.terminate()
             process.wait(timeout=10)

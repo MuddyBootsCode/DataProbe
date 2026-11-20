@@ -1,4 +1,4 @@
-"""Exercise graph review through the real HTTP host and disposable query workers."""
+"""Exercise graph review through the real HTTP host and review workers."""
 import json
 import copy
 from concurrent.futures import ThreadPoolExecutor

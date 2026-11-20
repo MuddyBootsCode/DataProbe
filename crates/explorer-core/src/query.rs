@@ -108,8 +108,16 @@ pub fn json_parameter(text: &str) -> Result<Value> {
     Ok(value)
 }
 
-/// Parse the complete statement before executing the engine's read-only language.
+/// Run one query on a fresh engine over the input's pinned source.
 pub async fn execute(input: QueryInput) -> Result<QueryResult> {
+    let engine = engine(&input.source).await?;
+    run(input, &engine).await
+}
+
+/// Parse the complete statement before executing the engine's read-only language.
+///
+/// Dropping the returned future drops the engine stream, which cancels the remaining work.
+pub async fn run(input: QueryInput, engine: &CypherEngine) -> Result<QueryResult> {
     ensure!(
         (1..=5000).contains(&input.node_limit),
         "Graph node limit must be between 1 and 5000"
@@ -123,7 +131,6 @@ pub async fn execute(input: QueryInput) -> Result<QueryResult> {
         .mapping
         .as_ref()
         .context("Graph mapping missing")?;
-    let engine = engine(&input.source).await?;
     let mut stream = engine
         .execute_stream(&input.query, typed_parameters(&input.parameters)?)
         .await?;
@@ -1247,25 +1254,6 @@ fn property<'a>(properties: &'a Value, key: &str) -> Option<&'a Value> {
         .iter()
         .find(|(name, _)| name.eq_ignore_ascii_case(key))
         .map(|(_, value)| value)
-}
-
-/// Worker protocol writes exactly one JSON envelope to stdout.
-pub async fn worker_main() -> Result<()> {
-    use std::io::{Read, Write};
-    let mut text = String::new();
-    std::io::stdin()
-        .take(1024 * 1024)
-        .read_to_string(&mut text)?;
-    let result = match serde_json::from_str::<QueryInput>(&text) {
-        Ok(input) => execute(input).await,
-        Err(e) => Err(e.into()),
-    };
-    let envelope = match result {
-        Ok(result) => serde_json::json!({"ok":result}),
-        Err(e) => serde_json::json!({"error":format!("{e:#}")}),
-    };
-    std::io::stdout().write_all(&serde_json::to_vec(&envelope)?)?;
-    Ok(())
 }
 
 #[cfg(test)]
