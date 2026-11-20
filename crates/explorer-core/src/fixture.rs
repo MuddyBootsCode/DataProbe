@@ -134,7 +134,8 @@ pub async fn generate(path: &Path) -> Result<()> {
     write(
         &path.join("projects.lance"),
         vec![
-            ("id", integers(1..=4)),
+            // Each node table gets its own ID range, so endpoints map to one table without a descriptor.
+            ("id", integers(101..=104)),
             (
                 "name",
                 strings(
@@ -157,7 +158,7 @@ pub async fn generate(path: &Path) -> Result<()> {
     write(
         &path.join("papers.lance"),
         vec![
-            ("id", integers(1..=8)),
+            ("id", integers(201..=208)),
             (
                 "title",
                 strings((1..=8).map(|i| format!("Research note {i:02}"))),
@@ -195,7 +196,7 @@ pub async fn generate(path: &Path) -> Result<()> {
         vec![
             ("edge_id", integers(1..=24)),
             ("src", integers(1..=24)),
-            ("dst", integers((0..24).map(|i| i % 4 + 1))),
+            ("dst", integers((0..24).map(|i| i % 4 + 101))),
             (
                 "role",
                 strings((0..24).map(|i| {
@@ -214,7 +215,7 @@ pub async fn generate(path: &Path) -> Result<()> {
         vec![
             ("edge_id", integers(1..=16)),
             ("src", integers(1..=16)),
-            ("dst", integers((0..16).map(|i| i % 8 + 1))),
+            ("dst", integers((0..16).map(|i| i % 8 + 201))),
         ],
     )
     .await?;

@@ -1527,3 +1527,60 @@ async fn data_check_reports_null_and_repeated_keys_and_dangling_endpoints() -> a
     source::check_descriptor(&demo).await?;
     Ok(())
 }
+
+/// Both demos open without a descriptor: every relationship endpoint fits exactly one node
+/// table, and the tables use the Lance file format Probe ships with.
+#[tokio::test]
+async fn demo_endpoints_fit_one_node_table() -> anyhow::Result<()> {
+    async fn ids(path: &std::path::Path, column: &str) -> anyhow::Result<HashSet<i64>> {
+        let dataset = lance::Dataset::open(path.to_str().unwrap()).await?;
+        assert_eq!(
+            dataset.manifest().data_storage_format.version.to_string(),
+            "2.2",
+            "{} is not Lance file format 2.2",
+            path.display()
+        );
+        let batch = dataset.scan().try_into_batch().await?;
+        let values = batch
+            .column_by_name(column)
+            .context("missing column")?
+            .as_any()
+            .downcast_ref::<arrow::array::Int64Array>()
+            .context("not Int64")?;
+        Ok(values.values().iter().copied().collect())
+    }
+    let temp = tempfile::tempdir()?;
+    let demo = temp.path().join("demo");
+    let interaction = temp.path().join("interaction-demo");
+    fixture::generate(&demo).await?;
+    fixture::interaction_demo(&interaction).await?;
+    for (dir, nodes, edges) in [
+        (
+            &demo,
+            ["people", "projects", "papers"].as_slice(),
+            ["knows", "works_on", "authored"].as_slice(),
+        ),
+        (
+            &interaction,
+            ["people", "vehicles"].as_slice(),
+            ["owns", "knows"].as_slice(),
+        ),
+    ] {
+        let mut node_ids = vec![];
+        for node in nodes {
+            node_ids.push((node, ids(&dir.join(format!("{node}.lance")), "id").await?));
+        }
+        for edge in edges {
+            for end in ["src", "dst"] {
+                let values = ids(&dir.join(format!("{edge}.lance")), end).await?;
+                let fits: Vec<_> = node_ids
+                    .iter()
+                    .filter(|(_, ids)| values.is_subset(ids))
+                    .map(|(name, _)| **name)
+                    .collect();
+                assert_eq!(fits.len(), 1, "{edge}.{end} fits {fits:?}");
+            }
+        }
+    }
+    Ok(())
+}

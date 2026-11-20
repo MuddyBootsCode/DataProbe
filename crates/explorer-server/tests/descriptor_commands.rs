@@ -42,7 +42,7 @@ fn describe_and_check_the_demo_descriptor() {
     let failed = server(&["--check", dir], temp.path());
     assert!(!failed.status.success());
     assert!(String::from_utf8_lossy(&failed.stderr)
-        .contains("`authored.dst`: 8 of 16 values are not in `projects.id`"));
+        .contains("`authored.dst`: 16 of 16 values are not in `projects.id`"));
 
     std::fs::write(&descriptor, text.replacen("edge_id", "edge_uid", 1)).unwrap();
     let failed = server(&["--check", dir], temp.path());
