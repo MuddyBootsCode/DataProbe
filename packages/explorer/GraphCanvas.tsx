@@ -358,8 +358,10 @@ export function GraphCanvas({
     const frame = requestAnimationFrame(() => fitGraph());
     return () => cancelAnimationFrame(frame);
   }, [data, size.width, size.height, reduced]);
+  // ForceGraph mounts only once the container has a size, so the forces wait for it.
+  const mounted = size.width > 0 && size.height > 0;
   useEffect(() => {
-    if (layout !== "force") return;
+    if (layout !== "force" || !mounted) return;
     api.current?.d3Force(
       "collide",
       forceCollide<Node>((node) =>
@@ -374,7 +376,7 @@ export function GraphCanvas({
         nodeDistance,
       );
     api.current?.d3ReheatSimulation();
-  }, [data, layout, nodeDistance, sizeSignature]);
+  }, [data, layout, nodeDistance, sizeSignature, mounted]);
   useEffect(() => {
     let first = 0,
       second = 0;
