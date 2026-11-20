@@ -3,7 +3,21 @@ name: CI
 on:
   push:
     branches: [main]
+    # Skip docs-only changes. README.md stays in: the release-metadata check reads its build markers.
+    paths:
+      - '**'
+      - '!**.md'
+      - '!docs/**'
+      - '!.github/ISSUE_TEMPLATE/**'
+      - 'README.md'
   pull_request:
+    # Skip docs-only changes. README.md stays in: the release-metadata check reads its build markers.
+    paths:
+      - '**'
+      - '!**.md'
+      - '!docs/**'
+      - '!.github/ISSUE_TEMPLATE/**'
+      - 'README.md'
   workflow_dispatch:
 permissions:
   contents: read
@@ -54,12 +68,16 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.95.0
         with:
           components: rustfmt
+      - name: Keep only the pinned Rust toolchain
+        # rust-cache hashes every installed toolchain into its key, and runner images ship their own
+        # stable Rust, which changes when GitHub updates the image. Without this the key changes too.
+        run: rustup toolchain list --quiet | grep -v '^1\.95\.0-' | xargs -r -n1 rustup toolchain uninstall
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: ci-linux
           # Pull requests restore main's cache but don't save copies that crowd it out.
+          # No cache-on-failure: a cancelled run saved a half-built target that later exact-match hits never replaced.
           save-if: ${{ github.ref == 'refs/heads/main' }}
-          cache-on-failure: true
       # The core library and browser host need only protoc; the desktop prerequisites live in desktop-build.yml.
       - name: Install protoc
         run: |
