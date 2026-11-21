@@ -32,6 +32,25 @@ export function NodeActions({
   useEffect(() => {
     root.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
   }, [showQueries]);
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    // Only the ring segments and query list take pointer events (see style.css),
+    // so a press anywhere else, including the square around the ring, closes it.
+    const down = (event: PointerEvent) => {
+      if (!root.current?.contains(event.target as Node)) close.current();
+    };
+    // Escape from anywhere; while focus is inside, the menu's own handler runs first.
+    const key = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented) close.current();
+    };
+    document.addEventListener("pointerdown", down, true);
+    document.addEventListener("keydown", key);
+    return () => {
+      document.removeEventListener("pointerdown", down, true);
+      document.removeEventListener("keydown", key);
+    };
+  }, []);
   const all = [
     ...actions,
     {

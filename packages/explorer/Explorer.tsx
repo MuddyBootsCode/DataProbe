@@ -92,6 +92,7 @@ import {
 } from "./local-work";
 import { ErrorText } from "./ErrorText";
 import { InfoTip } from "./InfoTip";
+import { usePopupDismissal } from "./popups";
 import { graphConfigSnippet } from "./graph-config";
 import { parseBindLink } from "./bind-link";
 
@@ -140,6 +141,7 @@ type Selection =
 
 /** One application owns navigation and selection for both desktop and browser hosts. */
 export function ProbeApp({ provider }: { provider: Provider }) {
+  usePopupDismissal();
   const [settings, setSettings] = useState<Settings>({
       theme: "dark",
       nodeLimit: 500,
@@ -1711,7 +1713,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
               {source?.mapping &&
                 view === "graph" &&
                 graph.nodes.length > 0 && (
-                  <details className="filter-menu">
+                  <details className="filter-menu" data-popup>
                     <summary>
                       <FontAwesomeIcon icon={faSliders} /> Filters
                       {hiddenTypes.length + propertyRules.length > 0 && (
@@ -1943,7 +1945,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
                 </button>
               )}
               {source && (
-                <details className="local-tool-menu">
+                <details className="local-tool-menu" data-popup>
                   <summary>Tools</summary>
                   <div>
                     {[
@@ -2441,7 +2443,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
                 <FontAwesomeIcon icon={faFloppyDisk} /> Saved queries
               </button>
               {Object.keys(queryParameters).length > 0 && (
-                <details className="query-bindings">
+                <details className="query-bindings" data-popup>
                   <summary>
                     Parameters · {Object.keys(queryParameters).length}
                   </summary>
@@ -2943,7 +2945,7 @@ function ProjectsDialog({
                 <span className="muted">Open</span>
               )}
             </button>
-            <details className="project-menu">
+            <details className="project-menu" data-popup>
               <summary
                 aria-label={`Actions for ${project.name}`}
                 title={`Actions for ${project.name}`}

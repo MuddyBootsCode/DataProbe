@@ -996,15 +996,7 @@ export function GraphCanvas({
       )}
       <div className="canvas-controls">
         {!schema && (
-          <details
-            className="canvas-help"
-            onKeyDown={(event) => {
-              if (event.key === "Escape" && event.currentTarget.open) {
-                event.currentTarget.open = false;
-                event.stopPropagation();
-              }
-            }}
-          >
+          <details className="canvas-help" data-popup>
             <summary title="Graph gestures" aria-label="Graph gestures">
               <FontAwesomeIcon icon={faCircleQuestion} />
             </summary>
@@ -1046,7 +1038,7 @@ export function GraphCanvas({
             <FontAwesomeIcon icon={faUnlock} />
           </button>
         )}
-        <details className="layout-picker">
+        <details className="layout-picker" data-popup>
           <summary title="Graph layout" aria-label="Graph layout">
             <FontAwesomeIcon icon={faLayerGroup} />
           </summary>

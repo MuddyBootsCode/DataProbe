@@ -228,7 +228,7 @@ export function SavedQueries({
                   <label htmlFor="saved-query-prompt-title">
                     Parameter dialog title
                   </label>
-                  <details className="parameter-help">
+                  <details className="parameter-help" data-popup>
                     <summary
                       aria-label="Parameter instructions"
                       title="Parameter instructions"
