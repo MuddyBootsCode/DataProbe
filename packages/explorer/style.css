@@ -1110,7 +1110,7 @@ th.row-index {
 }
 .error-banner {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 15px;
   background: var(--error-bg);
   border-bottom: 1px solid var(--error-line);
@@ -2328,14 +2328,33 @@ button.primary,
   max-height: min(460px, 70vh);
 }
 
-/* Raw service text behind a disclosure under a plain-language error. */
-[role="alert"] details {
-  margin-top: 6px;
-  font-size: 12px;
+/* Raw service text behind a More Info link after a plain-language error. */
+[role="alert"] .error-more {
+  display: inline-flex;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
 }
-[role="alert"] details code {
+/* In the dismissable banner, More Info sits at the right, just before the close button. */
+.error-banner > span {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 12px;
+}
+.error-banner .error-more {
+  margin-left: auto;
+}
+.error-banner .error-detail {
+  flex-basis: 100%;
+}
+[role="alert"] .error-detail {
   display: block;
   margin-top: 4px;
+  font-size: inherit;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

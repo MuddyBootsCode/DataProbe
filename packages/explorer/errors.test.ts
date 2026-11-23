@@ -16,6 +16,22 @@ describe("friendlyError", () => {
       friendlyError("Source session changed; reopen this view").text,
     ).toMatch(/reopened elsewhere/);
   });
+  it("names a missing property without internal column names", () => {
+    const raw =
+      "Error: Query planning error: Failed to build projection: Schema error: No field named n__salary. Valid fields are n__id, n__name, n__age, n__city, n__external_id, person.id, person.name, person.age, person.city, person.external_id.";
+    expect(friendlyError(raw)).toEqual({
+      text: 'n has no property "salary". Its properties are: id, name, age, city, external_id.',
+      detail: raw,
+    });
+    expect(
+      friendlyError(
+        "Schema error: No field named b__colour. Valid fields are a__id, b__id, b__make, vehicle.id, vehicle.make.",
+      ).text,
+    ).toBe('b has no property "colour". Its properties are: id, make.');
+    const plain =
+      "Schema error: No field named salary. Valid fields are person.id.";
+    expect(friendlyError(plain)).toEqual({ text: plain });
+  });
   it("leaves other messages unchanged", () => {
     expect(friendlyError("Query timed out")).toEqual({
       text: "Query timed out",
