@@ -2431,8 +2431,10 @@ export function ProbeApp({ provider }: { provider: Provider }) {
               <InfoTip label="About Cypher in Probe">
                 <strong>Cypher in Probe</strong>
                 <p>
-                  Queries are read-only and stop after 10 seconds. Results keep
-                  at most 5,000 rows, shown 100 at a time.
+                  Queries are read-only and run until they finish or you cancel
+                  them. Very large queries can use a lot of memory, so cancel
+                  any that run long. Results keep at most 5,000 rows, shown 100
+                  at a time.
                 </p>
                 <p>
                   Labels, relationship types and properties come from the
