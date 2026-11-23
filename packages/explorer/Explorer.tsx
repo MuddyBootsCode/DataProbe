@@ -31,6 +31,7 @@ import {
   faTrash,
   faFloppyDisk,
   faWandMagicSparkles,
+  faIndent,
   faFileExport,
   faFileImport,
   faEraser,
@@ -189,6 +190,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
     [page, setPage] = useState(0),
     [busy, setBusy] = useState(""),
     [running, setRunning] = useState<string | null>(null),
+    [formatNote, setFormatNote] = useState(""),
     [error, setError] = useState(""),
     [saveStatus, setSaveStatus] = useState("");
   const [typeFilter, setTypeFilter] = useState(""),
@@ -753,6 +755,18 @@ export function ProbeApp({ provider }: { provider: Provider }) {
         query: value,
         queryParameters: parameters,
       });
+  }
+  const formatNoteTimer = useRef(0);
+  function formatCurrentQuery() {
+    const formatted = formatQuery(queryRef.current);
+    if (formatted === queryRef.current) {
+      setFormatNote("Already formatted");
+      clearTimeout(formatNoteTimer.current);
+      formatNoteTimer.current = window.setTimeout(
+        () => setFormatNote(""),
+        1500,
+      );
+    } else setQueryDefinition(formatted, queryParametersRef.current);
   }
   function changeQuery(value: string) {
     setQueryDefinition(value, queryParametersRef.current);
@@ -2398,13 +2412,13 @@ export function ProbeApp({ provider }: { provider: Provider }) {
                   ))}
                 </select>
               )}
-              <button
-                onClick={() =>
-                  setQueryDefinition(formatQuery(query), queryParameters)
-                }
-              >
-                Format
+              <button onClick={formatCurrentQuery}>
+                <FontAwesomeIcon icon={formatNote ? faCheck : faIndent} />{" "}
+                Format query
               </button>
+              <span className="sr-only" role="status">
+                {formatNote}
+              </span>
               <span className="query-hint">
                 {running ? (
                   <Elapsed key={running} />
@@ -2509,12 +2523,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
                   setQueryOpen(true);
                   setEditorFullscreen((v) => !v);
                 }}
-                onFormat={() =>
-                  setQueryDefinition(
-                    formatQuery(queryRef.current),
-                    queryParametersRef.current,
-                  )
-                }
+                onFormat={formatCurrentQuery}
                 mapping={source?.mapping ?? null}
                 tables={source?.tables ?? []}
               />

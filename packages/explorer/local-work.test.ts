@@ -73,6 +73,31 @@ it("does not split parameters and member references named after clauses", () => 
   expect(formatQuery("MATCH (n) RETURN n.match")).toContain("n.match");
 });
 
+it("formats issue 24 cases into one clean clause per line", () => {
+  const sample = "MATCH path = (a)-[]-(b)\nRETURN path\nLIMIT 50";
+  expect(formatQuery(sample)).toBe(sample);
+  expect(
+    formatQuery(
+      "match (p:Person) where p.age > 30 return p.name as name order by p.name desc limit 5",
+    ),
+  ).toBe(
+    "MATCH (p:Person)\nWHERE p.age > 30\nRETURN p.name AS name\nORDER BY p.name DESC\nLIMIT 5",
+  );
+  expect(formatQuery("MATCH (p:Person)\n  WHERE p.age > 30\n  RETURN p")).toBe(
+    "MATCH (p:Person)\nWHERE p.age > 30\nRETURN p",
+  );
+  expect(
+    formatQuery(
+      "MATCH (p) WHERE p.a = 1 and (p.b = 2 or p.c = 3) or p.name starts with 'x' RETURN p",
+    ),
+  ).toBe(
+    "MATCH (p)\nWHERE p.a = 1\n  AND (p.b = 2 OR p.c = 3)\n  OR p.name STARTS WITH 'x'\nRETURN p",
+  );
+  expect(formatQuery("MATCH (n {limit: 1}) RETURN n.end, $as")).toBe(
+    "MATCH (n {limit: 1})\nRETURN n.end, $as",
+  );
+});
+
 import { readFileSync } from "node:fs";
 import { editHandoff } from "./local-work";
 it("exports the independent shared handoff fixture with exact keys", () => {

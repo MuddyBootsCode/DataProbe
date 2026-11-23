@@ -209,25 +209,59 @@ export function readLocalWork(raw: unknown): LocalWork {
   return structuredClone(v);
 }
 
-/** Layout-only formatting preserves quoted values, identifiers and comments byte-for-byte. */
+const clauses = new Set([
+  "MATCH",
+  "WHERE",
+  "WITH",
+  "RETURN",
+  "ORDER",
+  "LIMIT",
+  "SKIP",
+  "UNWIND",
+  "UNION",
+  "OPTIONAL",
+]);
+const keywords = new Set([
+  ...clauses,
+  "BY",
+  "AS",
+  "AND",
+  "OR",
+  "XOR",
+  "NOT",
+  "IN",
+  "IS",
+  "NULL",
+  "ASC",
+  "ASCENDING",
+  "DESC",
+  "DESCENDING",
+  "DISTINCT",
+  "ALL",
+  "CONTAINS",
+  "STARTS",
+  "ENDS",
+  "CASE",
+  "WHEN",
+  "THEN",
+  "ELSE",
+  "END",
+]);
+
+/** Uppercases keywords and puts one clause per line; quoted values, identifiers and comments stay byte-for-byte. */
 export function formatQuery(value: string): string {
   let out = "",
     i = 0,
     quote = "",
     comment = "",
-    previous = "";
-  const clauses = new Set([
-    "MATCH",
-    "WHERE",
-    "WITH",
-    "RETURN",
-    "ORDER",
-    "LIMIT",
-    "SKIP",
-    "UNWIND",
-    "UNION",
-    "OPTIONAL",
-  ]);
+    previous = "",
+    clause = "",
+    depth = 0;
+  const breakLine = (indent = "") => {
+    out = out.replace(/[ \t]+$/, "");
+    if (!out.endsWith("\n")) out += "\n";
+    out += indent;
+  };
   while (i < value.length) {
     const c = value[i],
       n = value[i + 1];
@@ -270,19 +304,35 @@ export function formatQuery(value: string): string {
     const match = value.slice(i).match(/^[A-Za-z_][A-Za-z0-9_]*/);
     if (match) {
       const word = match[0],
-        upper = word.toUpperCase();
+        upper = word.toUpperCase(),
+        // Not a keyword when it is a property, parameter, label, or map key.
+        keyword =
+          keywords.has(upper) &&
+          !/[.$:]/.test(value[i - 1] ?? "") &&
+          !/^\s*:/.test(value.slice(i + word.length));
       if (
+        keyword &&
         clauses.has(upper) &&
-        (i === 0 || /[\s)}\]]/.test(value[i - 1])) &&
-        out.trim() &&
+        depth === 0 &&
         !(upper === "MATCH" && previous === "OPTIONAL") &&
-        !out.endsWith("\n")
+        !(upper === "WITH" && (previous === "STARTS" || previous === "ENDS"))
+      ) {
+        if (out.trim()) breakLine();
+        clause = upper;
+      } else if (
+        keyword &&
+        clause === "WHERE" &&
+        depth === 0 &&
+        /^(AND|OR|XOR)$/.test(upper)
       )
-        out += "\n";
-      out += word;
+        breakLine("  ");
+      out += keyword ? upper : word;
       i += word.length;
       previous = upper;
     } else {
+      if (c === "\n") out = out.replace(/[ \t]+$/, "");
+      if (c === "(" || c === "[") depth++;
+      if (c === ")" || c === "]") depth = Math.max(0, depth - 1);
       out += c;
       i++;
     }
