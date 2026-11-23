@@ -94,6 +94,61 @@ describe("path row summaries", () => {
     ).toBe("Ada");
     expect(pathSummary({ other: ["ordinary", "data"] }, source)).toBeNull();
   });
+  it("draws each hop's arrow from the relationship's stored source and target", () => {
+    const [ada, grace] = path.nodes,
+      lin = { type: "Person", properties: { id: "3", name: "Lin" } },
+      knows = (from: typeof ada, to: typeof ada) => ({
+        type: "KNOWS",
+        properties: {},
+        source: from,
+        target: to,
+      });
+    const hop = (from: typeof ada, to: typeof ada, stored = knows(from, to)) =>
+      pathSummary(
+        { length: "1", nodes: [from, to], relationships: [stored] },
+        source,
+      );
+    expect(hop(ada, grace)).toBe("Ada —KNOWS→ Grace");
+    // The reversed copy an undirected pattern returns keeps traversal order but not the stored direction.
+    expect(hop(grace, ada, knows(ada, grace))).toBe("Grace ←KNOWS— Ada");
+    expect(
+      pathSummary(
+        {
+          length: "2",
+          nodes: [grace, ada, lin],
+          relationships: [knows(ada, grace), knows(ada, lin)],
+        },
+        source,
+      ),
+    ).toBe("Grace ←KNOWS— Ada —KNOWS→ Lin");
+    expect(hop(ada, ada)).toBe("Ada —KNOWS→ Ada");
+  });
+  it("tells endpoints apart by type when node types share key values", () => {
+    const vehicles: Source = {
+        ...source,
+        mapping: {
+          ...source.mapping!,
+          nodes: [
+            ...source.mapping!.nodes,
+            {
+              label: "Vehicle",
+              table: "vehicles",
+              key: "id",
+              display: "model",
+            },
+          ],
+        },
+      },
+      avery = { type: "Person", properties: { id: "1", name: "Avery" } },
+      corolla = { type: "Vehicle", properties: { id: "1", model: "Corolla" } },
+      owns = { type: "OWNS", properties: {}, source: avery, target: corolla };
+    expect(
+      pathSummary(
+        { length: "1", nodes: [corolla, avery], relationships: [owns] },
+        vehicles,
+      ),
+    ).toBe("Corolla ←OWNS— Avery");
+  });
   it("uses configured display properties and preserves exact identifier strings", () => {
     const changed: Source = {
       ...source,

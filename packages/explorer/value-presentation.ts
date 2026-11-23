@@ -67,9 +67,31 @@ export function pathSummary(value: Value, source: Source): string | null {
     relationships = path.relationships,
     parts: string[] = [];
   if (!nodes.length) return "Empty path";
+  // Nodes and relationship endpoints carry only type and properties, so match them by mapped key.
+  const identity = (value: Value | undefined) => {
+    const node = record(value);
+    if (!node) return undefined;
+    const properties = record(node.properties) ?? {},
+      key = source.mapping?.nodes.find((type) => type.label === node.type)?.key;
+    return JSON.stringify([node.type, key ? properties[key] : properties]);
+  };
   for (let i = 0; i < Math.min(nodes.length, 6); i++) {
-    if (i)
-      parts.push(String(record(relationships[i - 1])?.type ?? "relationship"));
+    if (i) {
+      // Undirected patterns walk relationships either way; the arrow follows the stored direction.
+      const relationship = record(relationships[i - 1]),
+        type = String(relationship?.type ?? "relationship"),
+        start = identity(relationship?.source),
+        end = identity(relationship?.target),
+        previous = identity(nodes[i - 1]),
+        current = identity(nodes[i]);
+      parts.push(
+        start === previous && end === current
+          ? `—${type}→`
+          : start === current && end === previous
+            ? `←${type}—`
+            : `— ${type} —`,
+      );
+    }
     const node = record(nodes[i]),
       label = String(node?.type ?? "Node"),
       properties = record(node?.properties) ?? {};
@@ -81,6 +103,6 @@ export function pathSummary(value: Value, source: Source): string | null {
       ).trim(),
     );
   }
-  if (nodes.length > 6) parts.push("…");
-  return parts.join(" — ");
+  if (nodes.length > 6) parts.push("— …");
+  return parts.join(" ");
 }
