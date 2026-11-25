@@ -44,6 +44,11 @@ Choose **Explore demo** to open the deterministic local Lance example, or
 inspection, or a directory whose immediate children are `.lance` tables. A
 selected source opens **Schema** first.
 
+The first item in the left panel shows the open dataset. Its menu offers
+**Open dataset…**, recent datasets and projects, and **Close dataset**, which returns
+to the start page. Probe reopens the last dataset when the page loads and says so in
+the status line; after **Close dataset** it starts on the start page instead.
+
 The installed desktop app defaults to your home directory as its allowed source
 root. Checkout startup defaults to its generated demo root. To expose another
 existing root when starting from a checkout:
@@ -163,8 +168,9 @@ JSON examples below remain available for advanced import and existing integratio
 
 ## Save a project and customize its appearance
 
-After opening a source, open **Projects** and use **Create from current source**.
-Enter a name to save its source, mapping, appearance, query and display/layout
+After opening a source, choose **Open dataset…** from the dataset menu at the top
+of the left panel; saved projects are listed under the sources. Use **Create from
+current source** and enter a name to save its source, mapping, appearance, query and display/layout
 settings. Open a project from its row; the **…** menu provides Rename and Delete.
 Deleting a project removes its configuration, not the source tables.
 

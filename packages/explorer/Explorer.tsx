@@ -100,6 +100,16 @@ import { parseBindLink } from "./bind-link";
 const APP_VERSION = "0.1.0";
 
 const LAST_OPEN = "probe:last-open";
+const RECENT = "probe:recent";
+type Recent = { project?: string; path?: string; name: string };
+function readRecent(): Recent[] {
+  try {
+    const value = JSON.parse(localStorage.getItem(RECENT) ?? "[]");
+    return Array.isArray(value) ? value : [];
+  } catch {
+    return [];
+  }
+}
 
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 const emptyGraph: Graph = { nodes: [], edges: [], truncated: false };
@@ -163,7 +173,8 @@ export function ProbeApp({ provider }: { provider: Provider }) {
     [reviewRequestId, setReviewRequestId] = useState<string | null>(null),
     [etlFocus, setEtlFocus] = useState<string>(),
     [newerPublication, setNewerPublication] = useState<string | null>(null);
-  const [projectsOpen, setProjectsOpen] = useState(false),
+  const [recent, setRecent] = useState(readRecent),
+    [notice, setNotice] = useState(""),
     [etlOpen, setEtlOpen] = useState(false),
     [savedQueriesOpen, setSavedQueriesOpen] = useState(false),
     [savedQueriesDraft, setSavedQueriesDraft] = useState<SavedQuery[]>([]),
@@ -503,6 +514,16 @@ export function ProbeApp({ provider }: { provider: Provider }) {
 
     sourceRef.current = value;
     setSource(value);
+    const entry: Recent = value.project
+      ? { project: value.project.id, name: value.project.name }
+      : { path: value.path, name: value.name };
+    const nextRecent = [
+      entry,
+      ...readRecent().filter(
+        (r) => (r.project ?? r.path) !== (entry.project ?? entry.path),
+      ),
+    ].slice(0, 5);
+    setRecent(nextRecent);
     try {
       localStorage.setItem(
         LAST_OPEN,
@@ -510,6 +531,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
           value.project ? { project: value.project.id } : { path: value.path },
         ),
       );
+      localStorage.setItem(RECENT, JSON.stringify(nextRecent));
     } catch {
       /* Reopening on start is a convenience when browser storage is unavailable. */
     }
@@ -602,13 +624,51 @@ export function ProbeApp({ provider }: { provider: Provider }) {
       if (sourceRef.current) return;
       generation.current++;
       acceptSource(value);
+      setNotice(`Reopened ${value.project?.name ?? value.name}`);
+      setTimeout(() => setNotice(""), 5000);
     } catch {
       /* The empty state is the fallback; no banner for a stale reopen. */
     }
   }
+  /** Back to the start screen; forgetting LAST_OPEN keeps a reload there too. */
+  function resetSource() {
+    generation.current++;
+    sourceRef.current = null;
+    setSource(null);
+    setGraph(emptyGraph);
+    setResult(null);
+    setSelection(null);
+    setRunning(null);
+    setNotice("");
+    setSettings(defaultSettings.current);
+    try {
+      localStorage.removeItem(LAST_OPEN);
+    } catch {
+      /* Nothing reopens without browser storage anyway. */
+    }
+  }
+  async function closeSource() {
+    setBusy("Closing dataset");
+    try {
+      await flushSaves();
+      await provider.rpc({ op: "close" });
+      resetSource();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy("");
+    }
+  }
+  function openRecent(entry: Recent) {
+    (entry.project
+      ? projectAction("project-open", { id: entry.project })
+      : openSource(entry.path!)
+    ).catch((e) => setError(String(e)));
+  }
   async function openSource(path: string) {
     setBusy("Opening source");
     setError("");
+    setNotice("");
     let ticket = generation.current;
     try {
       await flushSaves();
@@ -624,6 +684,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
   }
   async function projectAction(op: string, extra: Record<string, unknown>) {
     setBusy("Updating project");
+    setNotice("");
     try {
       await flushSaves();
       const value = await request<Source | ProjectInfo | null>(op, {
@@ -664,13 +725,13 @@ export function ProbeApp({ provider }: { provider: Provider }) {
         } else {
           acceptSource(value as Source);
         }
-        setProjectsOpen(false);
+        setOpenDialog(false);
         setEtlOpen(false);
       } else if (op === "project-import") {
         generation.current++;
         acceptSource(value as Source);
         setImportDocument(null);
-        setProjectsOpen(false);
+        setOpenDialog(false);
         setSettingsOpen(false);
       } else if (
         op === "project-rename" &&
@@ -685,14 +746,16 @@ export function ProbeApp({ provider }: { provider: Provider }) {
         op === "project-delete" &&
         sourceRef.current?.project?.id === extra.id
       ) {
-        generation.current++;
-        sourceRef.current = null;
-        setSource(null);
-        setGraph(emptyGraph);
-        setResult(null);
-        setSelection(null);
-        setRunning(null);
-        setSettings(defaultSettings.current);
+        resetSource();
+      }
+      if (op === "project-delete") {
+        const kept = readRecent().filter((r) => r.project !== extra.id);
+        setRecent(kept);
+        try {
+          localStorage.setItem(RECENT, JSON.stringify(kept));
+        } catch {
+          /* The in-memory list is already updated. */
+        }
       }
     } finally {
       setBusy("");
@@ -746,7 +809,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
     )
       throw new Error("Choose a version 1 HDC Graph project JSON file");
     setImportDocument(document);
-    setProjectsOpen(false);
+    setOpenDialog(false);
     setSettingsOpen(false);
   }
   function setQueryDefinition(value: string, parameters: QueryParameters) {
@@ -1525,32 +1588,66 @@ export function ProbeApp({ provider }: { provider: Provider }) {
         >
           <FontAwesomeIcon icon={settings.theme === "dark" ? faSun : faMoon} />
         </button>
-        <button
-          className="open-button"
-          disabled={!!busy || !!running}
-          onClick={() => setOpenDialog(true)}
-        >
-          <FontAwesomeIcon icon={faFolderOpen} /> Open dataset…
-        </button>
       </header>
       <aside
         className="sidebar"
         id="workspace-navigation"
         aria-label="Navigation"
       >
-        <button
-          className="nav-item project-button"
-          title={
-            source?.project ? `Projects · ${source.project.name}` : "Projects"
-          }
-          aria-label="Projects"
-          disabled={!!busy || !!running || !settingsReady}
-          onClick={() => setProjectsOpen(true)}
-        >
-          <FontAwesomeIcon icon={faFolderOpen} />
-          <strong>{source?.project?.name ?? "Projects"}</strong>
-          <FontAwesomeIcon icon={faChevronDown} />
-        </button>
+        <details className="local-tool-menu dataset-menu" data-popup>
+          <summary
+            className="nav-item project-button"
+            title={
+              source
+                ? `Dataset · ${source.project?.name ?? source.name}`
+                : "Open dataset"
+            }
+          >
+            <FontAwesomeIcon icon={faDatabaseIcon} />
+            <strong>
+              {source ? (source.project?.name ?? source.name) : "Open dataset"}
+            </strong>
+          </summary>
+          <div
+            onClick={(event) =>
+              event.currentTarget.closest("details")?.removeAttribute("open")
+            }
+          >
+            <button
+              disabled={!!busy || !!running || !settingsReady}
+              onClick={() => setOpenDialog(true)}
+            >
+              <span>
+                <FontAwesomeIcon icon={faFolderOpen} /> Open dataset…
+              </span>
+            </button>
+            {recent
+              .filter(
+                (r) =>
+                  !source ||
+                  (r.project ?? r.path) !== (source.project?.id ?? source.path),
+              )
+              .map((r) => (
+                <button
+                  key={r.project ?? r.path}
+                  disabled={!!busy || !!running || !settingsReady}
+                  onClick={() => openRecent(r)}
+                >
+                  <span>{r.name}</span>
+                  <span className="tool-description">
+                    {r.project ? "Recent project" : "Recent dataset"}
+                  </span>
+                </button>
+              ))}
+            {source && (
+              <button disabled={!!busy || !!running} onClick={closeSource}>
+                <span>
+                  <FontAwesomeIcon icon={faXmark} /> Close dataset
+                </span>
+              </button>
+            )}
+          </div>
+        </details>
         {source?.project && (
           <div className="project-status" role="status">
             {saveStatus || "Saved automatically"}
@@ -2540,6 +2637,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
       </main>
       <footer className="footer">
         <span
+          role="status"
           title={
             source?.mapping &&
             !source.sampleScope &&
@@ -2549,15 +2647,16 @@ export function ProbeApp({ provider }: { provider: Provider }) {
           }
         >
           <span className={`status-dot ${source ? "connected" : ""}`} />
-          {source
-            ? source.mapping
-              ? source.sampleScope
-                ? "Sample scope · queries cover sampled data only"
-                : source.workspace.etlLink?.follow
-                  ? `Bind publication ${source.workspace.etlLink.publicationId.slice(0, 8)}`
-                  : "Mapping OK"
-              : "Schema only"
-            : "Ready to open a dataset"}
+          {notice ||
+            (source
+              ? source.mapping
+                ? source.sampleScope
+                  ? "Sample scope · queries cover sampled data only"
+                  : source.workspace.etlLink?.follow
+                    ? `Bind publication ${source.workspace.etlLink.publicationId.slice(0, 8)}`
+                    : "Mapping OK"
+                : "Schema only"
+              : "Ready to open a dataset")}
         </span>
         <span>
           {source
@@ -2646,19 +2745,6 @@ export function ProbeApp({ provider }: { provider: Provider }) {
           onSave={saveSettings}
         />
       )}
-      {projectsOpen && (
-        <ProjectsDialog
-          provider={provider}
-          source={source}
-          onClose={() => setProjectsOpen(false)}
-          onAction={projectAction}
-          onImport={beginImport}
-          onEtl={() => {
-            setProjectsOpen(false);
-            setEtlOpen(true);
-          }}
-        />
-      )}
       {importDocument && (
         <ImportProjectDialog
           document={importDocument}
@@ -2733,7 +2819,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
             onRun={runSavedQuery}
             onCreateProject={() => {
               setSavedQueriesOpen(false);
-              setProjectsOpen(true);
+              setOpenDialog(true);
             }}
             onClose={() => {
               setSavedQueriesOpen(false);
@@ -2767,9 +2853,10 @@ export function ProbeApp({ provider }: { provider: Provider }) {
         />
       )}
       {openDialog && (
-        <Modal title="Open a dataset" onClose={() => setOpenDialog(false)}>
+        <Modal title="Open dataset" onClose={() => setOpenDialog(false)}>
           <p className="muted">
-            Choose a local Lance dataset or a directory of tables.
+            Choose a local Lance dataset, a directory of tables, or a saved
+            project.
           </p>
           {provider.chooseSource && (
             <button
@@ -2812,6 +2899,16 @@ export function ProbeApp({ provider }: { provider: Provider }) {
             </p>
           )}
           <SourcePath onOpen={openSource} busy={!!busy} />
+          <ProjectsSection
+            provider={provider}
+            source={source}
+            onAction={projectAction}
+            onImport={beginImport}
+            onEtl={() => {
+              setOpenDialog(false);
+              setEtlOpen(true);
+            }}
+          />
         </Modal>
       )}
       {mappingDialog &&
@@ -2873,18 +2970,16 @@ export function ProbeApp({ provider }: { provider: Provider }) {
 
 import { faDatabase as faDatabaseIcon } from "@fortawesome/free-solid-svg-icons";
 
-/** Reveal project management only when requested, keeping the main workspace quiet. */
-function ProjectsDialog({
+/** Saved projects, listed in the Open dataset dialog next to the sources they open. */
+function ProjectsSection({
   provider,
   source,
-  onClose,
   onAction,
   onImport,
   onEtl,
 }: {
   provider: Provider;
   source: Source | null;
-  onClose: () => void;
   onAction: (op: string, extra: Record<string, unknown>) => Promise<void>;
   onImport: () => Promise<void>;
   onEtl: () => void;
@@ -2922,15 +3017,11 @@ function ProjectsDialog({
     }
   }
   return (
-    <Modal
-      title="Projects"
-      onClose={() => {
-        if (!busy) onClose();
-      }}
-    >
-      <p className="muted">
-        Save a source, its appearance, query, layouts, and display settings
-        together. Changes save automatically.
+    <>
+      <label className="field-label">Saved projects</label>
+      <p className="small muted">
+        A project saves a dataset with its appearance, query, layouts, and
+        display settings. Changes save automatically.
       </p>
       <button onClick={onEtl}>Link Bind project…</button>
       <button
@@ -3021,65 +3112,63 @@ function ProjectsDialog({
           </div>
         </div>
       ) : (
-        <form
-          className="project-edit"
-          onSubmit={(event) => {
-            event.preventDefault();
-            act(edit ? "project-rename" : "project-create", {
-              name,
-              ...(edit ? { id: edit.project.id } : {}),
-            });
-          }}
-        >
-          <label className="field-label" htmlFor="project-name">
-            {edit ? "Rename project" : "Create from current source"}
-          </label>
-          <input
-            id="project-name"
-            autoComplete="off"
-            required
-            maxLength={80}
-            value={name}
-            placeholder="Project name"
-            disabled={busy || (!edit && !source)}
-            onChange={(event) => setName(event.target.value)}
-          />
-          <p className="small muted">
-            {edit
-              ? edit.project.path
-              : source
-                ? `Source: ${source.path}`
-                : "Open a dataset first, then create a project here."}
-          </p>
-          <div className="dialog-actions">
-            {edit && (
+        (edit || source) && (
+          <form
+            className="project-edit"
+            onSubmit={(event) => {
+              event.preventDefault();
+              act(edit ? "project-rename" : "project-create", {
+                name,
+                ...(edit ? { id: edit.project.id } : {}),
+              });
+            }}
+          >
+            <label className="field-label" htmlFor="project-name">
+              {edit ? "Rename project" : "Create from current source"}
+            </label>
+            <input
+              id="project-name"
+              autoComplete="off"
+              required
+              maxLength={80}
+              value={name}
+              placeholder="Project name"
+              disabled={busy || (!edit && !source)}
+              onChange={(event) => setName(event.target.value)}
+            />
+            <p className="small muted">
+              {edit ? edit.project.path : `Source: ${source!.path}`}
+            </p>
+            <div className="dialog-actions">
+              {edit && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    setEdit(null);
+                    setName("");
+                  }}
+                >
+                  Cancel
+                </button>
+              )}
               <button
-                type="button"
-                disabled={busy}
-                onClick={() => {
-                  setEdit(null);
-                  setName("");
-                }}
+                className="primary"
+                disabled={busy || !name.trim() || (!edit && !source)}
               >
-                Cancel
+                <FontAwesomeIcon icon={edit ? faCheck : faPlus} />
+                {busy ? "Saving…" : edit ? "Save name" : "Create project"}
               </button>
-            )}
-            <button
-              className="primary"
-              disabled={busy || !name.trim() || (!edit && !source)}
-            >
-              <FontAwesomeIcon icon={edit ? faCheck : faPlus} />
-              {busy ? "Saving…" : edit ? "Save name" : "Create project"}
-            </button>
-          </div>
-        </form>
+            </div>
+          </form>
+        )
       )}
       {error && (
         <p className="form-error" role="alert">
           <ErrorText message={error} />
         </p>
       )}
-    </Modal>
+    </>
   );
 }
 

@@ -47,6 +47,7 @@ beforeEach(() => {
     removeEventListener: () => {},
   }));
   localStorage.clear();
+  deleted = false;
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -60,6 +61,7 @@ const button = (name: string) =>
   [...container.querySelectorAll("button")].find(
     (b) => b.textContent?.trim() === name,
   )!;
+let deleted = false;
 function transport(prepare: Promise<unknown>) {
   const rpc = vi.fn(async (request: Record<string, unknown>) => {
     switch (request.op) {
@@ -82,6 +84,15 @@ function transport(prepare: Promise<unknown>) {
         return { nodes: [], edges: [] };
       case "cancel":
         return { cancelled: true };
+      case "close":
+        return null;
+      case "projects":
+        return deleted
+          ? []
+          : [{ id: "p1", name: "Fraud", path: "/data/projects/p1" }];
+      case "project-delete":
+        deleted = true;
+        return null;
       default:
         throw new Error(`Unexpected operation ${request.op}`);
     }
@@ -170,3 +181,45 @@ it.each(["success", "error"])(
     expect(button("Cancel check")).toBeUndefined();
   },
 );
+
+it("says what it reopened, remembers it as recent, and closes back to the start screen", async () => {
+  localStorage.setItem(
+    "probe:last-open",
+    JSON.stringify({ path: "/data/demo" }),
+  );
+  const { provider, rpc } = transport(
+    Promise.resolve({
+      mapping: source.mapping,
+      findings: [],
+      validationId: "clean",
+    }),
+  );
+  await act(async () => root.render(<ProbeApp provider={provider} />));
+  expect(container.textContent).toContain("Reopened demo");
+  expect(JSON.parse(localStorage.getItem("probe:recent")!)).toEqual([
+    { path: "/data/demo", name: "demo" },
+  ]);
+  await act(async () => button("Close dataset").click());
+  expect(rpc.mock.calls.some(([r]) => r.op === "close")).toBe(true);
+  expect(localStorage.getItem("probe:last-open")).toBeNull();
+  expect(button("Explore demo")).toBeDefined();
+  expect(button("Close dataset")).toBeUndefined();
+});
+
+it("drops a deleted project from the recent list", async () => {
+  localStorage.setItem(
+    "probe:recent",
+    JSON.stringify([{ project: "p1", name: "Fraud" }]),
+  );
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  const { provider } = transport(new Promise(() => {}));
+  await act(async () => root.render(<ProbeApp provider={provider} />));
+  expect(container.textContent).toContain("Recent project");
+  await act(async () => button("Open dataset…").click());
+  await act(async () => button("Delete").click());
+  await act(async () => button("Delete project").click());
+  expect(JSON.parse(localStorage.getItem("probe:recent")!)).toEqual([]);
+  expect(container.textContent).not.toContain("Recent project");
+});

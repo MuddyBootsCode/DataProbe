@@ -265,12 +265,6 @@ small {
   border-radius: 4px;
   white-space: nowrap;
 }
-.open-button {
-  margin-left: auto;
-  padding: 7px 11px;
-  font-size: 11px;
-  white-space: nowrap;
-}
 .sidebar {
   background: var(--panel);
   border-right: 1px solid var(--line);
@@ -1211,6 +1205,29 @@ th.row-index {
   margin-left: auto;
   flex-shrink: 0;
 }
+/* The dataset menu opens over the workspace, so the sidebar must not clip it. */
+.sidebar:has(.dataset-menu[open]) {
+  overflow: visible;
+}
+.dataset-menu > summary {
+  color: var(--text);
+}
+.dataset-menu > summary::after {
+  margin-left: auto;
+}
+.dataset-menu > div {
+  left: 0;
+  right: auto;
+  min-width: 240px;
+}
+.dataset-menu > div > button > span:first-child {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.nav-collapsed .dataset-menu > summary::after {
+  display: none;
+}
 .project-status {
   color: var(--muted);
   font-size: 11px;
@@ -1503,10 +1520,6 @@ th.row-index {
   }
   .source-crumb > svg {
     display: none;
-  }
-  .open-button {
-    font-size: 11px;
-    padding: 7px;
   }
   .inspector {
     position: absolute;
@@ -2760,9 +2773,6 @@ button.primary,
   width: 32px;
   height: 32px;
   padding: 0;
-}
-.topbar .theme-toggle + .open-button {
-  margin-left: 0;
 }
 .sidebar-bottom {
   padding: 0;
