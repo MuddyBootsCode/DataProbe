@@ -352,7 +352,12 @@ export function ProbeApp({ provider }: { provider: Provider }) {
           setView("schema");
           return;
         }
-        if (draft.validationId && !draft.findings?.length) {
+        // Ambiguous endpoint guesses open the review so the user can confirm them.
+        if (
+          draft.validationId &&
+          !draft.findings?.length &&
+          !draft.guesses?.length
+        ) {
           setReviewRequestId(null);
           const accepted = await rpc<Source>("review-accept", {
             validationId: draft.validationId,

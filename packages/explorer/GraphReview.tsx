@@ -30,8 +30,24 @@ export interface ReviewDraft {
     matched: number;
     sampledDistinct: number;
   }[];
+  /** Endpoints that several node types fit, with the one discovery chose and why. */
+  guesses?: Guess[];
   complete?: boolean;
 }
+
+interface Guess {
+  table: string;
+  column: string;
+  nodeType: string;
+  candidates: string[];
+  reason: "name" | "smallest" | "tie";
+}
+const MAPPING_BYTES = 1048576;
+const guessReason = {
+  name: "the table or column name mentions it",
+  smallest: "it is the smallest table holding every sampled value",
+  tie: "",
+};
 
 type Rpc = (op: string, body?: Record<string, unknown>) => Promise<any>;
 type Role = "" | "node" | "relationship" | "exclude";
@@ -111,6 +127,8 @@ export function GraphReview({
   const [findings, setFindings] = useState<DataFinding[]>([]);
   const [validationId, setValidationId] = useState<string | null>(null);
   const [imported, setImported] = useState(false);
+  // Unapplied text typed or pasted into the mapping JSON box; null shows the current mapping.
+  const [pasted, setPasted] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<string[]>([]);
   const [priority, setPriority] = useState<string[]>([]);
   const content = useRef<HTMLDivElement>(null);
@@ -165,7 +183,8 @@ export function GraphReview({
             (t) =>
               newTables.some((n) => n.name === t.name) ||
               incomplete(value.mapping, t, excluded) ||
-              findings.some((f: DataFinding) => f.table === t.name),
+              findings.some((f: DataFinding) => f.table === t.name) ||
+              value.guesses?.some((g: Guess) => g.table === t.name),
           )
           .map((t) => t.name);
         setExpanded(attention);
@@ -195,6 +214,45 @@ export function GraphReview({
     setFindings([]);
     setError("");
   };
+  /** Checks pasted or uploaded mapping JSON and applies it; returns whether it applied. */
+  function importMapping(text: string) {
+    try {
+      if (new Blob([text]).size > MAPPING_BYTES)
+        throw Error("Mapping exceeds 1 MiB");
+      const draft = JSON.parse(text);
+      const textFields = (v: any, keys: string[]) =>
+        v && keys.every((k) => typeof v[k] === "string");
+      if (
+        draft?.version !== 1 ||
+        !Array.isArray(draft.nodes) ||
+        !Array.isArray(draft.edges) ||
+        !draft.nodes.every((n: any) =>
+          textFields(n, ["table", "label", "key"]),
+        ) ||
+        !draft.edges.every(
+          (e: any) =>
+            textFields(e, [
+              "table",
+              "label",
+              "source",
+              "target",
+              "sourceType",
+              "targetType",
+            ]) &&
+            (e.key == null || typeof e.key === "string"),
+        )
+      )
+        throw Error(
+          "Choose a version-1 graph mapping with node and relationship arrays",
+        );
+      change(draft);
+      setImported(true);
+      return true;
+    } catch (e) {
+      setError(String(e));
+      return false;
+    }
+  }
   const role = (table: string): Role =>
     mapping.nodes.some((n) => n.table === table)
       ? "node"
@@ -405,6 +463,14 @@ export function GraphReview({
             evidence?.references?.filter((p) => p.table === table.name) ?? [];
           const tableFindings = findings.filter((f) => f.table === table.name);
           const needsChoice = incomplete(mapping, table, excluded);
+          // A guess stays open until the user picks a different node type for that endpoint.
+          const openGuesses = (evidence?.guesses ?? []).filter(
+            (g) =>
+              edge &&
+              g.table === table.name &&
+              ((g.column === edge.source && g.nodeType === edge.sourceType) ||
+                (g.column === edge.target && g.nodeType === edge.targetType)),
+          );
           const newTable =
             !source.workspace.review?.inventory[table.name] &&
             !source.mapping?.nodes.some((n) => n.table === table.name) &&
@@ -416,11 +482,13 @@ export function GraphReview({
               ? "Needs attention"
               : tableFindings.length
                 ? "Warning"
-                : newTable
-                  ? "New table"
-                  : role(table.name) === "exclude"
-                    ? "Excluded"
-                    : "Mapped";
+                : openGuesses.length
+                  ? "Check this guess"
+                  : newTable
+                    ? "New table"
+                    : role(table.name) === "exclude"
+                      ? "Excluded"
+                      : "Mapped";
           return (
             <details
               className="review-table"
@@ -442,7 +510,7 @@ export function GraphReview({
                 <span className="review-heading">
                   <strong>{table.name}</strong>
                   <span
-                    className={`review-state${needsChoice || tableFindings.some((f) => !isWarning(f)) ? " review-state-error" : tableFindings.length ? " review-state-warning" : ""}`}
+                    className={`review-state${needsChoice || tableFindings.some((f) => !isWarning(f)) ? " review-state-error" : tableFindings.length || openGuesses.length ? " review-state-warning" : ""}`}
                   >
                     {status}
                   </span>
@@ -599,6 +667,18 @@ export function GraphReview({
                     ))}
                   </details>
                 )}
+                {openGuesses.map((g) => (
+                  <p
+                    role="status"
+                    className="review-warning"
+                    key={`guess-${g.column}`}
+                  >
+                    {g.column} could point to {g.candidates.join(", ")}.{" "}
+                    {g.nodeType
+                      ? `Probe chose ${g.nodeType} because ${guessReason[g.reason]}. Change the node type if that's wrong.`
+                      : "Choose the node type it points to."}
+                  </p>
+                ))}
                 {tableFindings.map((f, i) => (
                   <p
                     role={isWarning(f) ? "status" : "alert"}
@@ -631,57 +711,37 @@ export function GraphReview({
             <summary>Import or export mapping JSON</summary>
             <p className="small muted">
               Probe's workspace owns this mapping. Descriptor files beside the
-              data are not watched; import them here to apply changes.
+              data are not watched. Paste mapping JSON below and choose Apply
+              JSON, or upload a file.
             </p>
             <textarea
               aria-label="Graph mapping JSON"
-              value={JSON.stringify(mapping, null, 2)}
-              readOnly
-            />
-            <input
-              aria-label="Import mapping JSON"
-              type="file"
-              accept=".json"
+              value={pasted ?? JSON.stringify(mapping, null, 2)}
               disabled={!!busy}
-              onChange={async (e) => {
-                try {
-                  const f = e.target.files?.[0];
-                  if (f) {
-                    if (f.size > 1048576) throw Error("Mapping exceeds 1 MiB");
-                    const draft = JSON.parse(await f.text());
-                    const textFields = (v: any, keys: string[]) =>
-                      v && keys.every((k) => typeof v[k] === "string");
-                    if (
-                      draft?.version !== 1 ||
-                      !Array.isArray(draft.nodes) ||
-                      !Array.isArray(draft.edges) ||
-                      !draft.nodes.every((n: any) =>
-                        textFields(n, ["table", "label", "key"]),
-                      ) ||
-                      !draft.edges.every(
-                        (e: any) =>
-                          textFields(e, [
-                            "table",
-                            "label",
-                            "source",
-                            "target",
-                            "sourceType",
-                            "targetType",
-                          ]) &&
-                          (e.key == null || typeof e.key === "string"),
-                      )
-                    )
-                      throw Error(
-                        "Choose a version-1 graph mapping with node and relationship arrays",
-                      );
-                    change(draft);
-                    setImported(true);
-                  }
-                } catch (e) {
-                  setError(String(e));
-                }
-              }}
+              onChange={(e) => setPasted(e.target.value)}
             />
+            <div className="dialog-actions">
+              <button
+                disabled={!!busy || pasted == null}
+                onClick={() => {
+                  if (importMapping(pasted!)) setPasted(null);
+                }}
+              >
+                Apply JSON
+              </button>
+              <input
+                aria-label="Import mapping JSON"
+                type="file"
+                accept=".json"
+                disabled={!!busy}
+                onChange={async (e) => {
+                  const f = e.target.files?.[0];
+                  if (!f) return;
+                  if (f.size > MAPPING_BYTES) setError("Mapping exceeds 1 MiB");
+                  else if (importMapping(await f.text())) setPasted(null);
+                }}
+              />
+            </div>
           </details>
           <details>
             <summary>Use this graph in lance-csr</summary>

@@ -110,6 +110,32 @@ it("opens a clean mapping directly without mounting review", async () => {
   expect(container.querySelector("dialog")).toBeNull();
 });
 
+it("opens review instead of the graph when an endpoint was guessed", async () => {
+  const { provider, rpc } = transport(
+    Promise.resolve({
+      mapping: source.mapping,
+      findings: [],
+      validationId: "clean",
+      guesses: [
+        {
+          table: source.mapping!.edges[0]?.table ?? "",
+          column: "dst",
+          nodeType: "Person",
+          candidates: ["Person", "Team"],
+          reason: "smallest",
+        },
+      ],
+    }),
+  );
+  // jsdom has no modal dialogs; opening one is all this test needs.
+  HTMLDialogElement.prototype.showModal = function () {
+    this.open = true;
+  };
+  await open(provider);
+  expect(rpc.mock.calls.some(([r]) => r.op === "review-accept")).toBe(false);
+  expect(container.querySelector("dialog")).not.toBeNull();
+});
+
 it.each(["success", "error"])(
   "cancelling an opening check stays in schema when its response is a late %s",
   async (outcome) => {

@@ -147,12 +147,13 @@ Run `--describe`, write `probe.json` beside the tables for CLI validation, run
 whatever it reports until it passes. `--check` also scans the key and endpoint
 columns, and reports null or repeated keys and endpoint values with no matching
 node. A wrong `sourceType` or `targetType` usually shows up as endpoints that
-are not in the node table. Import the checked document through **Edit mapping**;
-placing it beside the data does not load it into the app.
+are not in the node table. Import the checked document through **Edit mapping →
+Advanced**: paste it and choose **Apply JSON**, or upload the file. Placing it
+beside the data does not load it into the app.
 
 ## Discover and review a graph
 
-Open a directory of Lance tables. **Review graph** proposes table roles and keys without requiring a descriptor file or conventional column names. Choose **Nodes**, **Relationships**, or **Exclude** for each table; revise labels, node identities, and relationship endpoint columns/types. The review starts with a compact summary. New or unresolved tables and tables with findings expand automatically; established mappings stay collapsed. **Individual records** and **Display name** hold optional settings. **Why this mapping?** shows sampled evidence and alternatives. Sampling does not prove uniqueness or referential integrity.
+Open a directory of Lance tables. **Review graph** proposes table roles and keys without requiring a descriptor file or conventional column names. Choose **Nodes**, **Relationships**, or **Exclude** for each table; revise labels, node identities, and relationship endpoint columns/types. The review starts with a compact summary. New or unresolved tables and tables with findings expand automatically; established mappings stay collapsed. **Individual records** and **Display name** hold optional settings. **Why this mapping?** shows sampled evidence and alternatives. When several node types fit a relationship endpoint, for example because every node table numbers its IDs from 0, Probe picks one by the table or column name, then by the smallest node table holding every sampled value, and marks the table **Check this guess** so the review opens instead of the graph. Sampling does not prove uniqueness or referential integrity.
 
 Complete, clean mappings open automatically. Use **Open graph** for manual changes; resolve identity errors or explicitly acknowledge endpoint warnings. The mapping is stored in Probe's local workspace. Reopening unchanged tables reuses validation. Added tables produce a nonblocking **Review mappings** notice; changed mapped tables and their dependent checks need revalidation. Excluded tables remain excluded. Use **Refresh source** to check for changes while the app is open. **Cancel check** stops the automatic opening check and leaves the schema available without starting another review.
 

@@ -173,7 +173,7 @@ pub async fn suggest(source: &Source) -> Result<Value> {
             let columns: Vec<_> = fields.iter().map(|f| f.name.as_str()).collect();
             let mut scan = dataset.scan();
             scan.project(&columns)?
-                .limit(Some(1024), None)?
+                .limit(Some(SAMPLE_ROWS as i64), None)?
                 .batch_size(128);
             let mut stream = scan.try_into_stream().await?;
             let mut rows = vec![];
@@ -238,11 +238,13 @@ pub async fn suggest(source: &Source) -> Result<Value> {
                 label: label(&table.name),
                 table: table.name.clone(),
                 key: key.column.clone(),
-                display: table
-                    .fields
-                    .iter()
-                    .find(|f| f.name == "name")
-                    .map(|f| f.name.clone()),
+                display: ["name", "title", "label"].iter().find_map(|d| {
+                    table
+                        .fields
+                        .iter()
+                        .find(|f| f.name.eq_ignore_ascii_case(d) && f.data_type.contains("Utf8"))
+                        .map(|f| f.name.clone())
+                }),
             });
         }
     }
@@ -282,7 +284,9 @@ pub async fn suggest(source: &Source) -> Result<Value> {
             }
             let matched = column.values.intersection(&key.values).count();
             if matched > 0 {
-                references.push(json!({"table":column.table,"column":column.column,"nodeTable":key.table,"nodeKey":key.column,"matched":matched,"sampledDistinct":column.distinct,"status":"sampled"}));
+                // A partial match only counts against a key table the sample cut short.
+                let fits = matched == column.distinct || key.rows >= SAMPLE_ROWS;
+                references.push(json!({"table":column.table,"column":column.column,"nodeTable":key.table,"nodeKey":key.column,"matched":matched,"sampledDistinct":column.distinct,"nodeComplete":key.rows < SAMPLE_ROWS,"nodeDistinct":key.distinct,"fits":fits,"status":"sampled"}));
             }
         }
     }
@@ -308,7 +312,7 @@ pub async fn suggest(source: &Source) -> Result<Value> {
             .filter(|f| {
                 references
                     .iter()
-                    .any(|r| r["table"] == table.name && r["column"] == f.name)
+                    .any(|r| r["table"] == table.name && r["column"] == f.name && r["fits"] == true)
             })
             .collect();
         let pair = conventional
@@ -326,28 +330,36 @@ pub async fn suggest(source: &Source) -> Result<Value> {
         }
     }
     nodes.retain(|n| !edges.iter().any(|e| e.table == n.table));
+    // Endpoints where several node types fit; the review asks the user to confirm these.
+    let mut guesses = vec![];
     for e in &mut edges {
         let target = |column: &str| {
             let fits: Vec<_> = nodes
                 .iter()
-                .filter(|n| {
-                    references.iter().any(|r| {
-                        r["table"] == e.table
-                            && r["column"] == column
-                            && r["nodeTable"] == n.table
-                            && r["nodeKey"] == n.key
-                            && r["matched"] == r["sampledDistinct"]
-                    })
+                .filter_map(|n| {
+                    references
+                        .iter()
+                        .find(|r| {
+                            r["table"] == e.table
+                                && r["column"] == column
+                                && r["nodeTable"] == n.table
+                                && r["nodeKey"] == n.key
+                                && r["fits"] == true
+                        })
+                        .map(|r| (n, r))
                 })
                 .collect();
-            if fits.len() == 1 {
-                fits[0].label.clone()
-            } else {
-                String::new()
-            }
+            let (chosen, reason) = endpoint(&e.table, column, &fits);
+            let guess = (fits.len() > 1).then(|| {
+                let candidates: Vec<_> = fits.iter().map(|(n, _)| &n.label).collect();
+                json!({"table":e.table,"column":column,"nodeType":chosen,"candidates":candidates,"reason":reason})
+            });
+            (chosen, guess)
         };
-        e.source_type = target(&e.source);
-        e.target_type = target(&e.target);
+        let (source_type, source_guess) = target(&e.source);
+        let (target_type, target_guess) = target(&e.target);
+        (e.source_type, e.target_type) = (source_type, target_type);
+        guesses.extend(source_guess.into_iter().chain(target_guess));
     }
     let mut mapping = Mapping {
         version: 1,
@@ -369,10 +381,58 @@ pub async fn suggest(source: &Source) -> Result<Value> {
         mapping.edges.retain(|e| !existing.contains(&e.table));
         mapping.nodes.extend(saved.nodes.clone());
         mapping.edges.extend(saved.edges.clone());
+        guesses.retain(|g| !existing.iter().any(|t| g["table"] == **t));
     }
     Ok(
-        json!({"mapping":mapping,"profiles":profiles,"references":references,"complete":complete,"sampleLimit":1024}),
+        json!({"mapping":mapping,"profiles":profiles,"references":references,"guesses":guesses,"complete":complete,"sampleLimit":SAMPLE_ROWS}),
     )
+}
+
+const SAMPLE_ROWS: usize = 1024;
+
+/// Chooses an endpoint's node type when node keys overlap, as when every table numbers from 0.
+/// Order: the only fitting type, then a type named in the table or column name, then the
+/// smallest fully sampled type that covers every sampled value. Ties stay unresolved.
+/// Also returns which rule decided: "only", "name", "smallest" or "tie".
+fn endpoint(table: &str, column: &str, fits: &[(&NodeMapping, &Value)]) -> (String, &'static str) {
+    let unique = |found: Vec<&NodeMapping>| match found.as_slice() {
+        [one] => Some(one.label.clone()),
+        _ => None,
+    };
+    let words: HashSet<String> = [table, column]
+        .iter()
+        .flat_map(|s| s.split(|c: char| !c.is_ascii_alphanumeric()))
+        .map(str::to_lowercase)
+        .collect();
+    // shortcut: matches whole snake_case words only, so CamelCase names like WorksAtCompany get no hint.
+    let named = |n: &NodeMapping| {
+        let label = n.label.to_lowercase();
+        words.contains(&label) || words.contains(&format!("{label}s"))
+    };
+    let covering: Vec<_> = fits
+        .iter()
+        .filter(|(_, r)| r["matched"] == r["sampledDistinct"] && r["nodeComplete"] == true)
+        .collect();
+    let smallest = covering
+        .iter()
+        .filter_map(|(_, r)| r["nodeDistinct"].as_u64())
+        .min();
+    unique(fits.iter().map(|(n, _)| *n).collect())
+        .map(|l| (l, "only"))
+        .or_else(|| {
+            unique(fits.iter().map(|(n, _)| *n).filter(|n| named(n)).collect()).map(|l| (l, "name"))
+        })
+        .or_else(|| {
+            unique(
+                covering
+                    .iter()
+                    .filter(|(_, r)| r["nodeDistinct"].as_u64() == smallest)
+                    .map(|(n, _)| *n)
+                    .collect(),
+            )
+            .map(|l| (l, "smallest"))
+        })
+        .unwrap_or((String::new(), "tie"))
 }
 
 fn label(name: &str) -> String {

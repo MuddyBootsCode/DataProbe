@@ -129,6 +129,83 @@ describe("editable graph review", () => {
     expect(button("Open graph").disabled).toBe(false);
     expect(container.textContent).toContain("1 excluded");
   });
+  it("asks the user to check an endpoint guess until they pick another type", async () => {
+    const value = {
+      ...source,
+      tables: [...source.tables, table("teams", ["code"])],
+      mapping: null,
+    };
+    const mapping = {
+      ...source.mapping!,
+      nodes: [
+        ...source.mapping!.nodes,
+        { table: "teams", label: "Team", key: "code", display: null },
+      ],
+    };
+    await render(
+      vi.fn(),
+      {
+        mapping,
+        validationId: "token",
+        findings: [],
+        guesses: [
+          {
+            table: "payments",
+            column: "payee",
+            nodeType: "Person",
+            candidates: ["Person", "Team"],
+            reason: "smallest",
+          },
+        ],
+      },
+      value,
+    );
+    const payments = container.querySelector<HTMLDetailsElement>(
+      '[data-table="payments"]',
+    )!;
+    expect(payments.open).toBe(true);
+    expect(payments.textContent).toContain("Check this guess");
+    expect(payments.textContent).toContain(
+      "payee could point to Person, Team. Probe chose Person because it is the smallest table holding every sampled value.",
+    );
+    const select = container.querySelector<HTMLSelectElement>(
+      '[aria-label="payments target type"]',
+    )!;
+    await act(async () => {
+      select.value = "Team";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(payments.textContent).not.toContain("Check this guess");
+    expect(payments.textContent).not.toContain("could point to");
+  });
+  it("applies pasted mapping JSON and rejects malformed text", async () => {
+    await render(vi.fn(), undefined, source, true);
+    const box = container.querySelector<HTMLTextAreaElement>(
+      '[aria-label="Graph mapping JSON"]',
+    )!;
+    const paste = async (text: string) => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(
+          HTMLTextAreaElement.prototype,
+          "value",
+        )!.set!.call(box, text);
+        box.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () => button("Apply JSON").click());
+    };
+    expect(button("Apply JSON").disabled).toBe(true);
+    await paste("{not json");
+    expect(container.textContent).toContain("SyntaxError");
+    expect(box.value).toBe("{not json");
+    const renamed = {
+      ...source.mapping!,
+      nodes: [{ ...source.mapping!.nodes[0], label: "Member" }],
+    };
+    await paste(JSON.stringify(renamed));
+    expect(container.textContent).toContain("Node · Member");
+    expect(JSON.parse(box.value).nodes[0].label).toBe("Member");
+    expect(button("Apply JSON").disabled).toBe(true);
+  });
   it("recognizes a reverted optional record-key edit without reopening the graph", async () => {
     const rpc = vi.fn(),
       onClose = vi.fn();

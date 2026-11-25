@@ -146,6 +146,143 @@ async fn arbitrary_columns_keyless_groups_records_and_query_builder() -> Result<
     Ok(())
 }
 
+/// lance-csr numbers each node table from 0, so endpoint values fit several node tables.
+#[tokio::test]
+async fn overlapping_zero_based_ids_resolve_endpoints() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().canonicalize()?;
+    let ints = |v: Vec<i64>| -> ArrayRef { Arc::new(Int64Array::from(v)) };
+    let texts = |v: Vec<String>| -> ArrayRef { Arc::new(StringArray::from(v)) };
+    let node =
+        |n: i64, names: Vec<String>| vec![("id", ints((0..n).collect())), ("name", texts(names))];
+    // "France" appears in both name columns: a partial overlap must not make these relationships.
+    let countries = ["US", "France", "Italy", "Spain"]
+        .map(String::from)
+        .to_vec();
+    let provinces = (0..10)
+        .map(|i| {
+            if i == 0 {
+                "France".into()
+            } else {
+                format!("p{i}")
+            }
+        })
+        .collect();
+    let wines = 2000i64; // more rows than discovery samples
+    for (name, columns) in [
+        ("Country", node(4, countries)),
+        ("Province", node(10, provinces)),
+        (
+            "Person",
+            node(5, (0..5).map(|i| format!("taster{i}")).collect()),
+        ),
+        (
+            "Wine",
+            vec![
+                ("id", ints((0..wines).collect())),
+                (
+                    "title",
+                    texts((0..wines).map(|i| format!("wine{i}")).collect()),
+                ),
+            ],
+        ),
+        // Reverse order so the edge sample only partly overlaps the Wine key sample.
+        (
+            "IS_FROM_COUNTRY",
+            vec![
+                ("src", ints((0..wines).rev().collect())),
+                ("dst", ints((0..wines).map(|i| i % 4).collect())),
+            ],
+        ),
+        (
+            "TASTED_BY",
+            vec![
+                ("src", ints((0..wines).rev().collect())),
+                ("dst", ints((0..wines).map(|i| i % 5).collect())),
+            ],
+        ),
+        (
+            "IS_LOCATED_IN",
+            vec![
+                ("src", ints((0..10).collect())),
+                ("dst", ints((0..10).map(|i| i % 4).collect())),
+            ],
+        ),
+    ] {
+        write(
+            &root.join(format!("{name}.lance")),
+            columns,
+            WriteMode::Create,
+        )
+        .await?;
+    }
+    let opened = source::open(&root, &root, &root.join("config")).await?;
+    let suggested = discovery::suggest(&opened).await?;
+    let mapping: Mapping = serde_json::from_value(suggested["mapping"].clone())?;
+    // Only endpoints that several node types fit are reported for the user to confirm.
+    let mut guesses: Vec<_> = suggested["guesses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| {
+            format!(
+                "{}.{} {} {}",
+                g["table"].as_str().unwrap(),
+                g["column"].as_str().unwrap(),
+                g["nodeType"].as_str().unwrap(),
+                g["reason"].as_str().unwrap()
+            )
+        })
+        .collect();
+    guesses.sort();
+    assert_eq!(
+        guesses,
+        [
+            "IS_FROM_COUNTRY.dst Country name",
+            "IS_LOCATED_IN.dst Country smallest",
+            "IS_LOCATED_IN.src Province smallest",
+            "TASTED_BY.dst Person smallest",
+        ]
+    );
+    let mut nodes: Vec<_> = mapping
+        .nodes
+        .iter()
+        .map(|n| (n.label.as_str(), n.display.as_deref()))
+        .collect();
+    nodes.sort();
+    assert_eq!(
+        nodes,
+        [
+            ("Country", Some("name")),
+            ("Person", Some("name")),
+            ("Province", Some("name")),
+            ("Wine", Some("title"))
+        ]
+    );
+    let mut edges: Vec<_> = mapping
+        .edges
+        .iter()
+        .map(|e| {
+            (
+                e.label.as_str(),
+                e.source_type.as_str(),
+                e.target_type.as_str(),
+            )
+        })
+        .collect();
+    edges.sort();
+    assert_eq!(
+        edges,
+        [
+            ("IS_FROM_COUNTRY", "Wine", "Country"),   // name hint
+            ("IS_LOCATED_IN", "Province", "Country"), // smallest covering table
+            ("TASTED_BY", "Wine", "Person"),
+        ]
+    );
+    assert!(discovery::validate(&opened, &mapping).await?.0.is_empty());
+    Ok(())
+}
+
 #[tokio::test]
 async fn receipts_track_new_excluded_changed_and_replaced_tables() -> Result<()> {
     let temp = tempfile::tempdir()?;
