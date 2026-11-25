@@ -126,6 +126,10 @@ export function positionGroupMembers(nodes: PositionedGroupNode[]) {
     });
   }
 }
+/** A right-click on a node that is already selected keeps the whole selection, so ring actions match the toolbar. */
+export function contextSelection(ids: string[], selectedIds: string[]) {
+  return ids.every((id) => selectedIds.includes(id)) ? selectedIds : ids;
+}
 export interface Rect {
   left: number;
   top: number;

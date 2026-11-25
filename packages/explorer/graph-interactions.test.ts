@@ -6,6 +6,7 @@ import {
   memberOffset,
   groupRadius,
   positionGroupMembers,
+  contextSelection,
 } from "./graph-interactions";
 const node = (id: string, make: string) => ({
   id,
@@ -180,4 +181,13 @@ it("follows a moving unpinned group and leaves collapsed members alone", () => {
   group.x += 1000;
   positionGroupMembers([group, child]);
   expect(child).toEqual(last);
+});
+it("keeps the selection when the right-clicked node is part of it", () => {
+  const selected = ["a", "b", "rel-ab"];
+  expect(contextSelection(["a"], selected)).toBe(selected);
+  expect(contextSelection(["c"], selected)).toEqual(["c"]);
+  // A group counts as selected only when all its members are.
+  expect(contextSelection(["a", "b"], selected)).toBe(selected);
+  expect(contextSelection(["a", "c"], selected)).toEqual(["a", "c"]);
+  expect(contextSelection(["a"], [])).toEqual(["a"]);
 });

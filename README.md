@@ -129,7 +129,7 @@ saved queries. Double-click toggles neighbor expansion or a group. Dragging
 an expanded group keeps its members contained after release, including when
 manual pins are released. Use
 Ctrl-drag (or the rectangle tool) to select nodes and relationships, and click the
-stage to clear selection. Pins, dismissal, grouping and virtual values change the
+stage to clear selection. Pins, hiding, grouping and virtual values change the
 view only; they never edit Lance records.
 
 **Tools → Grouping & virtual properties** configures property-based groups

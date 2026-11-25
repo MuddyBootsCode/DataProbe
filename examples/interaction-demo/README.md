@@ -25,7 +25,7 @@ across node types. The demo also includes Unicode and an exact Int64 external ID
    Drag empty container fill and release it: all four vehicles stay inside.
    Repeat the drag and try **Release all pins** to verify containment remains.
    Double-click container fill or click the stage to collapse it. Zoom as needed.
-3. Right-click a Person. Use Pin, Expand/Collapse, Dismiss and Undo; the ring remains
+3. Right-click a Person. Use Pin, Expand/Collapse, Hide and Undo; the ring remains
    centered on that node. **Saved queries → This person's connections** binds its
    exact key. On a Vehicle, the corresponding query is **Owners of this vehicle**.
 4. Right-click the stage. **People in an age range** opens **Choose an age range**

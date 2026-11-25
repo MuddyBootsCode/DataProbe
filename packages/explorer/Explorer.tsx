@@ -2380,9 +2380,11 @@ export function ProbeApp({ provider }: { provider: Provider }) {
                     setSelectedIds([]);
                     setSelection(null);
                   }}
-                  onNeighbourhood={(entity) =>
-                    void expandNode(entity, "neighbourhood")
-                  }
+                  onNeighbourhood={(entity) => {
+                    void expandNode(entity, "neighbourhood");
+                    // The ring can keep a multi-selection; most of it is about to be hidden.
+                    setSelectedIds([]);
+                  }}
                   notice={
                     activeFocus && (
                       <>

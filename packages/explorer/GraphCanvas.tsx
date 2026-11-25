@@ -23,6 +23,7 @@ import {
   groupedGraph,
   groupRadius,
   positionGroupMembers,
+  contextSelection,
   inRect,
   curveInRect,
   type GroupRule,
@@ -43,7 +44,7 @@ function GestureList() {
   return (
     <ul className="gesture-list">
       <li>
-        <kbd>Right-click</kbd> a node for actions: expand, pin, dismiss, saved
+        <kbd>Right-click</kbd> a node for actions: expand, pin, hide, saved
         queries
       </li>
       <li>
@@ -449,7 +450,9 @@ export function GraphCanvas({
     if (schema) return;
     if (node) {
       dragged.current = true;
-      onMultiSelect?.(node.group?.members || [node.id]);
+      onMultiSelect?.(
+        contextSelection(node.group?.members || [node.id], selectedIds),
+      );
       onContextSelect?.(node.group ? null : node);
       api.current?.centerAt(node.x || 0, node.y || 0, 0);
       setMenu({ node, x: size.width / 2, y: size.height / 2 });
@@ -461,6 +464,9 @@ export function GraphCanvas({
       });
     }
   }
+  const hideIds = menu?.node
+    ? contextSelection(menu.node.group?.members || [menu.node.id], selectedIds)
+    : [];
   function startBox(event: React.PointerEvent<HTMLDivElement>) {
     if (
       schema ||
@@ -981,10 +987,11 @@ export function GraphCanvas({
                   },
                   {
                     id: "hide",
-                    label: "Dismiss",
+                    label:
+                      hideIds.length > 1 ? `Hide · ${hideIds.length}` : "Hide",
                     symbol: "−",
                     run: () => {
-                      onHide?.(menu.node!.group?.members || [menu.node!.id]);
+                      onHide?.(hideIds);
                       setMenu(null);
                     },
                   },

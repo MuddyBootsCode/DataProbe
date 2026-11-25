@@ -293,8 +293,10 @@ else is hidden, not removed. A banner reading **Neighbourhood of … · Show all
 marks the filtered view; **Show all** or **Undo** brings the rest back. It works
 on any dataset and needs no saved query.
 
-**Pin / Unpin** holds a position. **Dismiss** removes a node and its incident
-relationships from this view only. **Undo** reverses the most recent view action;
+**Pin / Unpin** holds a position. **Hide** removes a node and its incident
+relationships from this view only, the same as **Hide selected** in the toolbar.
+Right-clicking a node that is already selected keeps the selection, and Hide
+then hides all of it (**Hide · n**). **Undo** reverses the most recent view action;
 it is a window-level view history. Saved queries in a node menu belong to that
 node type. Arrow keys move through menu actions; Enter/Space activates and Escape
 closes. The global unlock icon releases all pinned positions.
