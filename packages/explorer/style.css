@@ -358,6 +358,40 @@ small {
   width: 100%;
   margin-bottom: 6px;
 }
+.section-toggle {
+  background: none;
+  border: 0;
+  padding: 0;
+  gap: 6px;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+}
+.section-toggle svg {
+  width: 9px;
+}
+.section-toggle span {
+  margin-left: 4px;
+}
+.case-sort {
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: none;
+  color: var(--muted);
+  font-size: 10px;
+  letter-spacing: 0;
+}
+.case-sort[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.table-nav.group-start {
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+}
+.more-nav {
+  font-style: italic;
+}
 .sidebar-bottom {
   margin-top: auto;
   display: flex;

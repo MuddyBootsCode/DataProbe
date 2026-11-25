@@ -222,6 +222,13 @@ select a node or relationship to open its property inspector. **Explore as table
 and result Nodes/Relationships tabs support keyboard selection. Select a query
 row's number to inspect all fields. **Back to graph** restores the graph view.
 
+The sidebar's **Tables** and **Node types** sections show their first three entries;
+select the section name or **… N more** to show them all. Node types are listed
+A–Z, with **Find type…** above more than six. **a–z · A–Z** next to Tables lists
+lowercase table names first, then capitalised ones, A–Z within each, which separates
+node tables from relationship tables when a dataset follows that naming convention.
+The browser remembers which sections are open and whether the sort is on.
+
 **Clear stage** empties the displayed graph and its filters while keeping the
 dataset, query text and query results. **Undo view** restores the cleared view.
 
@@ -248,7 +255,7 @@ results appear as tables. Paging reads retained results. Opening a saved project
 restores its query but waits for an explicit Run. Use **Saved queries** to name,
 load, run, rename or delete queries within a project.
 
-**Query Builder** opens from the graph toolbar or a selected graph/schema element.
+**Query Builder** opens from the sidebar, the graph toolbar or a selected graph/schema element.
 Opened with a node selected, the pattern starts from that node, shown on the start
 card as, for example, **Person · Ada Lovelace**; choose **×** on the card to match
 every node of that type instead. Select a pattern node, add a schema-valid relationship, choose direction and add
