@@ -22,7 +22,10 @@ export function friendlyError(message: string): {
     ],
   ];
   // lance-csr names a column `<var>__<prop>` and also lists table-qualified duplicates.
-  const missing = /No field named (\w+?)__(\w+)\. Valid fields are (.+?)\.(?:\s|$)/.exec(message);
+  const missing =
+    /No field named (\w+?)__(\w+)\. Valid fields are (.+?)\.(?:\s|$)/.exec(
+      message,
+    );
   if (missing) {
     // shortcut: splits at the first `__`, so a variable named with `__` reads oddly; fine until lance-csr reports plain names.
     const [, variable, property, fields] = missing;

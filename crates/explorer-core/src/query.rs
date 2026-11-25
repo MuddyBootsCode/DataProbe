@@ -214,7 +214,7 @@ pub async fn run(input: QueryInput, engine: &CypherEngine) -> Result<QueryResult
         }
     }
     let mut graph = Graph::default();
-    lookup(&engine, &input.source, &edge_ids, false, &mut found).await?;
+    lookup(engine, &input.source, &edge_ids, false, &mut found).await?;
     for e in edge_ids.iter().collect::<BTreeSet<_>>() {
         if let Some(e) = found.get(e) {
             if graph.edges.len() >= input.node_limit * 2 {
@@ -226,7 +226,7 @@ pub async fn run(input: QueryInput, engine: &CypherEngine) -> Result<QueryResult
             graph.edges.push(e.clone());
         }
     }
-    lookup(&engine, &input.source, &node_ids, true, &mut found).await?;
+    lookup(engine, &input.source, &node_ids, true, &mut found).await?;
     for n in node_ids.iter().collect::<BTreeSet<_>>() {
         if let Some(n) = found.get(n) {
             if graph.nodes.len() >= input.node_limit {

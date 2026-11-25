@@ -2,11 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { createElement } from "react";
 import { expect, it } from "vitest";
 import { InfoTip } from "./InfoTip";
-import {
-  innermostPopup,
-  popupsOutside,
-  popupsToCloseOnOpen,
-} from "./popups";
+import { innermostPopup, popupsOutside, popupsToCloseOnOpen } from "./popups";
 
 /** A popup stand-in: contains itself, its listed children and their descendants. */
 function popup(name: string, children: object[] = []) {

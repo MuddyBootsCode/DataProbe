@@ -147,7 +147,7 @@ async fn tables(root: &Path, path: &Path) -> Result<Vec<Table>> {
         vec![path.to_path_buf()]
     } else {
         let mut paths = vec![];
-        for entry in std::fs::read_dir(&path)? {
+        for entry in std::fs::read_dir(path)? {
             let entry = entry?;
             if entry.path().extension().is_some_and(|s| s == "lance") && entry.path().is_dir() {
                 paths.push(contained(root, &entry.path())?);
