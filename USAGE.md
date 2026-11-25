@@ -280,6 +280,12 @@ relationship for large degrees. Normal display budgets still apply. When Expand
 finds nothing that isn't already on screen, the status line says **No new
 connections for …**.
 
+**Neighbours** shows only that node, its direct neighbours and the relationships
+between them, reading missing neighbours the same way Expand does. Everything
+else is hidden, not removed. A banner reading **Neighbourhood of … · Show all**
+marks the filtered view; **Show all** or **Undo** brings the rest back. It works
+on any dataset and needs no saved query.
+
 **Pin / Unpin** holds a position. **Dismiss** removes a node and its incident
 relationships from this view only. **Undo** reverses the most recent view action;
 it is a window-level view history. Saved queries in a node menu belong to that

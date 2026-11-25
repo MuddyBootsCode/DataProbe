@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import ForceGraph from "react-force-graph-2d";
 import type {
   ForceGraphMethods,
@@ -122,6 +122,8 @@ export function GraphCanvas({
   onContextSelect,
   onExpand,
   onHide,
+  onNeighbourhood,
+  notice,
   onUndo,
   canUndo = false,
   expandedNodes = [],
@@ -147,6 +149,8 @@ export function GraphCanvas({
   onContextSelect?: (entity: Entity | null) => void;
   onExpand?: (entity: Entity, reveal?: boolean) => void;
   onHide?: (ids: string[]) => void;
+  onNeighbourhood?: (entity: Entity) => void;
+  notice?: ReactNode;
   onUndo?: () => void;
   canUndo?: boolean;
   expandedNodes?: string[];
@@ -910,6 +914,7 @@ export function GraphCanvas({
           }}
         />
       )}
+      {notice && <div className="canvas-notice">{notice}</div>}
       {menu && (
         <NodeActions
           x={menu.node ? size.width / 2 : menu.x}
@@ -953,6 +958,16 @@ export function GraphCanvas({
                     disabled: !!menu.node.group,
                     run: () => {
                       onExpand?.(menu.node!, true);
+                      setMenu(null);
+                    },
+                  },
+                  {
+                    id: "neighbourhood",
+                    label: "Neighbours",
+                    symbol: "◎",
+                    disabled: !!menu.node.group || !onNeighbourhood,
+                    run: () => {
+                      onNeighbourhood?.(menu.node!);
                       setMenu(null);
                     },
                   },

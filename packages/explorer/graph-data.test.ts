@@ -6,6 +6,7 @@ import {
   linkArrow,
   graphBounds,
   mergeGraph,
+  neighbourhoodView,
   nodeBadgeCenter,
 } from "./graph-data";
 import { entityName, typeStyle } from "./appearance";
@@ -24,6 +25,39 @@ it("places node count badges outside small nodes", () => {
     expect(centre.x).toBeGreaterThan(node.x);
     expect(centre.y).toBeLessThan(node.y);
   }
+});
+
+it("shows a first-degree neighbourhood and lets Show all undo a chain of them", () => {
+  const node = (id: string) =>
+    ({
+      id,
+      label: "N",
+      table: "n",
+      key: id,
+      properties: {},
+      source: null,
+      target: null,
+    }) as Entity;
+  const edge = (id: string, source: string, target: string) =>
+    ({ ...node(id), source, target }) as Entity;
+  const graph: Graph = {
+    nodes: ["a", "b", "c", "d", "e"].map(node),
+    edges: [edge("ab", "a", "b"), edge("ca", "c", "a"), edge("cd", "c", "d")],
+    truncated: false,
+  };
+  const showAll = (v: { hiddenIds: string[]; focused: string[] }) =>
+    v.hiddenIds.filter((id) => !v.focused.includes(id));
+  // "e" was hidden by hand before; both directions of a relationship count.
+  const first = neighbourhoodView(graph, "a", ["e"]);
+  expect(first).toEqual({ hiddenIds: ["e", "d"], focused: ["d"] });
+  // From "b", "d" stays hidden by the first view, so Show all must still restore it.
+  const second = neighbourhoodView(graph, "b", first.hiddenIds, first.focused);
+  expect(second).toEqual({ hiddenIds: ["e", "d", "c"], focused: ["d", "c"] });
+  expect(showAll(second)).toEqual(["e"]);
+  // Moving on to "c" shows "d" again and hides "b".
+  const third = neighbourhoodView(graph, "c", second.hiddenIds, second.focused);
+  expect(third).toEqual({ hiddenIds: ["e", "b"], focused: ["b"] });
+  expect(showAll(third)).toEqual(["e"]);
 });
 
 it("fits complete relationship curves and self-loops rather than just their endpoint nodes", () => {

@@ -1,6 +1,32 @@
 import { matchesProperty, type PropertyRule } from "./exploration";
 import type { Graph } from "./types";
 
+/**
+ * Hide every node more than one relationship from `id`. `focused` is what an
+ * open neighbourhood view already hid; it carries over so Show all restores
+ * the whole chain, while records hidden some other way stay hidden.
+ */
+export function neighbourhoodView(
+  graph: Graph,
+  id: string,
+  hiddenIds: string[],
+  focused: string[] = [],
+): { hiddenIds: string[]; focused: string[] } {
+  const keep = new Set([id]);
+  for (const edge of graph.edges) {
+    if (edge.source === id && edge.target) keep.add(edge.target);
+    if (edge.target === id && edge.source) keep.add(edge.source);
+  }
+  const hidden = new Set(hiddenIds),
+    added = graph.nodes
+      .map((n) => n.id)
+      .filter((n) => !keep.has(n) && !hidden.has(n));
+  return {
+    hiddenIds: [...hiddenIds.filter((n) => !keep.has(n)), ...added],
+    focused: [...focused.filter((n) => !keep.has(n)), ...added],
+  };
+}
+
 /** Hiding a type also hides incident edges, preserving a valid displayed graph. */
 export function filterGraph(
   graph: Graph,

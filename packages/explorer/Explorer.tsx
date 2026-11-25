@@ -76,7 +76,7 @@ import { formFields, checkedParameters } from "./saved-query-forms";
 import { SavedQueries } from "./SavedQueries";
 import { AdvancedExpand } from "./AdvancedExpand";
 import { EtlConnections } from "./EtlConnections";
-import { filterGraph, mergeGraph } from "./graph-data";
+import { filterGraph, mergeGraph, neighbourhoodView } from "./graph-data";
 import { schemaGraph, schemaNodeId } from "./schema-graph";
 import { valueEntries, valuePath, pathSummary } from "./value-presentation";
 import { LocalTools } from "./LocalTools";
@@ -227,6 +227,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
     [localPanel, setLocalPanel] = useState<string | null>(null),
     [graphSearch, setGraphSearch] = useState(""),
     [hiddenIds, setHiddenIds] = useState<string[]>([]),
+    [focus, setFocus] = useState<{ name: string; hidden: string[] }>(),
     [selectedIds, setSelectedIds] = useState<string[]>([]),
     [restoredPositions, setRestoredPositions] = useState<
       Record<string, { x: number; y: number }>
@@ -240,6 +241,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
     graph: Graph;
     hiddenTypes: string[];
     hiddenIds: string[];
+    focus?: { name: string; hidden: string[] };
     search: string;
     rules: PropertyRule[];
     selectedIds: string[];
@@ -997,9 +999,10 @@ export function ProbeApp({ provider }: { provider: Provider }) {
     if (visualRequest.current)
       void request("cancel", { requestId: visualRequest.current });
   }
-  async function expandNode(entity: Entity, reveal = false) {
+  /** "neighbourhood" also hides (not removes) every node more than one relationship away. */
+  async function expandNode(entity: Entity, mode?: "reveal" | "neighbourhood") {
     if (running || busy) return;
-    if (expansions[entity.id] && !reveal) {
+    if (expansions[entity.id] && !mode) {
       rememberExploration();
       const next = collapseAdded(
         graphRef.current,
@@ -1058,12 +1061,26 @@ export function ProbeApp({ provider }: { provider: Provider }) {
       setGraph(next);
       graphRef.current = next;
       setExpandedGraph(true);
-      if (!addition.nodes.length && !addition.edges.length)
-        setExpandNote({
-          graph: next,
-          text: `No new connections for ${source ? entityName(entity, source) : entity.label}`,
-        });
-      if (reveal) {
+      const name = source ? entityName(entity, source) : entity.label;
+      if (mode === "neighbourhood") {
+        const view = neighbourhoodView(
+          next,
+          entity.id,
+          hiddenIds,
+          activeFocus?.hidden,
+        );
+        setHiddenIds(view.hiddenIds);
+        setFocus(
+          view.focused.length ? { name, hidden: view.focused } : undefined,
+        );
+        if (!view.focused.length)
+          setExpandNote({
+            graph: next,
+            text: `Every shown record is a neighbour of ${name}`,
+          });
+      } else if (!addition.nodes.length && !addition.edges.length)
+        setExpandNote({ graph: next, text: `No new connections for ${name}` });
+      if (mode === "reveal") {
         const ids = new Set(
           incoming.graph.nodes
             .map((n) => n.id)
@@ -1084,6 +1101,11 @@ export function ProbeApp({ provider }: { provider: Provider }) {
       if (ticket === generation.current) setBusy("");
     }
   }
+  // Derived from the hidden records, so Undo, Restore hidden records and a new graph all end the view.
+  const hiddenSet = new Set(hiddenIds),
+    activeFocus = focus?.hidden.every((id) => hiddenSet.has(id))
+      ? focus
+      : undefined;
   function updateSavedQueries(queries: SavedQuery[]) {
     setSavedQueriesDraft(queries);
     if (sourceRef.current?.project)
@@ -1127,6 +1149,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
       graph: graphRef.current,
       hiddenTypes: [...hiddenTypes],
       hiddenIds: [...hiddenIds],
+      focus,
       search: graphSearch,
       rules: structuredClone(propertyRules),
       selectedIds: [...selectedIds],
@@ -1145,6 +1168,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
     graphRef.current = state.graph;
     setHiddenTypes(state.hiddenTypes);
     setHiddenIds(state.hiddenIds);
+    setFocus(state.focus);
     setGraphSearch(state.search);
     setPropertyRules(state.rules);
     setSelectedIds(state.selectedIds);
@@ -2237,7 +2261,9 @@ export function ProbeApp({ provider }: { provider: Provider }) {
                     setSelection(null);
                     setExpandedGroups([]);
                   }}
-                  onExpand={(entity, reveal) => void expandNode(entity, reveal)}
+                  onExpand={(entity, reveal) =>
+                    void expandNode(entity, reveal ? "reveal" : undefined)
+                  }
                   expandedNodes={Object.keys(expansions)}
                   onHide={(ids) => {
                     rememberExploration();
@@ -2245,6 +2271,28 @@ export function ProbeApp({ provider }: { provider: Provider }) {
                     setSelectedIds([]);
                     setSelection(null);
                   }}
+                  onNeighbourhood={(entity) =>
+                    void expandNode(entity, "neighbourhood")
+                  }
+                  notice={
+                    activeFocus && (
+                      <>
+                        Neighbourhood of <strong>{activeFocus.name}</strong>
+                        <span>·</span>
+                        <button
+                          onClick={() => {
+                            rememberExploration();
+                            const shown = new Set(activeFocus.hidden);
+                            setHiddenIds((v) =>
+                              v.filter((id) => !shown.has(id)),
+                            );
+                          }}
+                        >
+                          Show all
+                        </button>
+                      </>
+                    )
+                  }
                   onUndo={undoView}
                   canUndo={!!explorePast.length}
                   groups={source.workspace.visual?.groups || []}
