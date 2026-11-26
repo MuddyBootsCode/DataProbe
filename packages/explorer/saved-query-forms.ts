@@ -1,5 +1,6 @@
 import type {
   Entity,
+  NodeMapping,
   ParameterSpec,
   QueryParameters,
   SavedQuery,
@@ -180,4 +181,10 @@ export function validateFormDefinition(saved: SavedQuery) {
     )
       throw new Error(`${name}: minimum length exceeds maximum`);
   }
+}
+/** Starter for a type's first saved query: the clicked node, matched by its mapped key. */
+export function nodeQueryDraft(node: NodeMapping): string {
+  const name = (s: string) =>
+    /^[A-Za-z_][A-Za-z0-9_]*$/.test(s) ? s : `\`${s.replaceAll("`", "``")}\``;
+  return `MATCH (n:${name(node.label)}) WHERE n.${name(node.key)} = $nodeKey RETURN n`;
 }

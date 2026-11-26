@@ -125,7 +125,8 @@ PROBE_ROOT=/absolute/path/to/data just start web
 The first graph shows a short hint with these gestures; the **?** button in the canvas controls brings it back.
 
 Right-click a node for the circular action menu; right-click the stage for global
-saved queries. Double-click toggles neighbor expansion or a group. Dragging
+saved queries. A selected node's Properties panel lists its type's saved queries,
+which add their results to the canvas. Double-click toggles neighbor expansion or a group. Dragging
 an expanded group keeps its members contained after release, including when
 manual pins are released. Use
 Ctrl-drag (or the rectangle tool) to select nodes and relationships, and click the

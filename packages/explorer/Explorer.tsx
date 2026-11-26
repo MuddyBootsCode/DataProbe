@@ -72,7 +72,11 @@ import {
   type ExpansionAdded,
   type VisualSettings,
 } from "./graph-interactions";
-import { formFields, checkedParameters } from "./saved-query-forms";
+import {
+  formFields,
+  checkedParameters,
+  nodeQueryDraft,
+} from "./saved-query-forms";
 import { SavedQueries } from "./SavedQueries";
 import { AdvancedExpand } from "./AdvancedExpand";
 import { EtlConnections } from "./EtlConnections";
@@ -243,7 +247,10 @@ export function ProbeApp({ provider }: { provider: Provider }) {
       node?: Entity;
     } | null>(null),
     [editorFullscreen, setEditorFullscreen] = useState(false),
-    [createQueryOnOpen, setCreateQueryOnOpen] = useState(false);
+    [createQuery, setCreateQuery] = useState<Pick<
+      SavedQuery,
+      "query" | "parameters" | "nodeType"
+    > | null>(null);
   const visualRequest = useRef<string | null>(null),
     visualCancelled = useRef(false);
   useEffect(() => {
@@ -916,15 +923,49 @@ export function ProbeApp({ provider }: { provider: Provider }) {
         value: String(node.key),
       };
     }
-    setQueryDefinition(saved.query, parameters);
     setParameterQuery(null);
     setSavedQueriesOpen(false);
+    // A node's query adds to the canvas like Expand; a global one replaces it like Run query.
+    if (node) return void addSavedQuery(saved, parameters, node);
+    setQueryDefinition(saved.query, parameters);
     void run({
       query: saved.query,
       parameters,
       savedQueryId: saved.id,
-      contextEntityId: node?.id,
     });
+  }
+  async function addSavedQuery(
+    saved: SavedQuery,
+    parameters: QueryParameters,
+    node: Entity,
+  ) {
+    if (running || busy) return;
+    const ticket = generation.current,
+      id = crypto.randomUUID();
+    // `running` (not `busy`) so the Run query button becomes Cancel.
+    setRunning(id);
+    setError("");
+    try {
+      await flushSaves();
+      const value = await request<QueryResult>("query", {
+        query: saved.query,
+        parameters,
+        purpose: "preview",
+        requestId: id,
+        savedQueryId: saved.id,
+        contextEntityId: node.id,
+      });
+      if (ticket !== generation.current) return;
+      const added = addExpandedGraph(value.graph);
+      setNotice(
+        `${saved.name}: added ${added.nodes} nodes and ${added.edges} relationships${added.limited ? " (node limit reached)" : ""}`,
+      );
+      setTimeout(() => setNotice(""), 5000);
+    } catch (e) {
+      if (ticket === generation.current) setError(String(e));
+    } finally {
+      if (ticket === generation.current) setRunning(null);
+    }
   }
   function undoView() {
     if (!explorePast.length) return;
@@ -1128,6 +1169,10 @@ export function ProbeApp({ provider }: { provider: Provider }) {
     }
   }
   // Derived from the hidden records, so Undo, Restore hidden records and a new graph all end the view.
+  const nodeQueries =
+    selection?.kind === "entity"
+      ? savedQueriesDraft.filter((q) => q.nodeType === selection.entity.label)
+      : [];
   const hiddenSet = new Set(hiddenIds),
     activeFocus = focus?.hidden.every((id) => hiddenSet.has(id))
       ? focus
@@ -2573,6 +2618,52 @@ export function ProbeApp({ provider }: { provider: Provider }) {
               {selection?.kind === "entity" &&
                 !selection.entity.source &&
                 source?.mapping && (
+                  <section className="node-queries" aria-label="Saved queries">
+                    <h3>Saved queries</h3>
+                    {nodeQueries.length ? (
+                      <ul>
+                        {nodeQueries.map((q) => (
+                          <li key={q.id}>
+                            <span>{q.name}</span>
+                            <button
+                              disabled={!!running || !!busy}
+                              aria-label={`Run ${q.name}`}
+                              onClick={() => runSavedQuery(q, selection.entity)}
+                            >
+                              <FontAwesomeIcon icon={faPlay} /> Run
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <>
+                        <p className="muted">
+                          No saved queries for {selection.entity.label}.
+                        </p>
+                        <button
+                          onClick={() => {
+                            const label = selection.entity.label,
+                              node = source.mapping!.nodes.find(
+                                (n) => n.label === label,
+                              );
+                            setCreateQuery({
+                              query: node ? nodeQueryDraft(node) : "",
+                              parameters: {},
+                              nodeType: label,
+                            });
+                            setSavedQueriesOpen(true);
+                          }}
+                        >
+                          <FontAwesomeIcon icon={faPlus} /> Save a query for{" "}
+                          {selection.entity.label}
+                        </button>
+                      </>
+                    )}
+                  </section>
+                )}
+              {selection?.kind === "entity" &&
+                !selection.entity.source &&
+                source?.mapping && (
                   <NeighborRead
                     key={selection.entity.id}
                     source={source}
@@ -2775,7 +2866,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
                 onChange={changeQuery}
                 onRun={() => void run()}
                 onSave={() => {
-                  setCreateQueryOnOpen(true);
+                  setCreateQuery({ query, parameters: queryParameters });
                   setSavedQueriesOpen(true);
                 }}
                 onHistory={() => {
@@ -2963,14 +3054,14 @@ export function ProbeApp({ provider }: { provider: Provider }) {
           className="query-panel"
           onClose={() => {
             setSavedQueriesOpen(false);
-            setCreateQueryOnOpen(false);
+            setCreateQuery(null);
           }}
         >
           <SavedQueries
             queries={savedQueriesDraft}
             currentQuery={query}
             currentParameters={queryParameters}
-            createOnOpen={createQueryOnOpen}
+            create={createQuery}
             nodeTypes={source.mapping.nodes.map((n) => n.label)}
             hasProject={!!source.project}
             onChange={updateSavedQueries}
@@ -2978,11 +3069,12 @@ export function ProbeApp({ provider }: { provider: Provider }) {
             onRun={runSavedQuery}
             onCreateProject={() => {
               setSavedQueriesOpen(false);
+              setCreateQuery(null);
               setOpenDialog(true);
             }}
             onClose={() => {
               setSavedQueriesOpen(false);
-              setCreateQueryOnOpen(false);
+              setCreateQuery(null);
             }}
           />
         </Modal>

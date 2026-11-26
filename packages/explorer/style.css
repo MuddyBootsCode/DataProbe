@@ -2413,6 +2413,29 @@ th.row-index {
   gap: 5px;
   margin-bottom: 9px;
 }
+.node-queries {
+  padding: 12px;
+  border-top: 1px solid var(--line);
+}
+.node-queries h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+}
+.node-queries ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.node-queries li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 0;
+}
+.node-queries p {
+  margin: 0 0 8px;
+}
 
 /* Canvas menus share the native-looking dropdown surface without covering the node. */
 .local-tool-menu > summary {

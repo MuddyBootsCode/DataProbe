@@ -19,7 +19,8 @@ import type { QueryParameters, SavedQuery } from "./types";
 import { ErrorText } from "./ErrorText";
 
 interface Props {
-  createOnOpen?: boolean;
+  /** Opens the form with this draft: the editor's query or a node type's starter. */
+  create?: Pick<SavedQuery, "query" | "parameters" | "nodeType"> | null;
   nodeTypes: string[];
   hasProject: boolean;
   queries: SavedQuery[];
@@ -34,7 +35,7 @@ interface Props {
 
 /** A project-owned query library with a small inline editor and explicit Run action. */
 export function SavedQueries({
-  createOnOpen = false,
+  create,
   nodeTypes,
   hasProject,
   queries,
@@ -47,12 +48,12 @@ export function SavedQueries({
   onClose,
 }: Props) {
   const [editing, setEditing] = useState<SavedQuery | null>(() =>
-    createOnOpen
+    create
       ? {
           id: crypto.randomUUID(),
           name: "",
-          query: currentQuery,
-          parameters: { ...currentParameters },
+          ...create,
+          parameters: { ...create.parameters },
         }
       : null,
   );

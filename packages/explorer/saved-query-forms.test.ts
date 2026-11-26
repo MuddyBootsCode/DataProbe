@@ -1,5 +1,9 @@
 import { expect, it } from "vitest";
-import { parameterNames, checkedParameters } from "./saved-query-forms";
+import {
+  parameterNames,
+  checkedParameters,
+  nodeQueryDraft,
+} from "./saved-query-forms";
 it("detects real parameters and keeps exact integer bounds", () => {
   expect(
     parameterNames(
@@ -118,4 +122,22 @@ it("rejects parameter names differing only by case", () => {
       parameters: {},
     } as any),
   ).toThrow("case");
+});
+it("drafts a node query on the mapped key, quoting awkward names", () => {
+  expect(
+    nodeQueryDraft({
+      label: "Person",
+      table: "people",
+      key: "id",
+      display: null,
+    }),
+  ).toBe("MATCH (n:Person) WHERE n.id = $nodeKey RETURN n");
+  expect(
+    nodeQueryDraft({
+      label: "Lab Group",
+      table: "t",
+      key: "a`b",
+      display: null,
+    }),
+  ).toBe("MATCH (n:`Lab Group`) WHERE n.`a``b` = $nodeKey RETURN n");
 });

@@ -300,7 +300,7 @@ relationships from this view only, the same as **Hide selected** in the toolbar.
 Right-clicking a node that is already selected keeps the selection, and Hide
 then hides all of it (**Hide · n**). **Undo** reverses the most recent view action;
 it is a window-level view history. Saved queries in a node menu belong to that
-node type. Arrow keys move through menu actions; Enter/Space activates and Escape
+node type and add their results to the canvas, like Expand. Arrow keys move through menu actions; Enter/Space activates and Escape
 closes. The global unlock icon releases all pinned positions.
 
 Hold **Ctrl** and drag a rectangle to select nodes and relationships crossing it.
@@ -359,7 +359,12 @@ for labels instead. An empty primary template falls back to the display property
 
 Create a named project, then open **Saved queries → New query** (or Cmd/Ctrl+S).
 Choose **Global / stage** or a node type. Global queries appear on stage
-right-click; type queries appear only on nodes of that type. Define values with
+right-click and replace the canvas with their result. Type queries appear in
+the **Saved queries** section of a selected node's Properties panel, each with
+a **Run** button, and in that node's action ring. They add their result to the
+canvas like Expand, and **Undo** removes it. A type with no queries offers
+**Save a query for <type>**, which opens a new query for that type that already
+matches the node on `$nodeKey`. Define values with
 normal bound parameters, for example:
 
 ```cypher
