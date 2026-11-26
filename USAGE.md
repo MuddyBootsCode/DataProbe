@@ -259,7 +259,9 @@ load, run, rename or delete queries within a project.
 Opened with a node selected, the pattern starts from that node, shown on the start
 card as, for example, **Person · Ada Lovelace**; choose **×** on the card to match
 every node of that type instead. Select a pattern node, add a schema-valid relationship, choose direction and add
-property filters. Pan/zoom the pattern canvas to inspect longer paths or branches.
+property filters. To remove a node after the start, choose the **×** on its corner, or select
+it or its relationship and press Delete; everything after it goes too, and **Undo** brings it
+back. Pan/zoom the pattern canvas to inspect longer paths or branches.
 **Generate Cypher** shows the parameterized query; **Generate preview** runs a
 bounded preview. **Stage selected** adds one preview element with its required
 endpoints, while **Stage results** merges the preview into Explore. Staging keeps

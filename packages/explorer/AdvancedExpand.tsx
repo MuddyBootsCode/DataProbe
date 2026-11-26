@@ -20,6 +20,7 @@ import {
   clearAnchor,
   patternPositions,
   patternKeyAction,
+  removableEdge,
   removeBranch,
   selectedPreviewGraph,
 } from "./advanced-expand-model";
@@ -119,6 +120,7 @@ function PatternCanvas({
   onAddHop,
   startName,
   onClearAnchor,
+  onRemove,
 }: {
   pattern: ExpansionPattern;
   source: Source;
@@ -127,6 +129,7 @@ function PatternCanvas({
   onAddHop: (id: string) => void;
   startName?: string;
   onClearAnchor: (id: string) => void;
+  onRemove: (edge: ExpansionEdge) => void;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const zoomRef = useRef(1);
@@ -381,6 +384,7 @@ function PatternCanvas({
               const position = positions[node.id];
               if (!position) return null;
               const style = typeStyle(source, node.label);
+              const removable = removableEdge(pattern, node.id);
               return (
                 <div
                   key={node.id}
@@ -438,6 +442,17 @@ function PatternCanvas({
                   >
                     +
                   </button>
+                  {removable && (
+                    <button
+                      type="button"
+                      className="advanced-expand-pattern-node-remove"
+                      onClick={() => onRemove(removable)}
+                      aria-label={`Remove ${removable.label} → ${node.label}`}
+                      title="Remove this node and everything after it"
+                    >
+                      ×
+                    </button>
+                  )}
                 </div>
               );
             })}
@@ -494,6 +509,12 @@ export function AdvancedExpand({
   const [previewSelection, setPreviewSelection] = useState<Entity | null>(null);
   const [canvasTab, setCanvasTab] = useState<"pattern" | "preview">("pattern");
   const [stageStatus, setStageStatus] = useState("");
+  const [removed, setRemoved] = useState<{
+    pattern: ExpansionPattern;
+    selected: string | null;
+    message: string;
+  } | null>(null);
+  const focusSelection = useRef(false);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
   const editGeneration = useRef(0);
@@ -545,10 +566,21 @@ export function AdvancedExpand({
       active.current = false;
     };
   }, []);
+  // The × or Undo button that had focus is gone after a removal, so keep focus inside the dialog.
+  useEffect(() => {
+    if (!focusSelection.current) return;
+    focusSelection.current = false;
+    (
+      dialog.current?.querySelector<HTMLElement>(
+        ".advanced-expand-pattern-node.selected .advanced-expand-pattern-node-main, .advanced-expand-pattern-edge.selected",
+      ) ?? dialog.current
+    )?.focus();
+  });
 
   function changePattern(next: ExpansionPattern) {
     editGeneration.current++;
     setPattern(next);
+    setRemoved(null);
     setCompiled(null);
     setCypherOpen(false);
     setPreview(null);
@@ -636,6 +668,20 @@ export function AdvancedExpand({
     }
   }
 
+  function remove(edge: ExpansionEdge) {
+    const next = removeBranch(pattern, edge.id);
+    const after = pattern.nodes.length - next.nodes.length - 1;
+    const target = pattern.nodes.find((node) => node.id === edge.to)?.label;
+    changePattern(next);
+    setRemoved({
+      pattern,
+      selected,
+      message: `Removed ${edge.label} → ${target}${after ? ` and ${after} ${after === 1 ? "node" : "nodes"} after it` : ""}.`,
+    });
+    setSelected(edge.from);
+    focusSelection.current = true;
+  }
+
   function stage(incoming: Graph) {
     const summary = onAdd(incoming);
     setStageStatus(
@@ -658,6 +704,21 @@ export function AdvancedExpand({
         tabIndex={-1}
         onKeyDown={(event) => {
           if (event.key === "Escape") onClose();
+          if (
+            (event.key === "Delete" || event.key === "Backspace") &&
+            canvasTab === "pattern" &&
+            !(event.target as HTMLElement).closest(
+              "input, select, textarea, [contenteditable]",
+            )
+          ) {
+            const edge = selected
+              ? removableEdge(pattern, selected)
+              : undefined;
+            if (edge) {
+              event.preventDefault();
+              remove(edge);
+            }
+          }
           if (event.key !== "Tab") return;
           const controls = [
             ...(dialog.current?.querySelectorAll<HTMLElement>(
@@ -802,10 +863,7 @@ export function AdvancedExpand({
                     {!selectedEdge.entityId && (
                       <button
                         type="button"
-                        onClick={() => {
-                          changePattern(removeBranch(pattern, selectedEdge.id));
-                          setSelected(selectedEdge.from);
-                        }}
+                        onClick={() => remove(selectedEdge)}
                       >
                         Remove branch
                       </button>
@@ -822,6 +880,21 @@ export function AdvancedExpand({
                 {pattern.edges.length === 1 ? "hop" : "hops"} ·{" "}
                 {pattern.nodes.length}{" "}
                 {pattern.nodes.length === 1 ? "node" : "nodes"}
+              </span>
+              <span className="advanced-expand-removed" role="status">
+                {removed?.message}
+                {removed && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      changePattern(removed.pattern);
+                      setSelected(removed.selected);
+                      focusSelection.current = true;
+                    }}
+                  >
+                    Undo
+                  </button>
+                )}
               </span>
               {preview && (
                 <div className="advanced-expand-canvas-tabs">
@@ -875,6 +948,7 @@ export function AdvancedExpand({
                   onClearAnchor={(id) =>
                     changePattern(clearAnchor(pattern, id))
                   }
+                  onRemove={remove}
                 />
               ) : (
                 <p className="advanced-expand-empty">

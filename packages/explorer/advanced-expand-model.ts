@@ -72,6 +72,12 @@ export function clearAnchor(
   };
 }
 
+/** The relationship a node's × or Delete removes; the start node and pinned relationships have none. */
+export function removableEdge(pattern: ExpansionPattern, id: string) {
+  const edge = pattern.edges.find((item) => item.id === id || item.to === id);
+  return edge && !edge.entityId ? edge : undefined;
+}
+
 /** A tree pattern can remove any branch without leaving orphaned filters. */
 export function removeBranch(
   pattern: ExpansionPattern,

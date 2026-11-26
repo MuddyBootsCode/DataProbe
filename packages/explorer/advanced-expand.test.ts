@@ -3,6 +3,7 @@ import {
   clearAnchor,
   patternPositions,
   patternKeyAction,
+  removableEdge,
   removeBranch,
   selectedPreviewGraph,
 } from "./advanced-expand-model";
@@ -23,6 +24,29 @@ describe("Query Builder branch edits", () => {
     expect(result.nodes[0].entityId).toBeUndefined();
     expect(result.nodes[1].entityId).toBe("paper:1");
     expect(pattern.nodes[0].entityId).toBe("person:2");
+  });
+  it("finds the relationship a node or chip removes, never the start or a pinned one", () => {
+    const pattern: ExpansionPattern = {
+      nodes: ["n0", "n1", "n2"].map((id) => ({ id, label: "Person" })),
+      edges: [
+        {
+          id: "e0",
+          from: "n0",
+          to: "n1",
+          label: "KNOWS",
+          direction: "out",
+          entityId: "knows:1",
+        },
+        { id: "e1", from: "n1", to: "n2", label: "KNOWS", direction: "out" },
+      ],
+      filters: [],
+      limit: 50,
+    };
+    expect(removableEdge(pattern, "n2")?.id).toBe("e1");
+    expect(removableEdge(pattern, "e1")?.id).toBe("e1");
+    expect(removableEdge(pattern, "n0")).toBeUndefined();
+    expect(removableEdge(pattern, "n1")).toBeUndefined();
+    expect(removableEdge(pattern, "e0")).toBeUndefined();
   });
   it("maps arrow and keypad navigation without capturing unrelated keys", () => {
     expect(patternKeyAction("ArrowLeft")).toBe("left");

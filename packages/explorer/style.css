@@ -1928,6 +1928,7 @@ th.row-index {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-height: 24px;
 }
 .advanced-expand-canvas-tabs {
   display: flex;
@@ -2055,6 +2056,36 @@ th.row-index {
   margin-right: 5px;
   border-radius: 50%;
   font-size: 17px;
+}
+.advanced-expand-pattern-node-remove {
+  position: absolute;
+  top: -11px;
+  right: -11px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 50%;
+  font-size: 14px;
+  line-height: 1;
+  opacity: 0.35;
+}
+.advanced-expand-pattern-node:hover .advanced-expand-pattern-node-remove,
+.advanced-expand-pattern-node-remove:focus-visible {
+  opacity: 1;
+}
+.advanced-expand-removed {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+  text-transform: none;
+  letter-spacing: normal;
+  font-size: 12px;
+  font-weight: 400;
+}
+.advanced-expand-removed button {
+  padding: 2px 8px;
+  font-size: 12px;
 }
 .advanced-expand-pattern-edge {
   position: absolute;
