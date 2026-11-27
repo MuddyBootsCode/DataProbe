@@ -7,7 +7,7 @@ import type {
 } from "react-force-graph-2d";
 import type { Entity, Graph, Source } from "./types";
 import { displayLabel, entityName, iconFor, typeStyle } from "./appearance";
-import { forceCollide } from "d3-force-3d";
+import { forceCollide, forceX, forceY } from "d3-force-3d";
 import {
   graphData,
   linkMidpoint,
@@ -387,11 +387,26 @@ export function GraphCanvas({
           : typeStyle(styleRef.current, node.label).size + 8,
       ),
     );
+    // Spacing grows linearly with the node count so large samples don't pack into a ball.
+    const spacing = nodeDistance + data.nodes.length / 10;
     const link = api.current?.d3Force("link");
     if (link && "distance" in link)
-      (link as typeof link & { distance: (value: number) => void }).distance(
-        nodeDistance,
+      (
+        link as typeof link & { distance: (value: (l: Link) => number) => void }
+      ).distance(
+        // Measured between node borders, so big nodes don't swallow their edges.
+        (l) =>
+          spacing + nodeRadius(l.source as Node) + nodeRadius(l.target as Node),
       );
+    // Repulsion, not edge length, is what keeps neighbours from touching.
+    const charge = api.current?.d3Force("charge");
+    if (charge && "strength" in charge)
+      (
+        charge as typeof charge & { strength: (value: number) => void }
+      ).strength(-4 * spacing);
+    // A weak pull to the centre stops disconnected pieces from drifting apart.
+    api.current?.d3Force("x", forceX<Node>(0).strength(0.1));
+    api.current?.d3Force("y", forceY<Node>(0).strength(0.1));
     api.current?.d3ReheatSimulation();
   }, [data, layout, nodeDistance, sizeSignature, mounted]);
   useEffect(() => {

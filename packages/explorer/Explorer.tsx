@@ -3724,7 +3724,8 @@ function SettingsDialog({
           }}
         />
         <p className="small muted settings-help">
-          Edge length in Force layout; fixed layouts use their own spacing.
+          Gap between linked nodes in Force layout, which widens as more nodes
+          are shown; fixed layouts use their own spacing.
         </p>
         <div className="dialog-actions">
           <span role="status">{status}</span>
