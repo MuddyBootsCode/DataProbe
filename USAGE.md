@@ -253,7 +253,8 @@ RETURN count(*) AS total
 Graph/entity/path results retain graph identity and direction. Scalar and aggregate
 results appear as tables. Paging reads retained results. Opening a saved project
 restores its query but waits for an explicit Run. Use **Saved queries** to name,
-load, run, rename or delete queries within a project.
+load, run, rename or delete queries within a project. Without a project, it
+lists the dataset's own saved queries with **Load** and **Run** only.
 
 **Query Builder** opens from the sidebar, the graph toolbar or a selected graph/schema element.
 Opened with a node selected, the pattern starts from that node, shown on the start

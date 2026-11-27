@@ -154,17 +154,18 @@ export function SavedQueries({
           <FontAwesomeIcon icon={faXmark} />
         </button>
       </div>
-      {!hasProject ? (
+      {!hasProject && (
         <div className="saved-queries-empty">
           <p>
-            Create a project to save queries alongside its source and
+            Create a project to add or edit queries alongside its source and
             appearance.
           </p>
           <button type="button" onClick={onCreateProject}>
             <FontAwesomeIcon icon={faFolderPlus} /> Create project
           </button>
         </div>
-      ) : (
+      )}
+      {hasProject && (
         <>
           <button
             type="button"
@@ -472,53 +473,54 @@ export function SavedQueries({
               No saved queries in this project.
             </p>
           )}
-          <div className="saved-query-list">
-            {queries.map((item) => (
-              <div className="saved-query-row" key={item.id}>
-                <div className="saved-query-main">
-                  <strong>{item.name}</strong>
-                  <small>
-                    {item.nodeType ? `${item.nodeType} nodes` : "Global"}
-                  </small>
-                  <code title={item.query}>
-                    {item.query.replace(/\s+/g, " ")}
-                  </code>
-                </div>
-                {deleting === item.id ? (
-                  <div className="saved-query-actions">
-                    <span>Delete?</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onChange(
-                          queries.filter((query) => query.id !== item.id),
-                        );
-                        setDeleting(null);
-                        if (editing?.id === item.id) setEditing(null);
-                      }}
-                    >
-                      Delete
-                    </button>
-                    <button type="button" onClick={() => setDeleting(null)}>
-                      Cancel
-                    </button>
-                  </div>
-                ) : (
-                  <div className="saved-query-actions">
-                    <button
-                      type="button"
-                      onClick={() => onLoad(item)}
-                      title={`Load ${item.name}`}
-                    >
-                      Load
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onRun(item)}
-                      title={`Run ${item.name}`}
-                    >
-                      <FontAwesomeIcon icon={faPlay} />
-                    </button>
+        </>
+      )}
+      {/* The dataset's own queries run without a project; changing them needs one. */}
+      <div className="saved-query-list">
+        {queries.map((item) => (
+          <div className="saved-query-row" key={item.id}>
+            <div className="saved-query-main">
+              <strong>{item.name}</strong>
+              <small>
+                {item.nodeType ? `${item.nodeType} nodes` : "Global"}
+              </small>
+              <code title={item.query}>{item.query.replace(/\s+/g, " ")}</code>
+            </div>
+            {deleting === item.id ? (
+              <div className="saved-query-actions">
+                <span>Delete?</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onChange(queries.filter((query) => query.id !== item.id));
+                    setDeleting(null);
+                    if (editing?.id === item.id) setEditing(null);
+                  }}
+                >
+                  Delete
+                </button>
+                <button type="button" onClick={() => setDeleting(null)}>
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <div className="saved-query-actions">
+                <button
+                  type="button"
+                  onClick={() => onLoad(item)}
+                  title={`Load ${item.name}`}
+                >
+                  Load
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onRun(item)}
+                  title={`Run ${item.name}`}
+                >
+                  <FontAwesomeIcon icon={faPlay} />
+                </button>
+                {hasProject && (
+                  <>
                     <button
                       type="button"
                       onClick={() => {
@@ -540,13 +542,13 @@ export function SavedQueries({
                     >
                       <FontAwesomeIcon icon={faTrash} />
                     </button>
-                  </div>
+                  </>
                 )}
               </div>
-            ))}
+            )}
           </div>
-        </>
-      )}
+        ))}
+      </div>
     </aside>
   );
 }
