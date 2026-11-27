@@ -32,6 +32,18 @@ describe("friendlyError", () => {
       "Schema error: No field named salary. Valid fields are person.id.";
     expect(friendlyError(plain)).toEqual({ text: plain });
   });
+  it("names a missing property and the suggested one", () => {
+    const raw =
+      "Error: Query planning error: Failed to build projection: Schema error: No field named p__nope. Did you mean 'p__name'?.";
+    expect(friendlyError(raw)).toEqual({
+      text: 'p has no property "nope". Did you mean "name"?',
+      detail: raw,
+    });
+    // A suggestion for another variable or a table column isn't one the user can type as-is.
+    const other =
+      "Schema error: No field named p__nope. Did you mean 'person.name'?.";
+    expect(friendlyError(other)).toEqual({ text: other });
+  });
   it("leaves other messages unchanged", () => {
     expect(friendlyError("Query timed out")).toEqual({
       text: "Query timed out",

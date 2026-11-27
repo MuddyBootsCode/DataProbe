@@ -40,6 +40,16 @@ export function friendlyError(message: string): {
         detail: message,
       };
   }
+  // Newer lance-csr suggests one close match instead of listing every field.
+  const suggested =
+    /No field named (\w+?)__(\w+)\. Did you mean '\1__(\w+)'\?/.exec(message);
+  if (suggested) {
+    const [, variable, property, suggestion] = suggested;
+    return {
+      text: `${variable} has no property "${property}". Did you mean "${suggestion}"?`,
+      detail: message,
+    };
+  }
   const match = rules.find(([pattern]) => pattern.test(message));
   return match ? { text: match[1], detail: message } : { text: message };
 }
