@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Field, Source } from "./types";
 import { emptyVisual, type VisualSettings } from "./graph-interactions";
-import { ErrorText } from "./ErrorText";
+import { ErrorText, type ShownError } from "./ErrorText";
 import { InfoTip } from "./InfoTip";
 
 /** Show nested physical paths exactly as expressions must reference them. */
@@ -33,7 +33,7 @@ export function VisualPanel({
   appliedCount,
 }: {
   source: Source;
-  error?: string;
+  error?: ShownError;
   appliedCount: number;
   onChange: (v: VisualSettings) => void;
   onApply: () => void;

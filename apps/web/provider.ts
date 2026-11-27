@@ -1,4 +1,5 @@
 import type { Provider } from "../../packages/explorer/types";
+import { rpcError } from "../../packages/explorer/ErrorText";
 /** Same-origin requests use a per-process credential that never enters persisted UI state. */
 export function browserProvider(): Provider {
   let credential: Promise<string> | undefined;
@@ -45,7 +46,7 @@ export function browserProvider(): Provider {
       });
       const value = await response.json();
       if (response.status === 403) credential = undefined;
-      if (!response.ok) throw new Error(value.error ?? "Request failed");
+      if (!response.ok) throw rpcError(value);
       return value as T;
     },
     readJsonFile: () =>

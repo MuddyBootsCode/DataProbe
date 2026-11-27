@@ -2,6 +2,31 @@ import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faCircleInfo } from "@fortawesome/free-solid-svg-icons";
 import { useState } from "react";
 
+/** Text to show, with the raw error one click away when the service sent one. */
+export type ShownError = string | { text: string; detail?: string };
+
+/** A failed RPC. Its message is the text to show; an engine error adds `kind`, `detail` and a syntax error's `line` and `column`. */
+export type RpcError = Error & {
+  kind?: string;
+  detail?: string;
+  line?: number;
+  column?: number;
+};
+
+/** Turn the service's error body (or a bare string) into a thrown Error that keeps its fields. */
+export function rpcError(body: unknown): RpcError {
+  const { error, ...fields } = (
+    body && typeof body === "object" ? body : { error: body }
+  ) as Record<string, unknown>;
+  return Object.assign(new Error(String(error ?? "Request failed")), fields);
+}
+
+/** An engine error shows its own short text without the "Error:" prefix; anything else shows as before. */
+export function shownError(e: unknown): ShownError {
+  const { kind, message, detail } = e as RpcError;
+  return kind ? { text: message, detail } : String(e);
+}
+
 /** Known raw service errors read as plain sentences; the original text stays one click away. */
 export function friendlyError(message: string): {
   text: string;
@@ -54,8 +79,12 @@ export function friendlyError(message: string): {
   return match ? { text: match[1], detail: message } : { text: message };
 }
 
-export function ErrorText({ message }: { message: string }) {
-  const { text, detail } = friendlyError(message);
+export function ErrorText({ message }: { message: ShownError }) {
+  const friendly = friendlyError(
+      typeof message === "string" ? message : message.text,
+    ),
+    text = friendly.text,
+    detail = (typeof message !== "string" && message.detail) || friendly.detail;
   const [open, setOpen] = useState(false);
   return (
     <>

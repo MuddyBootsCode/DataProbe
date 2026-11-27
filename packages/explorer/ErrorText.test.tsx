@@ -26,3 +26,27 @@ it("toggles the raw error with More Info / Less Info", async () => {
   expect(container.querySelector("code")).toBeNull();
   await act(async () => root.unmount());
 });
+
+it("puts the service's raw detail behind More Info", async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  await act(async () =>
+    root.render(
+      <ErrorText
+        message={{
+          text: "SET isn't supported: Probe runs read-only queries.",
+          detail: "Unsupported Cypher feature: SET (line 2, column 1).",
+        }}
+      />,
+    ),
+  );
+  expect(container.textContent).toBe(
+    "SET isn't supported: Probe runs read-only queries. More Info",
+  );
+  await act(async () => container.querySelector("button")!.click());
+  expect(container.querySelector("code")!.textContent).toBe(
+    "Unsupported Cypher feature: SET (line 2, column 1).",
+  );
+  await act(async () => root.unmount());
+});

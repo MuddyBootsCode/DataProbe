@@ -5,7 +5,7 @@ use arrow::datatypes::DataType;
 use futures::TryStreamExt;
 use lance_csr::{
     ast::{GraphPattern, ReadingClause, ValueExpression},
-    engine::EngineOptions,
+    engine::{EngineOptions, PersistCsr},
     parser::parse_cypher_query,
     CypherEngine, EngineSource, GraphConfig, GraphSnapshot, PinnedTable, SqlEngine,
 };
@@ -16,6 +16,50 @@ use std::{
 };
 
 pub const RESULT_BYTES: usize = 10 * 1024 * 1024;
+
+/// The JSON body of a failed request. `error` is the text to show; an engine error adds its
+/// `kind`, the full message as `detail` and, for a syntax error, the `line` and `column`.
+pub fn error_body(error: &anyhow::Error) -> Value {
+    use lance_csr::GraphError as E;
+    let raw = format!("{error:#}");
+    let Some(engine) = error.chain().find_map(|e| e.downcast_ref::<E>()) else {
+        return serde_json::json!({ "error": raw });
+    };
+    let (kind, text) = match engine {
+        E::ParseError {
+            message,
+            line,
+            column,
+            ..
+        } => {
+            // The editor marks the position, so the banner needs no raw detail.
+            return serde_json::json!({
+                "error": format!("Syntax error at line {line}, column {column}: {message}"),
+                "kind": "syntax",
+                "line": line,
+                "column": column,
+            });
+        }
+        // shortcut: the clause name is only in lance-csr's feature text; falls back to that text if it changes.
+        E::UnsupportedFeature { feature, .. } => match feature.split_once(" (line ") {
+            Some((clause, rest)) if rest.ends_with("lance-csr runs read-only queries.") => (
+                "unsupported",
+                format!("{clause} isn't supported: Probe runs read-only queries."),
+            ),
+            _ => ("unsupported", engine.to_string()),
+        },
+        E::PlanError { message, .. }
+        | E::InvalidPattern { message, .. }
+        | E::ConfigError { message, .. } => ("planning", message.clone()),
+        E::ExecutionError { message, .. } => ("execution", message.clone()),
+        other => ("execution", other.to_string()),
+    };
+    let mut body = serde_json::json!({ "error": text, "kind": kind });
+    if raw != text {
+        body["detail"] = raw.into();
+    }
+    body
+}
 
 /// Convert typed wire values inside Rust so exact 64-bit integers never pass through JavaScript numbers.
 pub fn typed_parameters(
@@ -693,8 +737,8 @@ pub async fn engine(source: &Source) -> Result<CypherEngine> {
     let (config, sources) = snapshot.open(&HashMap::new()).await?;
     let options = EngineOptions {
         use_csr: true,
-        // 0.8.0 still couples loading and writing stored CSR files; browsing stays read-only.
-        persist_csr: false,
+        // Browsing stays read-only: never load or write stored CSR files.
+        persist_csr: PersistCsr::Off,
         ..Default::default()
     };
     Ok(CypherEngine::with_options(config, sources, options).await?)
@@ -1261,6 +1305,39 @@ mod tests {
     use super::*;
     use arrow::array::{Int64Array, RecordBatch, RecordBatchIterator};
     use lance::dataset::{Dataset, WriteMode, WriteParams};
+
+    #[test]
+    fn error_body_reports_engine_error_kinds() {
+        let syntax =
+            anyhow::Error::from(parse_cypher_query("MATCH (n:Person RETURN n").unwrap_err())
+                .context("Query failed");
+        assert_eq!(
+            error_body(&syntax),
+            serde_json::json!({
+                "error": "Syntax error at line 1, column 17: expected '{' or ')', found 'RETURN'",
+                "kind": "syntax",
+                "line": 1,
+                "column": 17,
+            })
+        );
+        let write = anyhow::Error::from(
+            parse_cypher_query("MATCH (n:Person)\nSET n.age = 1 RETURN n").unwrap_err(),
+        );
+        let body = error_body(&write);
+        assert_eq!(body["kind"], "unsupported");
+        assert_eq!(
+            body["error"],
+            "SET isn't supported: Probe runs read-only queries."
+        );
+        assert!(body["detail"]
+            .as_str()
+            .unwrap()
+            .contains("line 2, column 1"));
+        assert_eq!(
+            error_body(&anyhow::anyhow!("Query text exceeds 16 KiB")),
+            serde_json::json!({ "error": "Query text exceeds 16 KiB" })
+        );
+    }
 
     #[tokio::test]
     async fn seed_reads_pin_versions_and_quote_column_names() -> Result<()> {

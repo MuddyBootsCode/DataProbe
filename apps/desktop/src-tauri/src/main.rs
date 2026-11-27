@@ -92,11 +92,11 @@ fn write_local_document(path: String, contents: String) -> Result<(), String> {
 async fn explorer_rpc(
     service: tauri::State<'_, Service>,
     request: serde_json::Value,
-) -> Result<serde_json::Value, String> {
+) -> Result<serde_json::Value, serde_json::Value> {
     service
         .dispatch(request)
         .await
-        .map_err(|e| format!("{e:#}"))
+        .map_err(|e| explorer_core::query::error_body(&e))
 }
 
 /// Smoke-test the built native executable against real temporary Lance data without a window.

@@ -231,7 +231,7 @@ Nodes, relationships, named paths and relationship lists retain their graph iden
 ## Limits
 
 - Graph opening: at most 64 discovered tables. There is no cap on table size: Lance tables are read on demand, so only what is displayed is loaded.
-- Graph acceleration: integer endpoint keys use an in-memory CSR; other relationships use joins. Probe neither loads nor writes persistent CSR files because lance-csr 0.9.1 couples loading with permission to write them. Bind can still prebuild those files for other engine clients. A separate read-only loading option is needed before Probe can consume them safely.
+- Graph acceleration: integer endpoint keys use an in-memory CSR; other relationships use joins. Probe neither loads nor writes persistent CSR files. Bind can still prebuild those files for other engine clients; lance-csr's load-only mode would let Probe read them, which it doesn't yet.
 - Samples and query graphs: at most the configured node limit (default 500, maximum 5,000) and twice as many edges. These are display bounds, not measured capacity claims. Partial displays are labeled.
 - Query results: 5,000 retained rows, 100 rows per page, and a conservative 5 MiB row budget. Paging reads retained results rather than rerunning the query.
 - One active query per host session; queries have no time limit, and Cancel stops the query. Queries run in the host on the open graph's engine, which is built once in the background when the graph opens and keeps its in-memory CSR, so only a query sent before it is ready waits for it. An engine panic fails only that query, but there is **no per-query memory limit**: a runaway query uses the host's memory. Rich paths can materialize their bounded source inventory, and blocking operators can use additional memory.

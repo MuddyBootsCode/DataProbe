@@ -137,7 +137,7 @@ async fn rpc(
         Ok(value) => (StatusCode::OK, Json(value)),
         Err(e) => (
             StatusCode::BAD_REQUEST,
-            Json(json!({"error":format!("{e:#}")})),
+            Json(explorer_core::query::error_body(&e)),
         ),
     }
 }

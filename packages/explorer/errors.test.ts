@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { friendlyError } from "./ErrorText";
+import { friendlyError, rpcError, shownError } from "./ErrorText";
 
 describe("friendlyError", () => {
   it("explains version mismatches and keeps the raw text", () => {
@@ -48,5 +48,30 @@ describe("friendlyError", () => {
     expect(friendlyError("Query timed out")).toEqual({
       text: "Query timed out",
     });
+  });
+});
+
+describe("rpcError", () => {
+  it("keeps an engine error's fields and shows its own text", () => {
+    const error = rpcError({
+      error: "Syntax error at line 1, column 17: expected ')', found 'RETURN'",
+      kind: "syntax",
+      line: 1,
+      column: 17,
+    });
+    expect([error.kind, error.line, error.column]).toEqual(["syntax", 1, 17]);
+    expect(shownError(error)).toEqual({
+      text: "Syntax error at line 1, column 17: expected ')', found 'RETURN'",
+      detail: undefined,
+    });
+  });
+  it("shows other errors as before", () => {
+    expect(String(rpcError({ error: "Source closed" }))).toBe(
+      "Error: Source closed",
+    );
+    expect(shownError(rpcError("Desktop string"))).toBe(
+      "Error: Desktop string",
+    );
+    expect(rpcError({}).message).toBe("Request failed");
   });
 });

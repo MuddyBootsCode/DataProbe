@@ -9,9 +9,31 @@ import { tags } from "@lezer/highlight";
 import { cypher } from "@codemirror/legacy-modes/mode/cypher";
 import { Prec } from "@codemirror/state";
 import { acceptCompletion } from "@codemirror/autocomplete";
+import { lintGutter, setDiagnostics } from "@codemirror/lint";
 import { basicSetup } from "codemirror";
 import type { Mapping, Table } from "./types";
 import { schemaCompletions } from "./query-completion";
+
+/** A syntax error the engine reported for `query`, at its 1-based line and character column. */
+export type QueryMark = {
+  query: string;
+  line: number;
+  column: number;
+  message: string;
+};
+
+/** Editor offsets of the word at an engine position; empty at the end of a line. */
+export function markRange(doc: string, line: number, column: number) {
+  const lines = doc.split("\n"),
+    index = Math.min(Math.max(line, 1), lines.length) - 1,
+    // The engine counts characters; CodeMirror counts UTF-16 units.
+    before = [...lines[index]].slice(0, column - 1).join(""),
+    from =
+      lines.slice(0, index).reduce((sum, text) => sum + text.length + 1, 0) +
+      before.length,
+    word = /^\w+|^\S/.exec(lines[index].slice(before.length))?.[0] ?? "";
+  return { from, to: from + word.length };
+}
 
 /** CodeMirror owns text editing; the enclosing workspace owns execution and results. */
 export function QueryEditor({
@@ -24,6 +46,7 @@ export function QueryEditor({
   onFormat,
   mapping = null,
   tables = [],
+  mark = null,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -34,6 +57,7 @@ export function QueryEditor({
   onFormat?: () => void;
   mapping?: Mapping | null;
   tables?: Table[];
+  mark?: QueryMark | null;
 }) {
   const host = useRef<HTMLDivElement>(null),
     view = useRef<EditorView | null>(null),
@@ -67,6 +91,7 @@ export function QueryEditor({
       parent: host.current,
       extensions: [
         basicSetup,
+        lintGutter(),
         language,
         language.data.of({
           autocomplete: (context: {
@@ -184,5 +209,22 @@ export function QueryEditor({
         changes: { from: 0, to: editor.state.doc.length, insert: value },
       });
   }, [value]);
+  useEffect(() => {
+    const editor = view.current;
+    if (!editor) return;
+    const text = editor.state.doc.toString();
+    // Any edit makes the position stale, so the mark shows only on the text that failed.
+    const diagnostics =
+      mark && mark.query === text
+        ? [
+            {
+              ...markRange(text, mark.line, mark.column),
+              severity: "error" as const,
+              message: mark.message,
+            },
+          ]
+        : [];
+    editor.dispatch(setDiagnostics(editor.state, diagnostics));
+  }, [mark, value]);
   return <div className="query-editor" ref={host} />;
 }

@@ -235,9 +235,11 @@ dataset, query text and query results. **Undo view** restores the cleared view.
 The Cypher editor supports autocomplete, highlighting, **Run**, **Cancel** and
 Cmd/Ctrl+Enter. Use the labels and properties shown in your mapping. The info icon
 next to the query status summarizes Probe's Cypher limits and links to the
-[lance-csr Cypher guide](https://lance-csr.hdclabs.ai/). When an error has more
-technical detail, open **Details** under the message. For the
-example mapping:
+[lance-csr Cypher guide](https://lance-csr.hdclabs.ai/). A syntax error is
+underlined in the editor, with a marker beside its line, until you edit the query.
+A write clause such as `CREATE` or `SET` says that Probe runs read-only queries.
+When an error has more technical detail, select **More Info** beside the message.
+For the example mapping:
 
 ```cypher
 MATCH path = (a:Person)-[:KNOWS]->(b:Person)

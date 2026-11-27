@@ -61,7 +61,7 @@ import { graphScope, layouts } from "./layouts";
 import { entityName, iconFor, icons, palette, typeStyle } from "./appearance";
 import { GraphCanvas } from "./GraphCanvas";
 import { GraphStyles } from "./GraphStyles";
-import { QueryEditor } from "./QueryEditor";
+import { QueryEditor, type QueryMark } from "./QueryEditor";
 import { QueryPrompt } from "./QueryPrompt";
 import { ParameterValueInput } from "./ParameterValueInput";
 import { DisplayLabels, VisualPanel } from "./VisualPanel";
@@ -95,7 +95,12 @@ import {
   type LocalWork,
   type StoredView,
 } from "./local-work";
-import { ErrorText } from "./ErrorText";
+import {
+  ErrorText,
+  shownError,
+  type RpcError,
+  type ShownError,
+} from "./ErrorText";
 import { InfoTip } from "./InfoTip";
 import { usePopupDismissal } from "./popups";
 import { graphConfigSnippet } from "./graph-config";
@@ -227,7 +232,8 @@ export function ProbeApp({ provider }: { provider: Provider }) {
     [busy, setBusy] = useState(""),
     [running, setRunning] = useState<string | null>(null),
     [formatNote, setFormatNote] = useState(""),
-    [error, setError] = useState(""),
+    [error, setError] = useState<ShownError>(""),
+    [queryMark, setQueryMark] = useState<QueryMark | null>(null),
     [saveStatus, setSaveStatus] = useState("");
   const [typeFilter, setTypeFilter] = useState(""),
     [drafts, setDrafts] = useState<Record<string, Appearance>>({});
@@ -1425,6 +1431,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
       };
     setRunning(id);
     setError("");
+    setQueryMark(null);
     try {
       await flushSaves();
       const value = await request<QueryResult>("query", {
@@ -1450,7 +1457,10 @@ export function ProbeApp({ provider }: { provider: Provider }) {
       setSelection(null);
     } catch (e) {
       if (ticket === generation.current) {
-        setError(String(e));
+        const { kind, line, column, message } = e as RpcError;
+        setError(shownError(e));
+        if (kind === "syntax" && line && column)
+          setQueryMark({ query: executed.query, line, column, message });
         recordQuery(
           /cancel/i.test(String(e)) ? "cancelled" : "failed",
           executed as CompiledExpansion,
@@ -2863,6 +2873,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
             {queryOpen && (
               <QueryEditor
                 value={query}
+                mark={queryMark}
                 onChange={changeQuery}
                 onRun={() => void run()}
                 onSave={() => {
@@ -3146,7 +3157,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
           </p>
           {error && (
             <p className="form-error" role="alert">
-              {error}
+              <ErrorText message={error} />
             </p>
           )}
           <SourcePath onOpen={openSource} busy={!!busy} />
