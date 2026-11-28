@@ -54,12 +54,11 @@ it("lists the dataset's queries read-only without a project", async () => {
     await render(false);
   expect(container.textContent).toContain("Create a project to add or edit");
   expect(container.textContent).toContain("Person nodes");
-  expect(titles).toEqual([
-    "Load Everyone",
-    "Run Everyone",
-    "Load Connections",
-    "Run Connections",
-  ]);
+  // Connections needs a Person for $nodeKey, so it points to Properties instead of Run.
+  expect(titles).toEqual(["Load Everyone", "Run Everyone", "Load Connections"]);
+  expect(container.textContent).toContain(
+    "Select a Person and run from Properties → Saved queries",
+  );
   expect(container.textContent).not.toContain("Save current query");
 
   await act(async () =>

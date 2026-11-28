@@ -14,6 +14,7 @@ import {
   validateFormDefinition,
   formFields,
   checkedParameters,
+  parameterNames,
 } from "./saved-query-forms";
 import type { QueryParameters, SavedQuery } from "./types";
 import { ErrorText } from "./ErrorText";
@@ -485,6 +486,12 @@ export function SavedQueries({
                 {item.nodeType ? `${item.nodeType} nodes` : "Global"}
               </small>
               <code title={item.query}>{item.query.replace(/\s+/g, " ")}</code>
+              {needsNode(item) && (
+                <small>
+                  Select a {item.nodeType} and run from Properties → Saved
+                  queries
+                </small>
+              )}
             </div>
             {deleting === item.id ? (
               <div className="saved-query-actions">
@@ -512,13 +519,16 @@ export function SavedQueries({
                 >
                   Load
                 </button>
-                <button
-                  type="button"
-                  onClick={() => onRun(item)}
-                  title={`Run ${item.name}`}
-                >
-                  <FontAwesomeIcon icon={faPlay} />
-                </button>
+                {/* This panel has no node to bind $nodeKey to. */}
+                {!needsNode(item) && (
+                  <button
+                    type="button"
+                    onClick={() => onRun(item)}
+                    title={`Run ${item.name}`}
+                  >
+                    <FontAwesomeIcon icon={faPlay} />
+                  </button>
+                )}
                 {hasProject && (
                   <>
                     <button
@@ -551,4 +561,8 @@ export function SavedQueries({
       </div>
     </aside>
   );
+}
+
+function needsNode(query: SavedQuery) {
+  return !!query.nodeType && parameterNames(query.query).includes("nodeKey");
 }
