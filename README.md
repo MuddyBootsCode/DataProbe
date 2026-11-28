@@ -256,3 +256,7 @@ Probe is an independent, local-first open-source reader maintained by [HDC Labs]
 The [0.8.0 alignment review](docs/lance-csr-0.8.0-review.md) records data-access changes, validation and upstream gaps.
 
 The discovery integration scenarios run with `mbx test --locked -p explorer-core --test discovery`. `python3 scripts/discovery-smoke.py` exercises the real HTTP host and review workers through mbx, including remembered mappings, new tables, exclusions and rejection of stale validation receipts.
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md).

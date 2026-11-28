@@ -32,6 +32,7 @@
     ],
     "targets": "all",
     "resources": {
+      "../../../LICENSE": "LICENSE",
       "../../../NOTICE.md": "NOTICE.md"
     },
     "macOS": {

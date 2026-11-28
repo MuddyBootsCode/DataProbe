@@ -1,3 +1,8 @@
+DataProbe
+Copyright The DataProbe Authors
+
+Licensed under the Apache License, Version 2.0; see `LICENSE`.
+
 # Third party attribution
 
 Font Awesome Free by Fonticons, Inc. is available at https://fontawesome.com/.
