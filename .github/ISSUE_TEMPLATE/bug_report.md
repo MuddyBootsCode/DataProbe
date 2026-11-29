@@ -19,7 +19,7 @@ If it's visible in the UI, add one. Mark the problem area.
 
 ## Environment
 
-- Probe version (bottom-right of the status bar):
+- DataProbe version (bottom-right of the status bar):
 - Desktop app or browser (which browser):
 - Operating system:
 

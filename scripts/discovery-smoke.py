@@ -17,10 +17,10 @@ import urllib.request
 
 
 def main():
-    command = [str(Path(sys.argv[1]).resolve())] if len(sys.argv) > 1 else ["mbx", "run", "--locked", "-p", "explorer-server", "--"]
+    command = [str(Path(sys.argv[1]).resolve())] if len(sys.argv) > 1 else ["mbx", "run", "--locked", "-p", "dataprobe-server", "--"]
     with tempfile.TemporaryDirectory(prefix="probe-discovery-") as scratch:
         root = Path(scratch)
-        env = {**os.environ, "GRAPH_EXPLORER_ROOT": str(root), "GRAPH_EXPLORER_CONFIG": str(root / "config")}
+        env = {**os.environ, "PROBE_ROOT": str(root), "PROBE_CONFIG": str(root / "config")}
         subprocess.run(command + ["--generate-demo"], env=env, check=True, capture_output=True)
         demo = root / "demo"
         descriptor = demo / "probe.json"
@@ -32,7 +32,7 @@ def main():
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             port = listener.getsockname()[1]
-        env["GRAPH_EXPLORER_PORT"] = str(port)
+        env["PROBE_PORT"] = str(port)
         process = subprocess.Popen(command, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, start_new_session=os.name != "nt")
         base = f"http://127.0.0.1:{port}"
         try:
@@ -49,7 +49,7 @@ def main():
                 raise RuntimeError("HTTP host did not start")
 
             def rpc(op, **body):
-                request = urllib.request.Request(base + "/api/rpc", data=json.dumps({"op": op, **body}).encode(), headers={"Content-Type": "application/json", "X-Explorer-Token": token})
+                request = urllib.request.Request(base + "/api/rpc", data=json.dumps({"op": op, **body}).encode(), headers={"Content-Type": "application/json", "X-Probe-Token": token})
                 try:
                     with urllib.request.urlopen(request, timeout=60) as response:
                         return json.load(response)

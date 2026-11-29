@@ -2,8 +2,8 @@
     all(not(debug_assertions), target_os = "windows"),
     windows_subsystem = "windows"
 )]
-//! Native host supplies only transport and source selection to the shared explorer.
-use explorer_core::Service;
+//! Native host supplies only transport and source selection to the shared app.
+use dataprobe_core::Service;
 use std::{io::Write, path::PathBuf, sync::Mutex};
 use tauri::{Emitter, Manager};
 use tauri_plugin_deep_link::DeepLinkExt;
@@ -89,29 +89,29 @@ fn write_local_document(path: String, contents: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn explorer_rpc(
+async fn probe_rpc(
     service: tauri::State<'_, Service>,
     request: serde_json::Value,
 ) -> Result<serde_json::Value, serde_json::Value> {
     service
         .dispatch(request)
         .await
-        .map_err(|e| explorer_core::query::error_body(&e))
+        .map_err(|e| dataprobe_core::query::error_body(&e))
 }
 
 /// Smoke-test the built native executable against real temporary Lance data without a window.
 fn desktop_self_test() -> Result<(), Box<dyn std::error::Error>> {
     for directory in [
-        explorer_core::default_data_root()?,
-        explorer_core::default_config_directory()?,
-        explorer_core::etl::discovery_directory()?,
+        dataprobe_core::default_data_root()?,
+        dataprobe_core::default_config_directory()?,
+        dataprobe_core::etl::discovery_directory()?,
     ] {
         if !directory.is_absolute() {
             return Err("Packaged platform paths must be absolute".into());
         }
     }
     let scratch =
-        std::env::temp_dir().join(format!("graph-explorer-self-test-{}", uuid::Uuid::new_v4()));
+        std::env::temp_dir().join(format!("dataprobe-self-test-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&scratch)?;
     let exported = scratch.join("local-output.html");
     write_local_document(
@@ -128,7 +128,7 @@ fn desktop_self_test() -> Result<(), Box<dyn std::error::Error>> {
         return Err("Native document export validation failed".into());
     }
     let result = tokio::runtime::Runtime::new()?.block_on(async {
-        explorer_core::fixture::generate(&scratch.join("demo")).await?;
+        dataprobe_core::fixture::generate(&scratch.join("demo")).await?;
         let service = Service::new(scratch.clone(), scratch.join("config"))?;
         let opened = service
             .dispatch(serde_json::json!({"op":"open","path":scratch.join("demo")}))
@@ -157,7 +157,7 @@ fn desktop_self_test() -> Result<(), Box<dyn std::error::Error>> {
     let _ = std::fs::remove_dir_all(&scratch);
     result?;
     println!(
-        "DESKTOP_SELF_TEST_OK Probe {} {}",
+        "DESKTOP_SELF_TEST_OK DataProbe {} {}",
         env!("CARGO_PKG_VERSION"),
         std::env::consts::ARCH
     );
@@ -165,7 +165,6 @@ fn desktop_self_test() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn main() {
-    explorer_core::apply_env_aliases();
     if std::env::args().any(|a| a == "--self-test") {
         if let Err(error) = desktop_self_test() {
             eprintln!("{error}");
@@ -176,22 +175,22 @@ fn main() {
     if std::env::args().any(|a| a == "--review-worker") {
         if let Err(e) = tokio::runtime::Runtime::new()
             .expect("review runtime")
-            .block_on(explorer_core::discovery::worker_main())
+            .block_on(dataprobe_core::discovery::worker_main())
         {
             eprintln!("{e:#}");
             std::process::exit(1);
         }
         return;
     }
-    let root = std::env::var_os("GRAPH_EXPLORER_ROOT")
+    let root = std::env::var_os("PROBE_ROOT")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            explorer_core::default_data_root().expect("resolve user home directory")
+            dataprobe_core::default_data_root().expect("resolve user home directory")
         });
-    let config = std::env::var_os("GRAPH_EXPLORER_CONFIG")
+    let config = std::env::var_os("PROBE_CONFIG")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            explorer_core::default_config_directory().expect("resolve user workspace directory")
+            dataprobe_core::default_config_directory().expect("resolve user workspace directory")
         });
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -219,7 +218,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            explorer_rpc,
+            probe_rpc,
             take_links,
             read_project_json_file,
             write_project_json_file,
@@ -227,9 +226,9 @@ fn main() {
         ])
         .on_page_load(|_, payload| {
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
-                println!("GRAPH_EXPLORER_DESKTOP_READY");
+                println!("PROBE_DESKTOP_READY");
             }
         })
         .run(tauri::generate_context!())
-        .expect("run Probe");
+        .expect("run DataProbe");
 }

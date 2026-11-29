@@ -1,13 +1,13 @@
-# Probe usage
+# DataProbe usage
 
-Probe browses local Lance tables, displays mapped graphs and runs read-only
+DataProbe browses local Lance tables, displays mapped graphs and runs read-only
 Cypher queries. It saves projects, graph mappings and presentation settings outside
 your source data. Queries run on [lance-csr](https://lance-csr.hdclabs.ai/), the
 same engine you use from Python and Rust. Bind integration is optional.
 
 ## Start the application
 
-Open the installed **Probe** desktop app. It does not require Docker,
+Open the installed **DataProbe** desktop app. It does not require Docker,
 Bind or development tools. See the [installation guide](docs/installation.md)
 for installers, operating-system requirements and updates. Quit and reopen the
 desktop app after replacing its build.
@@ -24,12 +24,12 @@ just stop            # stop processes started by this checkout; retain data/sett
 The browser service defaults to `http://127.0.0.1:3917`. First compilation can take
 several minutes. `PROBE_PORT` selects another browser port; stop the
 checkout's runtime before changing its configuration. Desktop and browser share
-the same explorer UI and can share a workspace directory.
+the same interface and can share a workspace directory.
 
 Running `just start web` again rebuilds the service and restarts it when the
-running process predates the build. If the browser reports that Probe's local
+running process predates the build. If the browser reports that DataProbe's local
 service is older than the window, run `just start web` to restart it. Settings
-use `PROBE_*` names; the earlier `GRAPH_EXPLORER_*` names still work.
+use `PROBE_*` environment variables.
 
 Use **Collapse** below Settings to reduce the navigation panel to an icon rail.
 Hover over an icon for its name; use **Expand navigation** to restore the panel.
@@ -46,7 +46,7 @@ selected source opens **Schema** first.
 
 The first item in the left panel shows the open dataset. Its menu offers
 **Open dataset…**, recent datasets and projects, and **Close dataset**, which returns
-to the start page. Probe reopens the last dataset when the page loads and says so in
+to the start page. DataProbe reopens the last dataset when the page loads and says so in
 the status line; after **Close dataset** it starts on the start page instead.
 
 The installed desktop app defaults to your home directory as its allowed source
@@ -60,26 +60,26 @@ PROBE_ROOT=/absolute/path/to/data just start web
 Paths must remain within the host's configured root, including symlink resolution.
 In browser mode, enter/select a path on the machine running the Rust host; the
 browser does not upload or directly open native Lance files. Remote object stores
-are not standalone Probe sources. Bind can read S3 inputs and publish local
-Lance data for Probe.
+are not standalone DataProbe sources. Bind can read S3 inputs and publish local
+Lance data for DataProbe.
 
 Without a graph mapping, tables, row counts, versions, Arrow types, nullability
 and nested fields are still available. No Bind service is needed for this mode.
 
-Probe reopens the last dataset or project when it starts. It doesn't rerun the
+DataProbe reopens the last dataset or project when it starts. It doesn't rerun the
 query; press **Run query** when you're ready.
 
 ## Configure a graph mapping
 
-Open a directory of Lance tables. Probe profiles candidate keys and endpoints,
+Open a directory of Lance tables. DataProbe profiles candidate keys and endpoints,
 then validates complete selected columns. A complete, clean mapping opens the
 graph directly. **Edit mapping** opens the review when you want to change it;
 ambiguous candidates or invalid identities open the review automatically.
 
-Probe's local workspace owns the mapping. A `probe.json` or
-`graph-explorer.json` beside the data is **not** loaded or watched by the app.
+DataProbe's local workspace owns the mapping. A `probe.json` beside
+the data is **not** loaded or watched by the app.
 Use **Edit mapping → Advanced → Import or export mapping JSON** to import one
-explicitly. Later file edits take effect only when you import again. Probe does
+explicitly. Later file edits take effect only when you import again. DataProbe does
 not create or rewrite a descriptor in the source directory. Named projects keep
 independent mappings. This example expects `people.lance` and `knows.lance`:
 
@@ -131,13 +131,13 @@ mapping/exclusion choices but revalidate against the destination's data.
 
 ## Write `probe.json` with an agent
 
-The `explorer-server` binary has two commands for writing a descriptor without
+The `dataprobe-server` binary has two commands for writing a descriptor without
 opening the app. Both read only the directory you pass and ignore saved
 workspaces. From a checkout:
 
 ```sh
-cargo run -p explorer-server -- --describe <dir>   # tables, row counts, columns and Arrow types, as JSON
-cargo run -p explorer-server -- --check <dir>      # validate <dir>/probe.json; exits non-zero with the error
+cargo run -p dataprobe-server -- --describe <dir>   # tables, row counts, columns and Arrow types, as JSON
+cargo run -p dataprobe-server -- --check <dir>      # validate <dir>/probe.json; exits non-zero with the error
 ```
 
 A descriptor has `"version": 1`, a `nodes` list and an `edges` list. Each node
@@ -158,9 +158,9 @@ beside the data does not load it into the app.
 
 ## Discover and review a graph
 
-Open a directory of Lance tables. **Review graph** proposes table roles and keys without requiring a descriptor file or conventional column names. Choose **Nodes**, **Relationships**, or **Exclude** for each table; revise labels, node identities, and relationship endpoint columns/types. The review starts with a compact summary. New or unresolved tables and tables with findings expand automatically; established mappings stay collapsed. **Individual records** and **Display name** hold optional settings. **Why this mapping?** shows sampled evidence and alternatives. When several node types fit a relationship endpoint, for example because every node table numbers its IDs from 0, Probe picks one by the table or column name, then by the smallest node table holding every sampled value, and marks the table **Check this guess** so the review opens instead of the graph. Sampling does not prove uniqueness or referential integrity.
+Open a directory of Lance tables. **Review graph** proposes table roles and keys without requiring a descriptor file or conventional column names. Choose **Nodes**, **Relationships**, or **Exclude** for each table; revise labels, node identities, and relationship endpoint columns/types. The review starts with a compact summary. New or unresolved tables and tables with findings expand automatically; established mappings stay collapsed. **Individual records** and **Display name** hold optional settings. **Why this mapping?** shows sampled evidence and alternatives. When several node types fit a relationship endpoint, for example because every node table numbers its IDs from 0, DataProbe picks one by the table or column name, then by the smallest node table holding every sampled value, and marks the table **Check this guess** so the review opens instead of the graph. Sampling does not prove uniqueness or referential integrity.
 
-Complete, clean mappings open automatically. Use **Open graph** for manual changes; resolve identity errors or explicitly acknowledge endpoint warnings. The mapping is stored in Probe's local workspace. Reopening unchanged tables reuses validation. Added tables produce a nonblocking **Review mappings** notice; changed mapped tables and their dependent checks need revalidation. Excluded tables remain excluded. Use **Refresh source** to check for changes while the app is open. **Cancel check** stops the automatic opening check and leaves the schema available without starting another review.
+Complete, clean mappings open automatically. Use **Open graph** for manual changes; resolve identity errors or explicitly acknowledge endpoint warnings. The mapping is stored in DataProbe's local workspace. Reopening unchanged tables reuses validation. Added tables produce a nonblocking **Review mappings** notice; changed mapped tables and their dependent checks need revalidation. Excluded tables remain excluded. Use **Refresh source** to check for changes while the app is open. **Cancel check** stops the automatic opening check and leaves the schema available without starting another review.
 
 New relationship mappings need no ID column. Equal source/destination/type triples appear as one relationship; select it and use **Records** to inspect each original row, including rows with different properties. Pages contain up to 100 records. Raw query rows and counts retain their original meaning. Existing explicitly keyed mappings continue to keep parallel relationships separate. Integer and text identities, including UUID strings, are supported; binary UUID identities and unsigned identities above signed 64-bit range require another representation. Source data is never rewritten.
 
@@ -183,7 +183,7 @@ In **Schema**, select a type and open **Appearance** to change its icon, color,
 radius and display-name property. Changes preview immediately and save for that
 project. The sun/moon button in the top bar switches Light and Dark. **Settings**
 holds Appearance, Limits (displayed node limit and Force layout distance), Graph
-styles, Connections and **About Probe** (version and links). The layout control offers Force, Tree, Sequence and Chord in
+styles, Connections and **About DataProbe** (version and links). The layout control offers Force, Tree, Sequence and Chord in
 Schema and Explore. Sequence layout follows result order, not time.
 
 ## Named graph styles
@@ -234,10 +234,10 @@ dataset, query text and query results. **Undo view** restores the cleared view.
 
 The Cypher editor supports autocomplete, highlighting, **Run**, **Cancel** and
 Cmd/Ctrl+Enter. Use the labels and properties shown in your mapping. The info icon
-next to the query status summarizes Probe's Cypher limits and links to the
+next to the query status summarizes DataProbe's Cypher limits and links to the
 [lance-csr Cypher guide](https://lance-csr.hdclabs.ai/). A syntax error is
 underlined in the editor, with a marker beside its line, until you edit the query.
-A write clause such as `CREATE` or `SET` says that Probe runs read-only queries.
+A write clause such as `CREATE` or `SET` says that DataProbe runs read-only queries.
 When an error has more technical detail, select **More Info** beside the message.
 For the example mapping:
 
@@ -453,30 +453,30 @@ The editor must have focus. **Mod** means Command on macOS and Ctrl elsewhere.
 
 ## Discover and link a Bind project
 
-First publish a project in Bind. Then, in Probe:
+First publish a project in Bind. Then, in DataProbe:
 
 1. Open **Projects → Link Bind project…** and choose **Discover / Refresh**.
-2. Select the installation and choose **Connect**. Probe shows a four-digit
-   code; Bind asks whether to allow Probe and shows the same code. Approve it
-   in Bind only if the codes match. Probe stores the read-only credential in the
+2. Select the installation and choose **Connect**. DataProbe shows a four-digit
+   code; Bind asks whether to allow DataProbe and shows the same code. Approve it
+   in Bind only if the codes match. DataProbe stores the read-only credential in the
    OS credential store; no copying is needed.
-3. Select a published project. Create a Probe project or link the current one
+3. Select a published project. Create a DataProbe project or link the current one
    while preserving its appearance and query settings.
 
 **Pair with a credential instead** remains available for custom registries,
 manual URLs or older Bind versions: create a read-only pairing credential in
 Bind **Settings** and paste it there.
 
-After a successful publication, Bind's **Open in Probe** opens the linked Probe
+After a successful publication, Bind's **Open in Probe** opens the linked DataProbe
 project, or links a new one. On desktop it uses `probe://` links; a browser
 session uses `http://127.0.0.1:3917/?bindInstallation=…&bindProject=…`. When
-Probe isn't connected to that installation yet, it opens Bind connections with
+DataProbe isn't connected to that installation yet, it opens Bind connections with
 the installation selected so you can choose **Connect**. On macOS the `probe://`
-link works once the installed Probe app has been opened at least once.
+link works once the installed DataProbe app has been opened at least once.
 
 A linked project shows its publication in the title bar (`· Bind 5579ac60`).
 When Bind has a newer publication, **Refresh publication** appears beside it.
-The graph mapping of a linked project is read-only in Probe; change it in
+The graph mapping of a linked project is read-only in DataProbe; change it in
 Bind's Schema tab and publish again.
 
 Default registry locations are:
@@ -493,9 +493,9 @@ through **Use directory**. **Reset to default** restores platform discovery.
 Registry selection is separate from the source data root. A missing registry
 directory is allowed so Bind can be installed later.
 
-Probe rereads registrations when the connection dialog opens or you refresh;
+DataProbe rereads registrations when the connection dialog opens or you refresh;
 UUID connections resolve current ports on integration requests. Installing or
-updating Bind does not require restarting Probe. Multiple installations are
+updating Bind does not require restarting DataProbe. Multiple installations are
 listed separately; stopped backends are offline. Discovery does not pair or link
 anything automatically. Pairing credentials are stored separately in the OS
 credential store. Manual descriptor/URL entry remains available; manual URLs may
@@ -626,6 +626,6 @@ correction. The file includes exact installation/project/publication UUIDs and
 string keys; it has no credentials and does not grant write authority. Import it
 in the matching Bind project's Settings. Bind refuses stale or mismatched
 requests, then opens its mapping/correction editor for explicit review. Nothing is
-written by Probe. Bind can retain versioned correction rules before validation
+written by DataProbe. Bind can retain versioned correction rules before validation
 and atomic publication, so a reviewed correction survives later ingestion. Refresh
-the Probe publication explicitly after that run succeeds.
+the DataProbe publication explicitly after that run succeeds.

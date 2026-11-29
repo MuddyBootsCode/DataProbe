@@ -1,6 +1,6 @@
 # Interaction demo
 
-This example uses [checked-in synthetic records](../../crates/explorer-core/src/demo-vehicles.json).
+This example uses [checked-in synthetic records](../../crates/dataprobe-core/src/demo-vehicles.json).
 No data download, credentials or separate application is required.
 
 Run `just start` (desktop) or `just start web` (browser), then choose **Explore demo**.
@@ -69,7 +69,7 @@ For deterministic regeneration without opening a UI, build the host with
 
 ```sh
 PROBE_ROOT=/absolute/path/to/new-demo-root \
-  target/debug/explorer-server --generate-demo
+  target/debug/dataprobe-server --generate-demo
 ```
 
 The [manifest](manifest.json) records record counts, provenance and source checksum.

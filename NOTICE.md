@@ -10,4 +10,4 @@ The bundled Free Solid icons are licensed under Creative Commons Attribution 4.0
 
 The graph renderer is `react-force-graph-2d` by Vasco Asturiano, licensed under MIT. The query engine is the Apache-2.0 licensed `lance-csr` crate.
 
-The bundled Space Grotesk, Source Sans 3 and JetBrains Mono fonts (in `packages/explorer/fonts/`, from Fontsource) are licensed under the SIL Open Font License 1.1; see the `OFL-*.txt` files beside them.
+The bundled Space Grotesk, Source Sans 3 and JetBrains Mono fonts (in `packages/app/fonts/`, from Fontsource) are licensed under the SIL Open Font License 1.1; see the `OFL-*.txt` files beside them.

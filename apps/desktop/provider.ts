@@ -1,8 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import type { Provider } from "../../packages/explorer/types";
-import { rpcError } from "../../packages/explorer/ErrorText";
+import type { Provider } from "../../packages/app/types";
+import { rpcError } from "../../packages/app/ErrorText";
 export const nativeProvider: Provider = {
   mode: "Desktop",
   onLink(handler) {
@@ -12,7 +12,7 @@ export const nativeProvider: Provider = {
     void listen("probe-link", drain).then(drain);
   },
   rpc: <T>(request: Record<string, unknown>) =>
-    invoke<T>("explorer_rpc", { request }).catch((body) => {
+    invoke<T>("probe_rpc", { request }).catch((body) => {
       throw rpcError(body);
     }),
   chooseSource: async () => {

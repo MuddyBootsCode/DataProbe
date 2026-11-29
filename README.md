@@ -1,21 +1,21 @@
-# Probe
+# DataProbe
 
-Probe is a desktop app for exploring Lance datasets as graphs. It runs read-only Cypher on [lance-csr](https://lance-csr.hdclabs.ai/), the same engine you use from Python and Rust, so queries you build in Probe carry over to your code. Use it on its own with Lance tables you already have, or with [Bind](https://github.com/hyperdimensionalcomputingai/tauri-etl-ui), which ingests and publishes data for Probe.
+DataProbe is a desktop app for exploring Lance datasets as graphs. It runs read-only Cypher on [lance-csr](https://lance-csr.hdclabs.ai/), the same engine you use from Python and Rust, so queries you build in DataProbe carry over to your code. Use it on its own with Lance tables you already have, or with [Bind](https://github.com/hyperdimensionalcomputingai/tauri-etl-ui), which ingests and publishes data for DataProbe.
 
-Run `just start` to prepare dependencies and open the Tauri app. Run `just start web` to open the same React explorer in Chrome at [http://127.0.0.1:3917](http://127.0.0.1:3917). Running `just start web` again rebuilds the service and restarts it if the running copy is older than the build.
+Run `just start` to prepare dependencies and open the Tauri app. Run `just start web` to open the same React app in Chrome at [http://127.0.0.1:3917](http://127.0.0.1:3917). Running `just start web` again rebuilds the service and restarts it if the running copy is older than the build.
 
-## Probe and lance-csr
+## DataProbe and lance-csr
 
-A Probe workspace graph mapping describes the same graph as a lance-csr `GraphConfig`: each node type is a `node_table(label, primary_key)` and each relationship is a `rel_table(type, from, to, src, dst)`. A complete, validated mapping opens directly; **Edit mapping** lets you revise ambiguous table roles and optional record keys. Mappings live in Probe’s workspace; descriptor JSON is an explicit import. In linked Bind projects, Bind's **Tables → Copy as lance-csr GraphConfig** gives the same snippet with the published dataset paths and versions.
+A DataProbe workspace graph mapping describes the same graph as a lance-csr `GraphConfig`: each node type is a `node_table(label, primary_key)` and each relationship is a `rel_table(type, from, to, src, dst)`. A complete, validated mapping opens directly; **Edit mapping** lets you revise ambiguous table roles and optional record keys. Mappings live in DataProbe’s workspace; descriptor JSON is an explicit import. In linked Bind projects, Bind's **Tables → Copy as lance-csr GraphConfig** gives the same snippet with the published dataset paths and versions.
 
-Probe browses local Lance schemas, visualizes bounded connected graphs, runs read-only Cypher through Rust `lance-csr`, and inspects node/relationship properties. The **Schema** view is also an interactive graph: types are nodes and declared relationships are directed edges. Customize node-type icons, colors, sizes and display names in **Schema → select a type → Appearance**. Changes preview immediately and save automatically. Named projects keep separate configurations, even when they use the same source.
+DataProbe browses local Lance schemas, visualizes bounded connected graphs, runs read-only Cypher through Rust `lance-csr`, and inspects node/relationship properties. The **Schema** view is also an interactive graph: types are nodes and declared relationships are directed edges. Customize node-type icons, colors, sizes and display names in **Schema → select a type → Appearance**. Changes preview immediately and save automatically. Named projects keep separate configurations, even when they use the same source.
 
 Read the [usage guide](USAGE.md) for sources, mappings, projects, Cypher, Query Builder
 and Bind linking. The [local tools walkthrough](USAGE.md#local-query-and-exploration-tools) covers query sessions, kept explorations, local output documents and explicit editing handoffs.
 
 ## Desktop installers
 
-[Desktop builds](https://github.com/hyperdimensionalcomputingai/tauri-graph-ui/actions/workflows/desktop-build.yml) · [Latest build and downloads](https://github.com/hyperdimensionalcomputingai/tauri-graph-ui/blob/main/docs/latest-build.md) · [Installation guide](docs/installation.md)
+[Desktop builds](https://github.com/hyperdimensionalcomputingai/DataProbe/actions/workflows/desktop-build.yml) · [Latest build and downloads](https://github.com/hyperdimensionalcomputingai/DataProbe/blob/main/docs/latest-build.md) · [Installation guide](docs/installation.md)
 
 <!-- desktop-build:start -->
 Native GitHub builds produce Apple Silicon DMGs, Windows x64 NSIS installers,
@@ -37,7 +37,7 @@ and copy the desktop assets into `apps/desktop/src-tauri/icons/`.
 
 **Projects → Link Bind project** discovers Bind installations from the logged-in
 user's platform application-data directory. This works when Bind is installed
-after Probe, including while Probe stays open: open connections or press
+after DataProbe, including while DataProbe stays open: open connections or press
 **Discover / Refresh**. Discovery does not start Docker, pair automatically or
 change existing projects.
 
@@ -49,16 +49,16 @@ change existing projects.
 
 The dialog shows the resolved default registry directory. Use **Choose registry
 directory…** on desktop, or enter an absolute host path and select **Use directory**
-in either host. Probe remembers the selection in its application configuration;
+in either host. DataProbe remembers the selection in its application configuration;
 **Reset to default** restores platform discovery. A missing selected directory is
-allowed so Bind can be installed later; Probe does not create it. **Discover /
+allowed so Bind can be installed later; DataProbe does not create it. **Discover /
 Refresh** rereads registrations, and saved UUID connections resolve their current
 URLs from the selected directory on each integration request. Bind Settings
 provides **Copy registry directory**. Registry selection is separate from source
 selection and leaves existing datasets, projects and appearance settings intact.
 
-Select an installation and choose **Connect**: Probe shows a four-digit code,
-and you approve the same code in Bind, which hands Probe a read-only credential.
+Select an installation and choose **Connect**: DataProbe shows a four-digit code,
+and you approve the same code in Bind, which hands DataProbe a read-only credential.
 **Pair with a credential instead** accepts one created in Bind Settings.
 After a run, Bind's **Open in Probe** opens the publication here (`probe://` links
 on desktop, a `127.0.0.1:3917` link in a browser session). Linked projects show
@@ -70,7 +70,7 @@ from non-secret registry files. **Choose registry / publication JSON** and
 managed host data root and needs no registered/running Bind installation.
 
 The project catalog shows stable IDs and publication times. Link into a new
-Probe project or preserve the current project's appearance and query settings.
+DataProbe project or preserve the current project's appearance and query settings.
 Connections follow installation UUIDs across port changes. Linked projects cache
 an immutable manifest and open its exact Lance table versions, including when
 Bind is offline. Refreshing publications is explicit; missing metadata is an
@@ -105,7 +105,7 @@ The first startup downloads locked npm/Cargo dependencies and compiles Lance/Dat
 
 Logs are `.runtime/web.log` and `.runtime/desktop.log`. Browsing is read-only; appearance/mappings live outside the source directory in the [platform workspace directory](docs/installation.md#workspace-and-updates), shared by both local hosts. Drag positions are stored locally by source and pinned table versions. `just stop` preserves all of these files. An installed desktop app uses your home directory as its default source root; the startup commands use the repository's demo data root unless overridden.
 
-The empty Explore page offers **Open dataset…** and **Explore demo**. Once a dataset is open, the first item in the left panel shows it; its menu offers **Open dataset…**, recent datasets and **Close dataset**, which returns to this page and stops Probe reopening it on the next load. A standalone desktop app prepares the synthetic Lance demo under the workspace directory’s `demo` folder; custom data roots are never initialized.
+The empty Explore page offers **Open dataset…** and **Explore demo**. Once a dataset is open, the first item in the left panel shows it; its menu offers **Open dataset…**, recent datasets and **Close dataset**, which returns to this page and stops DataProbe reopening it on the next load. A standalone desktop app prepares the synthetic Lance demo under the workspace directory’s `demo` folder; custom data roots are never initialized.
 
 `just start desktop --desktop-icon` builds the macOS `.app` bundle and creates a Desktop shortcut to that local build. It leaves an existing unrelated Desktop item untouched. GitHub release installers follow the [internal unsigned build policy](docs/installation.md).
 For macOS, drag the downloaded app into Applications and create an alias to that
@@ -118,7 +118,7 @@ Set `PROBE_ROOT` to an **existing** directory to use your own data. Custom roots
 PROBE_ROOT=/absolute/path/to/data just start web
 ```
 
-`PROBE_CONFIG` selects a different workspace directory; point both hosts at the same one to share appearance settings. `PROBE_PORT` changes the browser service port (default 3917). Restart with `just stop` before changing runtime configuration. `PROBE_NO_OPEN=1` suppresses Chrome launch for terminal-only checks. The earlier `GRAPH_EXPLORER_*` names still work; when both are set, `PROBE_*` wins.
+`PROBE_CONFIG` selects a different workspace directory; point both hosts at the same one to share appearance settings. `PROBE_PORT` changes the browser service port (default 3917). Restart with `just stop` before changing runtime configuration. `PROBE_NO_OPEN=1` suppresses Chrome launch for terminal-only checks. The earlier `PROBE_*` names still work; when both are set, `PROBE_*` wins.
 
 ## Canvas interactions and demo
 
@@ -157,13 +157,13 @@ available through Open dataset….
 
 Open a single `.lance` directory for schema inspection, or a local directory whose immediate children are `.lance` table directories. Table names, versions, live row counts, Arrow property types and nested fields remain useful without a graph mapping. Counts use handles opened through lance-csr’s `open_lance_dataset`, with Lance 13 metadata counting that respects deletions. Remote stores, catalogs and nonstandard LanceDB layouts are outside this release.
 
-Opening a new directory brings up **Review graph**. Probe suggests node identities and relationship endpoints from up to 1,024 sampled rows per table; column names are hints, not requirements. Change each table's role to **Nodes**, **Relationships**, or **Exclude**, then choose the identity and endpoint columns from the controls. A relationship needs a type and two endpoints, with no separate relationship ID required. A node still needs a unique, non-null identity. Suggestions and sampled matches are not validated mappings.
+Opening a new directory brings up **Review graph**. DataProbe suggests node identities and relationship endpoints from up to 1,024 sampled rows per table; column names are hints, not requirements. Change each table's role to **Nodes**, **Relationships**, or **Exclude**, then choose the identity and endpoint columns from the controls. A relationship needs a type and two endpoints, with no separate relationship ID required. A node still needs a unique, non-null identity. Suggestions and sampled matches are not validated mappings.
 
-Select **Validate mapping** to check complete selected key and endpoint columns, then **Open graph and remember mapping**. Validation is cancellable and reports null/duplicate keys and missing references beside the affected tables, with sample offending values. Probe saves the accepted mapping in its own workspace directory, without writing `probe.json` or changing source tables. **Edit mapping** returns to the same controls; advanced JSON import remains available.
+Select **Validate mapping** to check complete selected key and endpoint columns, then **Open graph and remember mapping**. Validation is cancellable and reports null/duplicate keys and missing references beside the affected tables, with sample offending values. DataProbe saves the accepted mapping in its own workspace directory, without writing `probe.json` or changing source tables. **Edit mapping** returns to the same controls; advanced JSON import remains available.
 
-On reopen or **Refresh source**, Probe checks the directory inventory and manifest/schema fingerprints. Unchanged checks are reused; changed node keys also invalidate referencing endpoint checks. New tables do not interrupt a valid existing graph: **New tables found — Review mappings** offers suggestions for the additions. They join the graph only after acceptance. Explicit exclusions are remembered. Changed mapped data requires revalidation; missing mapped tables are reported for correction. Filesystem watching is not enabled.
+On reopen or **Refresh source**, DataProbe checks the directory inventory and manifest/schema fingerprints. Unchanged checks are reused; changed node keys also invalidate referencing endpoint checks. New tables do not interrupt a valid existing graph: **New tables found — Review mappings** offers suggestions for the additions. They join the graph only after acceptance. Explicit exclusions are remembered. Changed mapped data requires revalidation; missing mapped tables are reported for correction. Filesystem watching is not enabled.
 
-Existing version-1 `probe.json` descriptors (or the older `graph-explorer.json`) remain supported as initial mappings. A saved workspace takes precedence. A descriptor example for advanced use:
+Version-1 `probe.json` descriptors are supported as initial mappings. A saved workspace takes precedence. A descriptor example for advanced use:
 
 ```json
 {
@@ -197,7 +197,7 @@ Projects live in the [platform workspace directory](docs/installation.md#workspa
 
 Use **Saved queries** beside the Cypher editor to name and save the current query, edit or rename it, load it into the editor, run it, or delete it. Each project owns its library. Without a project, the panel lists the dataset's own saved queries to load or run; create a project to add, edit or delete them. Queries generated by Query Builder retain their bound filter values when saved.
 
-The sun/moon button in the top bar switches **Light** and **Dark** mode. Use the **Settings** cog at the bottom of the left panel to save the theme, the maximum displayed node count (**500 by default**, adjustable from **1 to 5,000**), and Force-layout node distance (**30 by default**, adjustable from **30 to 300** graph units). Distance is the gap between linked nodes' borders, and Probe widens it by 0.1 units per displayed node, so a 500-node sample spreads out while a handful of nodes stays close. Distance applies in Explore and Schema; fixed layouts keep their own spacing. With a project open, these settings belong to that project; otherwise they update the app defaults. Preferences survive restarts in both hosts. A lower node limit immediately trims the displayed Explore graph; after raising it, re-sample or rerun your query to fetch more nodes. Schema always shows every mapped type. **Settings → About Probe** shows the version and links to lance-csr, Bind and this repository.
+The sun/moon button in the top bar switches **Light** and **Dark** mode. Use the **Settings** cog at the bottom of the left panel to save the theme, the maximum displayed node count (**500 by default**, adjustable from **1 to 5,000**), and Force-layout node distance (**30 by default**, adjustable from **30 to 300** graph units). Distance is the gap between linked nodes' borders, and DataProbe widens it by 0.1 units per displayed node, so a 500-node sample spreads out while a handful of nodes stays close. Distance applies in Explore and Schema; fixed layouts keep their own spacing. With a project open, these settings belong to that project; otherwise they update the app defaults. Preferences survive restarts in both hosts. A lower node limit immediately trims the displayed Explore graph; after raising it, re-sample or rerun your query to fetch more nodes. Schema always shows every mapped type. **Settings → About DataProbe** shows the version and links to lance-csr, Bind and this repository.
 
 The first **Explore graph** visit loads a bounded graph sample, including disconnected components and isolated nodes, without an untyped query expanding across all label/type combinations. Returning from Table or Schema keeps the graph and query. **Open graph** still offers a randomly seeded breadth-first sample, filling from additional components and isolated nodes until the selected limit. Pan, zoom, fit, drag, select nodes/relationships, and reveal type filters as needed. **Explore as table** and the query result Nodes/Relationships tabs provide keyboard-accessible selection; **Back to graph** restores the graph. Records show path names/relationship types directly and compact previews of nested values. Click a row number once to read all returned fields in the inspector; nested objects are shown as labeled paths and simple lists stay inline. Large values use a single load-more action instead of nested disclosure controls. Node/relationship tables also show property previews. Selecting an entity highlights its source table and opens the property inspector. Close the inspector or collapse/resize the query dock to reclaim space.
 
@@ -231,31 +231,31 @@ Nodes, relationships, named paths and relationship lists retain their graph iden
 ## Limits
 
 - Graph opening: at most 64 discovered tables. There is no cap on table size: Lance tables are read on demand, so only what is displayed is loaded.
-- Graph acceleration: integer endpoint keys use an in-memory CSR; other relationships use joins. Probe neither loads nor writes persistent CSR files. Bind can still prebuild those files for other engine clients; lance-csr's load-only mode would let Probe read them, which it doesn't yet.
+- Graph acceleration: integer endpoint keys use an in-memory CSR; other relationships use joins. DataProbe neither loads nor writes persistent CSR files. Bind can still prebuild those files for other engine clients; lance-csr's load-only mode would let DataProbe read them, which it doesn't yet.
 - Samples and query graphs: at most the configured node limit (default 500, maximum 5,000) and twice as many edges. These are display bounds, not measured capacity claims. Partial displays are labeled.
 - Query results: 5,000 retained rows, 100 rows per page, and a conservative 5 MiB row budget. Paging reads retained results rather than rerunning the query.
 - One active query per host session; queries have no time limit, and Cancel stops the query. Queries run in the host on the open graph's engine, which is built once in the background when the graph opens and keeps its in-memory CSR, so only a query sent before it is ready waits for it. An engine panic fails only that query, but there is **no per-query memory limit**: a runaway query uses the host's memory. Rich paths can materialize their bounded source inventory, and blocking operators can use additional memory.
 - Multiple `UNWIND` clauses are rejected because the pinned upstream engine can panic on that shape. Other engine-supported read-only Cypher semantics apply; unsupported queries produce visible errors.
 - All 1,422 Font Awesome Free Solid icons are bundled locally, with search and progressive catalog browsing. Palette/custom colors, node radius (5–24), icon and display property save per node type. Concurrent workspace writes use revision checks and file locking; a conflicting edit asks you to reopen the source and retry. Run `npm run sync:icons` after updating Font Awesome; tests keep the backend allowlist aligned with the installed catalog.
-- This is a local single-user internal release. Native installer results are tracked in the [latest build record](https://github.com/hyperdimensionalcomputingai/tauri-graph-ui/blob/main/docs/latest-build.md). Interactive Windows/Linux desktop behavior, remote multi-user hosting, hard memory quotas, large-scale capacity and pixel parity across OS webviews remain unqualified. Publisher signing and notarization are deferred.
+- This is a local single-user internal release. Native installer results are tracked in the [latest build record](https://github.com/hyperdimensionalcomputingai/DataProbe/blob/main/docs/latest-build.md). Interactive Windows/Linux desktop behavior, remote multi-user hosting, hard memory quotas, large-scale capacity and pixel parity across OS webviews remain unqualified. Publisher signing and notarization are deferred.
 
 The browser service binds only to loopback, validates host/origin and uses an in-memory session credential. Both adapters restrict opening to the configured source root, including canonical symlink containment. The native adapter uses Tauri commands and an explicit folder dialog; no HTTP server is required for desktop operation.
 
 ## Architecture
 
-`packages/explorer` contains the shared React application and provider contract with no Tauri imports. `apps/web` supplies HTTP access; `apps/desktop` supplies native IPC and dialog access. `explorer-core` owns schema, mapping, identity, queries and atomic workspace persistence. `explorer-server` is a thin loopback/static-assets host. Both executables run queries through the same core.
+`packages/app` contains the shared React application and provider contract with no Tauri imports. `apps/web` supplies HTTP access; `apps/desktop` supplies native IPC and dialog access. `dataprobe-core` owns schema, mapping, identity, queries and atomic workspace persistence. `dataprobe-server` is a thin loopback/static-assets host. Both executables run queries through the same core.
 
-The `lance-csr` dependency is pinned to the published 0.10.0 release, the first with optional mapping keys ([upstream PR #151](https://github.com/hyperdimensionalcomputingai/lance-csr/pull/151)). No sibling checkout is required. Commit dependency lockfiles when changing the engine.
+The `lance-csr` dependency is pinned to the published 0.15.0 release; 0.10.0 was the first with optional mapping keys ([upstream PR #151](https://github.com/hyperdimensionalcomputingai/lance-csr/pull/151)). No sibling checkout is required. Commit dependency lockfiles when changing the engine.
 
-See the [usage guide](USAGE.md), [installation and qualification records](docs/installation.md), and the internal tracking issue for scope and remaining qualification work.
+See the [usage guide](USAGE.md) and [installation and qualification records](docs/installation.md) for scope and remaining qualification work.
 
 ---
 
-Probe is an independent, local-first open-source reader maintained by [HDC Labs](https://www.hyperdimensionalcomputing.ai). Enterprise products are developed separately; this app has no Enterprise gates or hosted collaboration.
+DataProbe is an independent, local-first open-source reader maintained by [HDC Labs](https://www.hyperdimensionalcomputing.ai). Enterprise products are developed separately; this app has no Enterprise gates or hosted collaboration.
 
 The [0.8.0 alignment review](docs/lance-csr-0.8.0-review.md) records data-access changes, validation and upstream gaps.
 
-The discovery integration scenarios run with `mbx test --locked -p explorer-core --test discovery`. `python3 scripts/discovery-smoke.py` exercises the real HTTP host and review workers through mbx, including remembered mappings, new tables, exclusions and rejection of stale validation receipts.
+The discovery integration scenarios run with `mbx test --locked -p dataprobe-core --test discovery`. `python3 scripts/discovery-smoke.py` exercises the real HTTP host and review workers through mbx, including remembered mappings, new tables, exclusions and rejection of stale validation receipts.
 
 ## License
 

@@ -1,6 +1,6 @@
 [workspace]
-members = ["crates/explorer-core", "crates/explorer-server", "apps/desktop/src-tauri"]
-default-members = ["crates/explorer-core", "crates/explorer-server"]
+members = ["crates/dataprobe-core", "crates/dataprobe-server", "apps/desktop/src-tauri"]
+default-members = ["crates/dataprobe-core", "crates/dataprobe-server"]
 resolver = "2"
 
 [workspace.dependencies]
@@ -8,7 +8,7 @@ anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
-explorer-core = { path = "crates/explorer-core" }
+dataprobe-core = { path = "crates/dataprobe-core" }
 
 [profile.dev]
 debug = 0

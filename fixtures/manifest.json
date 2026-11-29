@@ -1,6 +1,6 @@
 {
   "name": "research-graph-v1",
-  "source": "Synthetic fixed records in crates/explorer-core/src/fixture.rs",
+  "source": "Synthetic fixed records in crates/dataprobe-core/src/fixture.rs",
   "regenerate": "just start web",
   "path": ".runtime/data/demo",
   "dependencies": "Cargo.lock pins the Lance writer and engine",

@@ -1,6 +1,6 @@
 ---
 name: Feature request
-about: Something Probe can't do yet.
+about: Something DataProbe can't do yet.
 labels: enhancement
 ---
 
@@ -10,4 +10,4 @@ What are you trying to do, and what's missing?
 
 ## Proposed behaviour
 
-What you'd like Probe to do. Include a sketch, example query or mapping if it helps.
+What you'd like DataProbe to do. Include a sketch, example query or mapping if it helps.

@@ -6,10 +6,10 @@ from start import environment, run
 env = environment()
 # Tests construct their own real roots; startup defaults would disable their fixture coverage.
 if sys.argv[1] == 'test':
-    env.pop('GRAPH_EXPLORER_ROOT', None)
+    env.pop('PROBE_ROOT', None)
 commands = {
-    'build': [['npm', 'run', 'build'], ['cargo', 'build', '--locked', '--workspace', '--features', 'graph-explorer-desktop/custom-protocol']],
-    'test': [['npm', 'test'], ['cargo', 'test', '--locked', '-p', 'explorer-core']],
+    'build': [['npm', 'run', 'build'], ['cargo', 'build', '--locked', '--workspace', '--features', 'dataprobe-desktop/custom-protocol']],
+    'test': [['npm', 'test'], ['cargo', 'test', '--locked', '-p', 'dataprobe-core']],
     'lint': [['npm', 'exec', 'prettier', '--', '--check', 'packages', 'apps/web', 'apps/desktop/provider.ts', 'vite.config.ts'], ['cargo', 'clippy', '--locked', '--workspace', '--all-targets', '--', '-D', 'warnings']],
 }
 for command in commands[sys.argv[1]]:

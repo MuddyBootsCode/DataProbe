@@ -100,4 +100,4 @@ jobs:
       - name: Run Rust tests
         run: cargo test --locked
       - name: Graph review and concurrent record inspection
-        run: python scripts/discovery-smoke.py target/debug/explorer-server
+        run: python scripts/discovery-smoke.py target/debug/dataprobe-server

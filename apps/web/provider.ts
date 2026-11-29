@@ -1,5 +1,5 @@
-import type { Provider } from "../../packages/explorer/types";
-import { rpcError } from "../../packages/explorer/ErrorText";
+import type { Provider } from "../../packages/app/types";
+import { rpcError } from "../../packages/app/ErrorText";
 /** Same-origin requests use a per-process credential that never enters persisted UI state. */
 export function browserProvider(): Provider {
   let credential: Promise<string> | undefined;
@@ -27,7 +27,7 @@ export function browserProvider(): Provider {
           };
           if (session.outdated)
             throw new Error(
-              "Probe's local service is older than this window: it was rebuilt after it started. Run just start web to restart it.",
+              "DataProbe's local service is older than this window: it was rebuilt after it started. Run just start web to restart it.",
             );
           return session.token;
         })
@@ -40,7 +40,7 @@ export function browserProvider(): Provider {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "X-Explorer-Token": token,
+          "X-Probe-Token": token,
         },
         body: JSON.stringify(request),
       });

@@ -1,7 +1,7 @@
 import { createRoot } from "react-dom/client";
-import { ProbeApp } from "../../packages/explorer/Explorer";
+import { ProbeApp } from "../../packages/app/ProbeApp";
 import { browserProvider } from "./provider";
-import "../../packages/explorer/style.css";
+import "../../packages/app/style.css";
 async function start() {
   const provider =
     "__TAURI_INTERNALS__" in window

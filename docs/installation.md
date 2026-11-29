@@ -3,13 +3,13 @@
 Installable desktop builds are produced by **Desktop Installers** in this repository's
 GitHub Actions. The [latest build record](../README.md#desktop-installers) links to
 its per-platform downloads. Releases are independent of Bind; the other
-repository is not needed to build or install Probe.
+repository is not needed to build or install DataProbe.
 
 ## Download and install
 
 | System | Download | Installation |
 |---|---|---|
-| macOS 11+ Apple Silicon | `aarch64-apple-darwin.dmg` | Open the DMG and drag Probe into Applications. |
+| macOS 11+ Apple Silicon | `aarch64-apple-darwin.dmg` | Open the DMG and drag DataProbe into Applications. |
 | Windows 10/11 x64 | `x86_64-pc-windows-msvc.exe` | Run the NSIS installer for the current user. It installs WebView2 if needed. |
 | Linux x64 | `x86_64-unknown-linux-gnu.deb` | On Ubuntu 22.04+ / compatible Debian systems, use `sudo apt install ./<download>.deb`. |
 | Linux x64 | `x86_64-unknown-linux-gnu.AppImage` | Mark executable with `chmod +x <download>.AppImage`, then run it. FUSE 2 may be required; `--appimage-extract-and-run` is an alternative. |
@@ -44,7 +44,7 @@ On Windows, compare `Get-FileHash .\<download>.exe -Algorithm SHA256` with the
 matching entry in `SHA256SUMS.txt`. **Checksums detect changed downloads; they do
 not establish a verified publisher.**
 
-Probe needs no Docker, Python, Rust, Node, Bind application or sibling
+DataProbe needs no Docker, Python, Rust, Node, Bind application or sibling
 checkout at runtime. Select an existing local Lance source or create the included
 synthetic demo. Bind discovery/linking remains optional. The Windows installer can
 download Microsoft's WebView2 runtime if missing; Linux needs the distribution's
@@ -52,20 +52,18 @@ GTK/WebKit runtime libraries.
 
 ## Compatibility identifiers
 
-The application names are **Bind** and **Probe**. Existing storage directories,
-bundle and keychain identifiers, Cargo/package paths, environment aliases, wire
-formats and repository URLs retain their established identifiers for compatibility.
-These are implementation interfaces: changing them without a migration can lose
-access to projects, credentials or installation discovery. Use the documented
-`BIND_*` and `PROBE_*` settings for new configuration.
+The application names are **Bind** and **DataProbe**. Storage directories, bundle
+and keychain identifiers, environment variables and wire formats are
+implementation interfaces: changing them without a migration can lose access to
+projects, credentials or installation discovery. Configure DataProbe with the
+documented `PROBE_*` settings and Bind with `BIND_*`.
 
 ## Workspace and updates
 
-Probe stores settings, projects and its demo outside the application:
+DataProbe stores settings, projects and its demo outside the application:
 
-- macOS/Linux: `~/.config/hdc-graph-explorer/` (existing behavior).
-- Windows: `%LOCALAPPDATA%\HDC Labs\Graph Explorer\`. An existing
-  `%USERPROFILE%\.config\hdc-graph-explorer\` workspace takes precedence to preserve it.
+- macOS/Linux: `~/.config/dataprobe/`.
+- Windows: `%LOCALAPPDATA%\HDC Labs\DataProbe\`.
 - `PROBE_CONFIG` explicitly overrides this directory in either host.
 
 Updates replace the installed application and preserve its workspace settings,
@@ -83,7 +81,7 @@ both AppImage and DEB. Native binaries have a `--self-test` mode; CI checks the 
 bundle/installed package without writing to an existing user workspace.
 Compilation and packaging are separate. Packaging retries once only for the known
 macOS `hdiutil` Resource busy eject race; validation failures still block publication.
-A clean Probe release compiles Lance/DataFusion; CI allows up to three hours
+A clean DataProbe release compiles Lance/DataFusion; CI allows up to three hours
 per native target and reuses dependency caches for later builds.
 
 - Every pull request and push to `main` runs the fast **CI** workflow on Linux:
@@ -153,7 +151,7 @@ Use the ordinary checkout commands to rebuild the macOS development shortcut:
 just start desktop --desktop-icon
 ```
 
-The engine revision is pinned in `crates/explorer-core/Cargo.toml` and `Cargo.lock`.
+The engine revision is pinned in `crates/dataprobe-core/Cargo.toml` and `Cargo.lock`.
 The bound-string-predicate fix is included in Git revision
 `0917128514971bf36cd4073e731cd8ee0511a79a`; normal builds require no local engine
 worktree or temporary Cargo patch. The earlier parameter worktree instructions
@@ -216,7 +214,7 @@ records, fixture provenance and screenshots remain under `docs/evidence/` and
   historical local engine override and platform limits. It is not an instruction
   to restore that override in a normal build.
 
-The [October 31 installer attempt](https://github.com/hyperdimensionalcomputingai/tauri-graph-ui/actions/runs/41249163370)
+The [October 31 installer attempt](https://github.com/hyperdimensionalcomputingai/DataProbe/actions/runs/41249163370)
 failed before build steps because of GitHub billing/spending restrictions. That is
 historical evidence, not a current account-status check or installer success.
 Physical Windows/Linux and Intel macOS interaction, broad capacity, hard memory

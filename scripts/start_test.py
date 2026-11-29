@@ -24,7 +24,7 @@ class StaleTest(unittest.TestCase):
         self.assertFalse(start.stale({'started': 'Tue Nov  3 10:30:48 2099'}, Path(__file__)))
 
     def test_missing_binary_is_not_stale(self):
-        self.assertFalse(start.stale({'started': 'Fri Oct 30 07:03:16 2026'}, Path('/nonexistent/explorer-server')))
+        self.assertFalse(start.stale({'started': 'Fri Oct 30 07:03:16 2026'}, Path('/nonexistent/dataprobe-server')))
 
 
 if __name__ == '__main__':

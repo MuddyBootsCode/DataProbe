@@ -21,15 +21,15 @@ def inventory(root):
 
 def main():
     env = environment()
-    binary = ROOT / 'target/debug/explorer-server'
-    with tempfile.TemporaryDirectory(prefix='graph-explorer-smoke-') as directory:
+    binary = ROOT / 'target/debug/dataprobe-server'
+    with tempfile.TemporaryDirectory(prefix='dataprobe-smoke-') as directory:
         root = Path(directory)
-        env['GRAPH_EXPLORER_ROOT'] = str(root / 'data')
-        env['GRAPH_EXPLORER_CONFIG'] = str(root / 'workspaces')
+        env['PROBE_ROOT'] = str(root / 'data')
+        env['PROBE_CONFIG'] = str(root / 'workspaces')
         with socket.socket() as sock:
             sock.bind(('127.0.0.1', 0))
             port = sock.getsockname()[1]
-        env['GRAPH_EXPLORER_PORT'] = str(port)
+        env['PROBE_PORT'] = str(port)
         subprocess.run([binary, '--generate-demo'], cwd=ROOT, env=env, check=True)
         before = inventory(root / 'data')
         process = subprocess.Popen([binary], cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
@@ -48,7 +48,7 @@ def main():
             token = session['token']
 
             def rpc(body, credential=token, origin=None):
-                headers = {'Content-Type': 'application/json', 'X-Explorer-Token': credential}
+                headers = {'Content-Type': 'application/json', 'X-Probe-Token': credential}
                 if origin:
                     headers['Origin'] = origin
                 request = urllib.request.Request(base + '/api/rpc', data=json.dumps(body).encode(), headers=headers)
@@ -180,7 +180,7 @@ def main():
             status, limited = query('MATCH path = (a)-[]-(b) RETURN path', 'reopened-project')
             assert status == 200 and len(limited['graph']['nodes']) == 4, limited
             status, exported = rpc({'op': 'project-export', 'id': project_id})
-            assert status == 200 and exported['format'] == 'hdc-graph-project' and 'revision' not in exported['workspace'], exported
+            assert status == 200 and exported['format'] == 'dataprobe-project' and 'revision' not in exported['workspace'], exported
             assert exported['workspace']['savedQueries'][0]['parameters']['id']['value'] == '9007199254740993'
             assert len(rpc({'op': 'projects'})[1]) == 1
             bad = dict(exported)
