@@ -223,3 +223,36 @@ it("drops a deleted project from the recent list", async () => {
   expect(JSON.parse(localStorage.getItem("probe:recent")!)).toEqual([]);
   expect(container.textContent).not.toContain("Recent project");
 });
+
+it("shows the schema views only for a validated mapping", async () => {
+  const { provider } = transport(
+    Promise.resolve({
+      mapping: source.mapping,
+      findings: [],
+      validationId: "clean",
+    }),
+  );
+  await open(provider);
+  await act(async () =>
+    container
+      .querySelector<HTMLButtonElement>('[aria-label="Schema"]')!
+      .click(),
+  );
+  expect(container.textContent).not.toContain("need a validated mapping");
+  await act(async () => button("Tables").click());
+  expect(container.querySelector('[data-table="people"]')).not.toBeNull();
+  expect(localStorage.getItem("dataprobe:schema-view")).toBe("tables");
+});
+
+it("asks for a review instead of drawing an unvalidated schema", async () => {
+  let reject!: (error: Error) => void;
+  const { provider } = transport(new Promise((_, no) => (reject = no)));
+  await open(provider);
+  await act(async () => button("Cancel check").click());
+  await act(async () => reject(new Error("Operation cancelled")));
+  expect(container.textContent).toContain(
+    "The schema views need a validated mapping.",
+  );
+  expect(button("Review mapping")).toBeDefined();
+  expect(button("Tables")).toBeUndefined();
+});

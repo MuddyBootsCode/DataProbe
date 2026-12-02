@@ -39,6 +39,29 @@ export function layoutPositions(
     });
     return positions;
   }
+  const levels = treeLevels(graph);
+  const rows = new Map<number, string[]>();
+  for (const [id, depth] of levels) {
+    const row = rows.get(depth) ?? [];
+    row.push(id);
+    rows.set(depth, row);
+  }
+  for (const [depth, row] of rows) {
+    row.forEach((id, index) => {
+      positions[id] = {
+        x: (index - (row.length - 1) / 2) * 160,
+        y: depth * 110,
+      };
+    });
+  }
+  return positions;
+}
+
+/** Breadth-first depth per node, starting from nodes with no incoming edge. */
+export function treeLevels(graph: {
+  nodes: { id: string }[];
+  edges: { source: string | null; target: string | null }[];
+}): Map<string, number> {
   const neighbors = new Map(
     graph.nodes.map((node) => [node.id, [] as string[]]),
   );
@@ -69,19 +92,5 @@ export function layoutPositions(
       nextLevel = Math.max(nextLevel, depth + 2);
     }
   }
-  const rows = new Map<number, string[]>();
-  for (const [id, depth] of levels) {
-    const row = rows.get(depth) ?? [];
-    row.push(id);
-    rows.set(depth, row);
-  }
-  for (const [depth, row] of rows) {
-    row.forEach((id, index) => {
-      positions[id] = {
-        x: (index - (row.length - 1) / 2) * 160,
-        y: depth * 110,
-      };
-    });
-  }
-  return positions;
+  return levels;
 }

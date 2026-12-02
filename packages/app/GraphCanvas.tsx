@@ -296,6 +296,19 @@ export function GraphCanvas({
     priorData.current = { scope: positionScope, nodes: next.nodes };
     return next;
   }, [projected, positionScope, layout]);
+  // Relationship types between the same two node types bend apart instead of overlapping.
+  const parallel = useMemo(() => {
+    const index = new Map<string, number>(),
+      seen = new Map<string, number>();
+    if (!schema) return index;
+    for (const edge of projected.edges) {
+      const pair = `${edge.source}\n${edge.target}`,
+        n = seen.get(pair) ?? 0;
+      index.set(edge.id, n);
+      seen.set(pair, n + 1);
+    }
+    return index;
+  }, [projected, schema]);
   const nodeLabels = useMemo(
     () => [...new Set(graph.nodes.map((node) => node.label))].sort(),
     [graph],
@@ -632,11 +645,10 @@ export function GraphCanvas({
           linkCurvature={(l) =>
             l.entity.source === l.entity.target
               ? schema
-                ? 1.5
+                ? 1.5 + 0.5 * (parallel.get(l.entity.id) ?? 0)
                 : 0.5
-              : layout === "chord"
-                ? 0.35
-                : 0.12
+              : (layout === "chord" ? 0.35 : 0.12) +
+                0.3 * (parallel.get(l.entity.id) ?? 0)
           }
           warmupTicks={layout !== "force" ? 0 : reduced ? 80 : 40}
           cooldownTicks={layout !== "force" ? 0 : reduced ? 0 : 100}

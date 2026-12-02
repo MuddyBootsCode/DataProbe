@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   faArrowRight,
+  faTriangleExclamation,
   faRotateLeft,
   faRotateRight,
   faShuffle,
@@ -82,6 +83,7 @@ import { AdvancedExpand } from "./AdvancedExpand";
 import { EtlConnections } from "./EtlConnections";
 import { filterGraph, mergeGraph, neighbourhoodView } from "./graph-data";
 import { schemaGraph, schemaNodeId } from "./schema-graph";
+import { SchemaTables } from "./SchemaTables";
 import { valueEntries, valuePath, pathSummary } from "./value-presentation";
 import { LocalTools } from "./LocalTools";
 import { NeighborRead } from "./NeighborRead";
@@ -195,7 +197,16 @@ export function ProbeApp({ provider }: { provider: Provider }) {
     [settingsReady, setSettingsReady] = useState(false);
   const [source, setSource] = useState<Source | null>(null),
     [graph, setGraph] = useState<Graph>(emptyGraph),
-    [view, setView] = useState<"graph" | "schema" | "table">("graph");
+    [view, setView] = useState<"graph" | "schema" | "table">("graph"),
+    [schemaView, setSchemaView] = useState<"graph" | "tables">(() => {
+      try {
+        return localStorage.getItem("dataprobe:schema-view") === "tables"
+          ? "tables"
+          : "graph";
+      } catch {
+        return "graph";
+      }
+    });
   const [sources, setSources] = useState<Sources | null>(null),
     [openDialog, setOpenDialog] = useState(false),
     [mappingDialog, setMappingDialog] = useState(false),
@@ -1376,12 +1387,12 @@ export function ProbeApp({ provider }: { provider: Provider }) {
     if (sourceRef.current?.project)
       scheduleSave("layouts", "preferences", { layouts });
   }
+  /** Graph work and the schema views share one rule: a validated or Bind-published mapping. */
+  function validated(value: Source | null) {
+    return !!value?.workspace.etlLink || reviewStatus?.validated === true;
+  }
   async function sample() {
-    if (
-      sourceRef.current &&
-      !sourceRef.current.workspace.etlLink &&
-      !reviewStatus?.validated
-    ) {
+    if (sourceRef.current && !validated(sourceRef.current)) {
       setMappingDialog(true);
       return;
     }
@@ -1416,7 +1427,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
   ) {
     if (running || busy || reviewRequestId || !sourceRef.current?.mapping)
       return;
-    if (!sourceRef.current.workspace.etlLink && !reviewStatus?.validated) {
+    if (!validated(sourceRef.current)) {
       setMappingDialog(true);
       return;
     }
@@ -2172,6 +2183,33 @@ export function ProbeApp({ provider }: { provider: Provider }) {
                   <FontAwesomeIcon icon={faCircleNodes} /> Back to graph
                 </button>
               )}
+              {source?.mapping && view === "schema" && validated(source) && (
+                <span
+                  className="button-group schema-views"
+                  role="group"
+                  aria-label="Schema view"
+                >
+                  {(["graph", "tables"] as const).map((option) => (
+                    <button
+                      key={option}
+                      aria-pressed={schemaView === option}
+                      onClick={() => {
+                        setSchemaView(option);
+                        try {
+                          localStorage.setItem("dataprobe:schema-view", option);
+                        } catch {
+                          /* The choice is a convenience without storage. */
+                        }
+                      }}
+                    >
+                      <FontAwesomeIcon
+                        icon={option === "graph" ? faCircleNodes : faTable}
+                      />{" "}
+                      {option === "graph" ? "Graph" : "Tables"}
+                    </button>
+                  ))}
+                </span>
+              )}
               {source && view === "schema" && (
                 <>
                   {!!reviewStatus?.newTables.length && (
@@ -2387,6 +2425,14 @@ export function ProbeApp({ provider }: { provider: Provider }) {
                   setInspector(true);
                 }}
                 onMapping={() => setMappingDialog(true)}
+                display={schemaView}
+                gate={
+                  validated(source)
+                    ? "ready"
+                    : (!reviewStatus || reviewRequestId) && !error
+                      ? "checking"
+                      : "stale"
+                }
               />
             ) : view === "table" ? (
               <Results
@@ -3837,6 +3883,8 @@ function Schema({
   onMapping,
   layout,
   onLayoutChange,
+  display,
+  gate,
 }: {
   source: Source;
   theme: Settings["theme"];
@@ -3846,11 +3894,46 @@ function Schema({
   onMapping: () => void;
   layout?: Layout;
   onLayoutChange: (layout: Layout) => void;
+  display: "graph" | "tables";
+  /** The schema views describe only a mapping that passed validation. */
+  gate: "ready" | "checking" | "stale";
 }) {
   const graph = useMemo(
     () => schemaGraph(source),
     [source.sourceId, source.mapping, source.tables, source.publishedTables],
   );
+  const [unmapped, setUnmapped] = useState(() => {
+    try {
+      return localStorage.getItem("dataprobe:schema-unmapped") === "1";
+    } catch {
+      return false;
+    }
+  });
+  if (source.mapping && gate !== "ready")
+    return (
+      <div className="empty-state compact">
+        <div className="empty-symbol">
+          <FontAwesomeIcon icon={faDiagramProject} />
+        </div>
+        <h2>
+          {gate === "checking"
+            ? "Checking the mapping…"
+            : "The schema views need a validated mapping."}
+        </h2>
+        <p>
+          {gate === "checking"
+            ? "Probe compares the saved mapping with the tables before drawing them."
+            : "The tables or the mapping changed since the mapping was last checked, or the review is not finished."}
+        </p>
+        {gate === "stale" && (
+          <div className="empty-actions">
+            <button className="primary" onClick={onMapping}>
+              Review mapping
+            </button>
+          </div>
+        )}
+      </div>
+    );
   if (!source.mapping)
     return (
       <div className="schema-raw">
@@ -3881,6 +3964,93 @@ function Schema({
       : selected?.kind === "relationship"
         ? `schema:edge:${selected.label.toLowerCase()}`
         : null;
+  const picker = (
+    <select
+      className="schema-select"
+      aria-label="Inspect schema type"
+      value={selectedId ?? ""}
+      onChange={(event) => {
+        const entity = [...graph.nodes, ...graph.edges].find(
+          (entity) => entity.id === event.target.value,
+        );
+        if (entity) onSelect(entity);
+      }}
+    >
+      <option value="">Inspect a type…</option>
+      <optgroup label="Node types">
+        {graph.nodes.map((node) => (
+          <option key={node.id} value={node.id}>
+            {node.label} · {node.schemaCount?.toLocaleString() ?? "?"} nodes
+          </option>
+        ))}
+      </optgroup>
+      <optgroup label="Relationship types">
+        {graph.edges.map((edge) => (
+          <option key={edge.id} value={edge.id}>
+            {edge.label} · {edge.schemaCount?.toLocaleString() ?? "?"}{" "}
+            relationships
+          </option>
+        ))}
+      </optgroup>
+    </select>
+  );
+  const used = new Set([
+    ...source.mapping.nodes.map((n) => n.table),
+    ...source.mapping.edges.map((e) => e.table),
+  ]);
+  const unmappedCount = (source.publishedTables ?? source.tables).filter(
+    (t) => !used.has(t.name),
+  ).length;
+  if (display === "tables")
+    return (
+      <>
+        <SchemaTables
+          // Accepting a changed mapping issues a new session, which starts a fresh layout.
+          key={`${graphScope(source, true)}:${source.sessionId}`}
+          source={source}
+          scope={graphScope(source, true)}
+          unmapped={unmapped}
+          selected={
+            selected?.kind === "type" || selected?.kind === "relationship"
+              ? selected
+              : null
+          }
+          onSelect={(kind, label) =>
+            onSelect(
+              (kind === "type" ? graph.nodes : graph.edges).find(
+                (entity) => entity.label === label,
+              )!,
+            )
+          }
+        />
+        <div className="graph-context">
+          <span className="live-dot" />
+          Tables<span>·</span>
+          {used.size} mapped tables<span>·</span>
+          {source.mapping.edges.length * 2} connections
+          <label className="schema-unmapped">
+            <input
+              type="checkbox"
+              checked={unmapped}
+              disabled={!unmappedCount}
+              onChange={(event) => {
+                setUnmapped(event.target.checked);
+                try {
+                  localStorage.setItem(
+                    "dataprobe:schema-unmapped",
+                    event.target.checked ? "1" : "",
+                  );
+                } catch {
+                  /* The option is a convenience without storage. */
+                }
+              }}
+            />
+            Show unmapped tables ({unmappedCount})
+          </label>
+          {picker}
+        </div>
+      </>
+    );
   return (
     <>
       <GraphCanvas
@@ -3900,34 +4070,7 @@ function Schema({
         Schema graph<span>·</span>
         {graph.nodes.length} node types<span>·</span>
         {graph.edges.length} relationship types
-        <select
-          className="schema-select"
-          aria-label="Inspect schema type"
-          value={selectedId ?? ""}
-          onChange={(event) => {
-            const entity = [...graph.nodes, ...graph.edges].find(
-              (entity) => entity.id === event.target.value,
-            );
-            if (entity) onSelect(entity);
-          }}
-        >
-          <option value="">Inspect a type…</option>
-          <optgroup label="Node types">
-            {graph.nodes.map((node) => (
-              <option key={node.id} value={node.id}>
-                {node.label} · {node.schemaCount?.toLocaleString() ?? "?"} nodes
-              </option>
-            ))}
-          </optgroup>
-          <optgroup label="Relationship types">
-            {graph.edges.map((edge) => (
-              <option key={edge.id} value={edge.id}>
-                {edge.label} · {edge.schemaCount?.toLocaleString() ?? "?"}{" "}
-                relationships
-              </option>
-            ))}
-          </optgroup>
-        </select>
+        {picker}
       </div>
     </>
   );
@@ -3973,6 +4116,16 @@ function RelationshipInspector({
           in Edit mapping.
         </p>
       )}
+      {source.workspace.review?.warnings
+        ?.filter((warning) => warning.table === edge.table)
+        .map((warning) => (
+          <p
+            key={`${warning.kind}:${warning.column}`}
+            className="small warning"
+          >
+            <FontAwesomeIcon icon={faTriangleExclamation} /> {warning.message}
+          </p>
+        ))}
       <Fields fields={table.fields} />
     </>
   );

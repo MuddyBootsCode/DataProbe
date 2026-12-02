@@ -160,11 +160,20 @@ beside the data does not load it into the app.
 
 Open a directory of Lance tables. **Review graph** proposes table roles and keys without requiring a descriptor file or conventional column names. Choose **Nodes**, **Relationships**, or **Exclude** for each table; revise labels, node identities, and relationship endpoint columns/types. The review starts with a compact summary. New or unresolved tables and tables with findings expand automatically; established mappings stay collapsed. **Individual records** and **Display name** hold optional settings. **Why this mapping?** shows sampled evidence and alternatives. When several node types fit a relationship endpoint, for example because every node table numbers its IDs from 0, DataProbe picks one by the table or column name, then by the smallest node table holding every sampled value, and marks the table **Check this guess** so the review opens instead of the graph. Sampling does not prove uniqueness or referential integrity.
 
-Complete, clean mappings open automatically. Use **Open graph** for manual changes; resolve identity errors or explicitly acknowledge endpoint warnings. The mapping is stored in DataProbe's local workspace. Reopening unchanged tables reuses validation. Added tables produce a nonblocking **Review mappings** notice; changed mapped tables and their dependent checks need revalidation. Excluded tables remain excluded. Use **Refresh source** to check for changes while the app is open. **Cancel check** stops the automatic opening check and leaves the schema available without starting another review.
+Complete, clean mappings open automatically. Use **Open graph** for manual changes; resolve identity errors or explicitly acknowledge endpoint warnings. The mapping is stored in DataProbe's local workspace. Reopening unchanged tables reuses validation. Added tables produce a nonblocking **Review mappings** notice; changed mapped tables and their dependent checks need revalidation. Excluded tables remain excluded. Use **Refresh source** to check for changes while the app is open. **Cancel check** stops the automatic opening check without starting another review; the source tables stay listed, but the schema views wait for a validated mapping.
 
 New relationship mappings need no ID column. Equal source/destination/type triples appear as one relationship; select it and use **Records** to inspect each original row, including rows with different properties. Pages contain up to 100 records. Raw query rows and counts retain their original meaning. Existing explicitly keyed mappings continue to keep parallel relationships separate. Integer and text identities, including UUID strings, are supported; binary UUID identities and unsigned identities above signed 64-bit range require another representation. Source data is never rewritten.
 
 JSON examples below remain available for advanced import and existing integrations. For keyless relationships, omit `key` from each relationship entry.
+
+## View the schema
+
+**Schema** shows the validated mapping two ways; switch with **Graph | Tables** in its toolbar. Both appear only once the mapping has passed review (or comes from a Bind publication). Until then Schema says the mapping needs checking and offers **Review mapping**.
+
+- **Graph** draws node types as nodes and relationship types as edges, with row counts.
+- **Tables** is an entity-relationship diagram. Each mapped table lists its columns and types (`?` marks nullable). ⚿ marks a node key or relationship record key, and → marks an endpoint column. Lines run from each relationship table's endpoint columns to the key of the node table they reference. A dashed line means you acknowledged a null or missing-endpoint warning for that column; hover it for the finding. Tables with more than 12 columns keep their key and endpoint rows and collapse the rest behind **+N columns**. Drag tables to arrange them; positions are kept in this browser for this dataset version, and the unlock button resets them. **Show unmapped tables** adds the tables the mapping excludes, greyed and unconnected.
+
+Selecting a node, edge or table header opens the same inspector in either view. The chosen view is remembered in this browser.
 
 ## Save a project and customize its appearance
 
