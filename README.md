@@ -11,7 +11,7 @@ A DataProbe workspace graph mapping describes the same graph as a lance-csr `Gra
 DataProbe browses local Lance schemas, visualizes bounded connected graphs, runs read-only Cypher through Rust `lance-csr`, and inspects node/relationship properties. The **Schema** view is also an interactive graph: types are nodes and declared relationships are directed edges. Customize node-type icons, colors, sizes and display names in **Schema → select a type → Appearance**. Changes preview immediately and save automatically. Named projects keep separate configurations, even when they use the same source.
 
 Read the [usage guide](USAGE.md) for sources, mappings, projects, Cypher, Query Builder
-and Bind linking. The [local tools walkthrough](USAGE.md#local-query-and-exploration-tools) covers query sessions, kept explorations, local output documents and explicit editing handoffs.
+and Bind linking. The [local tools walkthrough](USAGE.md#local-query-and-exploration-tools) covers query sessions, saved explorations, local output documents and explicit editing handoffs.
 
 ## Desktop installers
 

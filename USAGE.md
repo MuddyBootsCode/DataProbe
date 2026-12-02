@@ -588,7 +588,7 @@ can fetch neighbors by declared relationship type/direction and a bounded option
 property condition through the existing read-only query compiler. Preview first,
 then explicitly add returned neighbors under the existing graph budget.
 
-**Tools → Kept explorations** saves a named view with query/typed parameters,
+**Tools → Saved explorations** saves a named view with query/typed parameters,
 filters, positions, selection, layout, appearance, node limit and exact source/
 publication identity. Restore does not execute the query or open a different
 publication. Missing loaded selections are reported. Up to 50 view definitions are

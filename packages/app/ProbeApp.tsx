@@ -2308,7 +2308,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
                       ],
                       [
                         "views",
-                        "Kept explorations",
+                        "Saved explorations",
                         "Save and restore a view of the graph",
                       ],
                       [
@@ -2983,7 +2983,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
                 readiness: "Data access check",
                 changes: "Publication change review",
                 queries: "Query sessions",
-                views: "Kept explorations",
+                views: "Saved explorations",
                 sheets: "Local output documents",
                 handoff: "Local editing handoff",
               } as any
