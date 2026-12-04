@@ -38,8 +38,64 @@ fn strings(values: impl IntoIterator<Item = String>) -> ArrayRef {
     Arc::new(StringArray::from_iter_values(values))
 }
 
-/// Repeated startup preserves an existing fixture; incomplete directories fail clearly.
+/// 16-float vectors that cluster by research area (row `i` is in area `i % 3`, like
+/// `affiliation`), so the embedding view shows three groups and sensible neighbours.
+fn embeddings(rows: usize) -> ArrayRef {
+    const D: usize = 16;
+    let values = (0..rows * D).map(|n| {
+        let (i, j) = (n / D, n % D);
+        // Integer hash, not an RNG, so every platform writes identical vectors.
+        let jitter = (n as u64 * 2_654_435_761 % 1_000) as f32 / 1_000.0 - 0.5;
+        let centre = if j % 3 == i % 3 { 1.0 } else { 0.0 };
+        centre + jitter
+    });
+    Arc::new(
+        FixedSizeListArray::try_new(
+            Arc::new(Field::new("item", DataType::Float32, true)),
+            D as i32,
+            Arc::new(Float32Array::from_iter_values(values)),
+            None,
+        )
+        .expect("values fill every list"),
+    )
+}
+
+/// Everything `generate` writes, plus the pre-rename descriptor. Descriptors come last so an
+/// interrupted upgrade is retried.
+const DEMO_ENTRIES: [&str; 9] = [
+    "people.lance",
+    "projects.lance",
+    "papers.lance",
+    "knows.lance",
+    "works_on.lance",
+    "authored.lance",
+    "hdc-demo-workspace.json",
+    "graph-explorer.json",
+    "probe.json",
+];
+
+/// A demo folder holding only files `generate` writes that is half-written, from before the
+/// DataProbe rename (no `probe.json`) or from before `people.embedding`. Anything else in the
+/// folder means it is not ours to replace.
+async fn outdated_demo(path: &Path) -> Result<bool> {
+    if !only_generated(path, &DEMO_ENTRIES)? {
+        return Ok(false);
+    }
+    let people = path.join("people.lance");
+    if crate::source::descriptor_path(path).is_none() || !people.exists() {
+        return Ok(true);
+    }
+    Ok(!Dataset::open(&people.to_string_lossy())
+        .await
+        .is_ok_and(|people| people.schema().field("embedding").is_some()))
+}
+
+/// Repeated startup preserves an existing fixture, except an outdated demo, which is
+/// regenerated; other incomplete directories fail clearly.
 pub async fn generate(path: &Path) -> Result<()> {
+    if path.is_dir() && outdated_demo(path).await? {
+        remove_entries(path, &DEMO_ENTRIES)?;
+    }
     if let Some(descriptor) = crate::source::descriptor_path(path) {
         if !path.join("hdc-demo-workspace.json").exists() {
             let mapping: Mapping = serde_json::from_slice(&std::fs::read(descriptor)?)?;
@@ -128,6 +184,7 @@ pub async fn generate(path: &Path) -> Result<()> {
                 )),
             ),
             ("research", Arc::new(research)),
+            ("embedding", embeddings(24)),
         ],
     )
     .await?;
@@ -282,8 +339,62 @@ pub async fn generate(path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Independent, checked-in interaction example; repeated starts preserve its Lance files.
+/// Everything `interaction_demo` writes, plus the pre-rename descriptor. Descriptors come last so
+/// an interrupted upgrade is retried.
+const INTERACTION_ENTRIES: [&str; 7] = [
+    "people.lance",
+    "vehicles.lance",
+    "owns.lance",
+    "knows.lance",
+    "hdc-demo-workspace.json",
+    "graph-explorer.json",
+    "probe.json",
+];
+
+/// An interaction demo holding only files `interaction_demo` writes whose workspace has no
+/// mapping. Before 13 November the mapping lived only in the descriptor, which the app no longer
+/// reads, so its review proposes `people` and the `Person` virtual property blocks accepting it.
+fn outdated_interaction_demo(path: &Path) -> Result<bool> {
+    if !only_generated(path, &INTERACTION_ENTRIES)? {
+        return Ok(false);
+    }
+    let seed: serde_json::Value = std::fs::read(path.join("hdc-demo-workspace.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    Ok(crate::source::descriptor_path(path).is_none() || seed["mapping"].is_null())
+}
+
+/// True when `path` is not empty and holds nothing but `entries`.
+fn only_generated(path: &Path, entries: &[&str]) -> Result<bool> {
+    let mut count = 0;
+    for entry in std::fs::read_dir(path)? {
+        count += 1;
+        if !entries.contains(&entry?.file_name().to_string_lossy().as_ref()) {
+            return Ok(false);
+        }
+    }
+    Ok(count > 0)
+}
+
+fn remove_entries(path: &Path, entries: &[&str]) -> Result<()> {
+    for name in entries {
+        let entry = path.join(name);
+        if entry.is_dir() {
+            std::fs::remove_dir_all(&entry)?;
+        } else if entry.exists() {
+            std::fs::remove_file(&entry)?;
+        }
+    }
+    Ok(())
+}
+
+/// Independent, checked-in interaction example; repeated starts preserve its Lance files,
+/// except an outdated one, which is regenerated.
 pub async fn interaction_demo(path: &Path) -> Result<()> {
+    if path.is_dir() && outdated_interaction_demo(path)? {
+        remove_entries(path, &INTERACTION_ENTRIES)?;
+    }
     if crate::source::descriptor_path(path).is_some() {
         return Ok(());
     }
@@ -375,4 +486,73 @@ pub async fn interaction_demo(path: &Path) -> Result<()> {
         serde_json::to_vec_pretty(&workspace)?,
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A demo's people table as written before `people.embedding` existed.
+    async fn downgrade_people(demo: &Path) -> Result<()> {
+        std::fs::remove_dir_all(demo.join("people.lance"))?;
+        write(&demo.join("people.lance"), vec![("id", integers(1..=24))]).await
+    }
+
+    #[tokio::test]
+    async fn regenerates_only_an_outdated_demo_it_wrote() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let demo = temp.path().join("demo");
+        generate(&demo).await?;
+        assert!(!outdated_demo(&demo).await?);
+
+        downgrade_people(&demo).await?;
+        assert!(outdated_demo(&demo).await?);
+        generate(&demo).await?;
+        assert!(!outdated_demo(&demo).await?);
+
+        // A demo from before the DataProbe rename: legacy descriptor, no workspace file.
+        downgrade_people(&demo).await?;
+        std::fs::rename(demo.join("probe.json"), demo.join("graph-explorer.json"))?;
+        std::fs::remove_file(demo.join("hdc-demo-workspace.json"))?;
+        generate(&demo).await?;
+        assert!(!outdated_demo(&demo).await?);
+        assert!(!demo.join("graph-explorer.json").exists());
+
+        // Anything the generator did not write means the folder is left alone.
+        downgrade_people(&demo).await?;
+        std::fs::write(demo.join("notes.txt"), "mine")?;
+        generate(&demo).await?;
+        assert!(demo.join("notes.txt").exists());
+        let people = Dataset::open(&demo.join("people.lance").to_string_lossy()).await?;
+        assert!(people.schema().field("embedding").is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn regenerates_an_interaction_demo_without_a_workspace_mapping() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let demo = temp.path().join("interaction-demo");
+        interaction_demo(&demo).await?;
+        assert!(!outdated_interaction_demo(&demo)?);
+
+        // As written before 13 November: the mapping only in the descriptor.
+        let seed = demo.join("hdc-demo-workspace.json");
+        let mut workspace: serde_json::Value = serde_json::from_slice(&std::fs::read(&seed)?)?;
+        workspace["mapping"] = serde_json::Value::Null;
+        std::fs::write(&seed, serde_json::to_vec(&workspace)?)?;
+        assert!(outdated_interaction_demo(&demo)?);
+        interaction_demo(&demo).await?;
+        let workspace: serde_json::Value = serde_json::from_slice(&std::fs::read(&seed)?)?;
+        assert_eq!(workspace["mapping"]["nodes"][0]["label"], "Person");
+
+        // Anything the generator did not write means the folder is left alone.
+        let mut workspace = workspace;
+        workspace["mapping"] = serde_json::Value::Null;
+        std::fs::write(&seed, serde_json::to_vec(&workspace)?)?;
+        std::fs::write(demo.join("notes.txt"), "mine")?;
+        interaction_demo(&demo).await?;
+        let workspace: serde_json::Value = serde_json::from_slice(&std::fs::read(&seed)?)?;
+        assert!(workspace["mapping"].is_null());
+        Ok(())
+    }
 }

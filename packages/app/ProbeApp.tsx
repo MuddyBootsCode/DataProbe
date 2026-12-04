@@ -36,7 +36,10 @@ import {
   faFileExport,
   faFileImport,
   faEraser,
+  faBraille,
 } from "@fortawesome/free-solid-svg-icons";
+import { EmbeddingView } from "./EmbeddingView";
+import { embeddingColumns } from "./embeddings";
 import type {
   Appearance,
   Entity,
@@ -189,6 +192,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
       theme: "dark",
       nodeLimit: 500,
       nodeDistance: 30,
+      embeddingBudgetMib: 512,
     }),
     [navCollapsed, setNavCollapsed] = useState(
       () => window.matchMedia("(max-width: 820px)").matches,
@@ -197,7 +201,9 @@ export function ProbeApp({ provider }: { provider: Provider }) {
     [settingsReady, setSettingsReady] = useState(false);
   const [source, setSource] = useState<Source | null>(null),
     [graph, setGraph] = useState<Graph>(emptyGraph),
-    [view, setView] = useState<"graph" | "schema" | "table">("graph"),
+    [view, setView] = useState<"graph" | "schema" | "table" | "embeddings">(
+      "graph",
+    ),
     [schemaView, setSchemaView] = useState<"graph" | "tables">(() => {
       try {
         return localStorage.getItem("dataprobe:schema-view") === "tables"
@@ -1482,6 +1488,25 @@ export function ProbeApp({ provider }: { provider: Provider }) {
       if (ticket === generation.current) setRunning(null);
     }
   }
+  /** Adds one node, read from the source, to the graph and selects it there. */
+  async function showInGraph(entity: Entity) {
+    try {
+      const full = await request<Entity>("inspect", { id: entity.id });
+      rememberExploration();
+      const next = mergeGraph(
+        graphRef.current,
+        { nodes: [full], edges: [], truncated: false },
+        settings.nodeLimit,
+      );
+      setGraph(next);
+      graphRef.current = next;
+      setView("graph");
+      setSelection({ kind: "entity", entity: full });
+      setInspector(true);
+    } catch (e) {
+      setError(String(e));
+    }
+  }
   async function selectEntity(entity: Entity) {
     setSelection({ kind: "entity", entity });
     setInspector(true);
@@ -1551,6 +1576,10 @@ export function ProbeApp({ provider }: { provider: Provider }) {
     }
   }
   const selectedId = selection?.kind === "entity" ? selection.entity.id : null;
+  const embeddingCount = useMemo(
+    () => (source ? embeddingColumns(source).length : 0),
+    [source],
+  );
   const selectedTable =
     selection?.kind === "entity"
       ? selection.entity.table
@@ -1571,6 +1600,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
         s.name.includes("interaction-demo") ||
         s.name.startsWith("Interaction demo"),
     ) || sources?.sources.find((s) => s.name === "demo");
+  const researchDemo = sources?.sources.find((s) => s.name === "demo");
   const allTypes = [...(source?.mapping?.nodes ?? [])].sort((a, b) =>
     a.label.localeCompare(b.label),
   );
@@ -1820,6 +1850,18 @@ export function ProbeApp({ provider }: { provider: Provider }) {
             <span className="nav-text">Schema</span>
             {source?.mapping && <span>{source.mapping.nodes.length}</span>}
           </button>
+          {source && (
+            <button
+              title="Embeddings"
+              aria-label="Embeddings"
+              className={view === "embeddings" ? "nav-item active" : "nav-item"}
+              onClick={() => setView("embeddings")}
+            >
+              <FontAwesomeIcon icon={faBraille} />
+              <span className="nav-text">Embeddings</span>
+              {embeddingCount > 0 && <span>{embeddingCount}</span>}
+            </button>
+          )}
           {source?.mapping && (
             <button
               title="Query Builder"
@@ -2009,7 +2051,11 @@ export function ProbeApp({ provider }: { provider: Provider }) {
           >
             {view !== "graph" && (
               <h1>
-                {view === "schema" ? "Understand your graph" : "Query results"}
+                {view === "schema"
+                  ? "Understand your graph"
+                  : view === "embeddings"
+                    ? "Embeddings"
+                    : "Query results"}
               </h1>
             )}
             <div className="heading-actions">
@@ -2404,6 +2450,18 @@ export function ProbeApp({ provider }: { provider: Provider }) {
                     : "Local Lance datasets · Read-only exploration"}
                 </div>
               </div>
+            ) : view === "embeddings" ? (
+              <EmbeddingView
+                key={source.sessionId}
+                source={source}
+                theme={settings.theme}
+                rpc={request}
+                onProperties={selectEntity}
+                onShowInGraph={showInGraph}
+                onOpenDemo={
+                  researchDemo && (() => void openSource(researchDemo.path))
+                }
+              />
             ) : view === "schema" ? (
               <Schema
                 source={effective!}
@@ -2744,7 +2802,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
             </aside>
           )}
         </div>
-        {source?.mapping && (
+        {source?.mapping && view !== "embeddings" && (
           <section
             className={`query-dock ${queryOpen ? "" : "collapsed"} ${editorFullscreen ? "editor-fullscreen" : ""}`}
             style={queryOpen ? { height: queryHeight } : undefined}
@@ -3620,6 +3678,7 @@ function SettingsDialog({
   const [theme, setTheme] = useState(settings.theme),
     [limit, setLimit] = useState(String(settings.nodeLimit)),
     [distance, setDistance] = useState(String(settings.nodeDistance)),
+    [budget, setBudget] = useState(String(settings.embeddingBudgetMib)),
     [status, setStatus] = useState(""),
     [saving, setSaving] = useState(false);
   return (
@@ -3703,6 +3762,7 @@ function SettingsDialog({
               theme,
               nodeLimit: Number(limit),
               nodeDistance: Number(distance),
+              embeddingBudgetMib: Number(budget),
             });
             setStatus("Saved");
           } catch (error) {
@@ -3772,6 +3832,29 @@ function SettingsDialog({
         <p className="small muted settings-help">
           Gap between linked nodes in Force layout, which widens as more nodes
           are shown; fixed layouts use their own spacing.
+        </p>
+        <label className="field-label" htmlFor="embedding-budget">
+          Embedding memory (MiB)
+        </label>
+        <input
+          id="embedding-budget"
+          type="number"
+          min="64"
+          max="65536"
+          step="64"
+          required
+          aria-describedby="embedding-budget-help"
+          value={budget}
+          disabled={saving}
+          onChange={(event) => {
+            setBudget(event.target.value);
+            setStatus("");
+          }}
+        />
+        <p id="embedding-budget-help" className="small muted settings-help">
+          Default 512. The embedding viewer loads as many rows as fit; larger
+          tables are sampled evenly. 512 MiB holds about 175,000 768-dimension
+          vectors.
         </p>
         <div className="dialog-actions">
           <span role="status">{status}</span>

@@ -1,4 +1,5 @@
 //! Read-only Lance exploration shared by desktop and HTTP hosts.
+pub mod embedding;
 pub mod etl;
 pub mod expand;
 pub mod fixture;

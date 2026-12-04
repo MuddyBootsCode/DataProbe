@@ -384,20 +384,22 @@ async fn settings_persist_and_graph_limits_apply_to_real_lance_data() -> anyhow:
     let service = Service::new(root.clone(), config.clone())?;
     assert_eq!(
         service.dispatch(json!({"op":"settings"})).await?,
-        json!({"theme":"dark","nodeLimit":500,"nodeDistance":30})
+        json!({"theme":"dark","nodeLimit":500,"nodeDistance":30,"embeddingBudgetMib":512})
     );
     for settings in [
         json!({"theme":"light","nodeLimit":0}),
         json!({"theme":"light","nodeLimit":5001}),
         json!({"theme":"light","nodeLimit":1.5}),
         json!({"theme":"other","nodeLimit":500}),
+        json!({"theme":"light","embeddingBudgetMib":63}),
     ] {
         assert!(service
             .dispatch(json!({"op":"settings","settings":settings}))
             .await
             .is_err());
     }
-    let settings = json!({"theme":"light","nodeLimit":5000,"nodeDistance":30});
+    let settings =
+        json!({"theme":"light","nodeLimit":5000,"nodeDistance":30,"embeddingBudgetMib":1024});
     assert_eq!(
         service
             .dispatch(json!({"op":"settings","settings":settings}))
@@ -903,7 +905,7 @@ async fn projects_preserve_independent_workspaces_and_never_delete_sources() -> 
     assert_eq!(reopened["workspace"]["appearance"]["Person"], appearance);
     assert_eq!(
         reopened["workspace"]["settings"],
-        json!({"theme":"light","nodeLimit":2,"nodeDistance":30})
+        json!({"theme":"light","nodeLimit":2,"nodeDistance":30,"embeddingBudgetMib":512})
     );
     assert_eq!(reopened["workspace"]["layouts"]["schema"], "tree");
     assert_eq!(
@@ -1582,5 +1584,199 @@ async fn demo_endpoints_fit_one_node_table() -> anyhow::Result<()> {
             }
         }
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn embedding_view_projects_searches_and_groups_a_real_lance_table() -> anyhow::Result<()> {
+    use arrow::{
+        array::{
+            ArrayRef, FixedSizeListArray, Float32Array, RecordBatch, RecordBatchIterator,
+            StringArray,
+        },
+        datatypes::{DataType, Field, Schema},
+    };
+    use lance::dataset::{Dataset, WriteMode, WriteParams};
+    use std::sync::Arc;
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().canonicalize()?;
+    std::fs::create_dir(root.join("vectors"))?;
+    // Two clusters along different axes of an 8-dimension space; row 0 is null and is skipped.
+    let rows = 60;
+    let values: Vec<f32> = (0..rows)
+        .flat_map(|i| {
+            (0..8).map(move |d| {
+                if d == i % 2 {
+                    1.0 + i as f32 / 100.0
+                } else {
+                    (i * d) as f32 / 1000.0
+                }
+            })
+        })
+        .collect();
+    let item = Arc::new(Field::new("item", DataType::Float32, true));
+    let vectors = FixedSizeListArray::try_new(
+        item.clone(),
+        8,
+        Arc::new(Float32Array::from(values)),
+        Some((0..rows).map(|i| i != 0).collect()),
+    )?;
+    let schema = Arc::new(Schema::new(vec![
+        Field::new("title", DataType::Utf8, false),
+        Field::new("kind", DataType::Utf8, false),
+        Field::new("embedding", DataType::FixedSizeList(item, 8), true),
+    ]));
+    let batch = RecordBatch::try_new(
+        schema.clone(),
+        vec![
+            Arc::new(StringArray::from_iter_values(
+                (0..rows).map(|i| format!("Item {i}")),
+            )) as ArrayRef,
+            Arc::new(StringArray::from_iter_values((0..rows).map(|i| {
+                if i % 2 == 0 {
+                    "even"
+                } else {
+                    "odd"
+                }
+            }))),
+            Arc::new(vectors),
+        ],
+    )?;
+    Dataset::write(
+        RecordBatchIterator::new([Ok(batch)], schema),
+        root.join("vectors/items.lance").to_str().unwrap(),
+        Some(WriteParams {
+            mode: WriteMode::Create,
+            ..Default::default()
+        }),
+    )
+    .await?;
+    let service = Service::new(root.clone(), root.join("config"))?;
+    let opened = service
+        .dispatch(json!({"op":"open","path":root.join("vectors")}))
+        .await?;
+    let sid = opened["sessionId"].clone();
+    let target = json!({"sessionId":sid,"table":"items","column":"embedding"});
+    let with = |extra: serde_json::Value| {
+        let mut request = target.clone();
+        request
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        request
+    };
+    assert!(service
+        .dispatch(json!({"op":"embedding-open","sessionId":sid,"table":"items","column":"title","requestId":"r0"}))
+        .await
+        .unwrap_err()
+        .to_string()
+        .contains("not an embedding column"));
+    let summary = service
+        .dispatch(with(json!({"op":"embedding-open","requestId":"r1"})))
+        .await?;
+    assert_eq!(
+        (
+            summary["loaded"].clone(),
+            summary["skipped"].clone(),
+            summary["sampled"].clone()
+        ),
+        (json!(59), json!(1), json!(false))
+    );
+    assert_eq!(summary["dimension"], 8);
+    assert_eq!(summary["points"]["name"][0], "Item 1");
+    assert_eq!(summary["colourBy"], "kind");
+    assert!(summary["explained"][0].as_f64().unwrap() > 0.5, "{summary}");
+
+    let row = service
+        .dispatch(with(json!({"op":"embedding-nearest","i":0,"k":3})))
+        .await?;
+    let nearest = row["nearest"].as_array().unwrap();
+    assert_eq!(nearest.len(), 3);
+    // Item 1 is odd: its nearest neighbours are odd too.
+    assert!(
+        nearest.iter().all(|n| n["name"]
+            .as_str()
+            .unwrap()
+            .trim_start_matches("Item ")
+            .parse::<u32>()
+            .unwrap()
+            % 2
+            == 1),
+        "{row}"
+    );
+
+    let groups = service
+        .dispatch(with(json!({"op":"embedding-groups","colourBy":"kind"})))
+        .await?;
+    assert_eq!(groups["values"], json!(["odd", "even"]));
+    assert_eq!(groups["counts"], json!([30, 29]));
+    assert_eq!(groups["distinct"], 2);
+    assert_eq!(groups["ranks"][0], 0);
+    // Every title is distinct: all are ranked for colouring, but the legend lists only the commonest.
+    let titles = service
+        .dispatch(with(json!({"op":"embedding-groups","colourBy":"title"})))
+        .await?;
+    assert_eq!(titles["values"].as_array().unwrap().len(), 12);
+    assert_eq!(titles["distinct"], 59);
+    assert!(titles["ranks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r.as_u64() >= Some(12)));
+
+    // Nothing persists: closing the source drops the space.
+    service.dispatch(json!({"op":"close"})).await?;
+    assert!(service
+        .dispatch(with(json!({"op":"embedding-nearest","i":0,"k":3})))
+        .await
+        .is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn demo_people_embeddings_cluster_by_research_area() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().canonicalize()?;
+    fixture::generate(&root.join("demo")).await?;
+    let service = Service::new(root.clone(), root.join("config"))?;
+    let opened = service
+        .dispatch(json!({"op":"open","path":root.join("demo")}))
+        .await?;
+    let target = json!({"sessionId":opened["sessionId"],"table":"people","column":"embedding"});
+    let with = |extra: serde_json::Value| {
+        let mut request = target.clone();
+        request
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        request
+    };
+    let summary = service
+        .dispatch(with(json!({"op":"embedding-open","requestId":"demo"})))
+        .await?;
+    assert_eq!(
+        (summary["loaded"].clone(), summary["dimension"].clone()),
+        (json!(24), json!(16))
+    );
+    assert_eq!(summary["colourBy"], "affiliation");
+    // Row i is in area i % 3: Ada Lovelace's seven nearest people share her area.
+    let row = service
+        .dispatch(with(json!({"op":"embedding-nearest","i":0,"k":7})))
+        .await?;
+    assert!(
+        row["nearest"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|n| n["row"].as_u64().unwrap() % 3 == 0),
+        "{row}"
+    );
+    let groups = service
+        .dispatch(with(
+            json!({"op":"embedding-groups","colourBy":"affiliation"}),
+        ))
+        .await?;
+    assert_eq!(groups["counts"], json!([8, 8, 8]));
+    assert_eq!(groups["distinct"], 3);
     Ok(())
 }

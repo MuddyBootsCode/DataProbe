@@ -321,6 +321,31 @@ Selection is additive; aggregated group connections select their original
 relationships. A normal click on the stage clears selection, closes the menu and
 collapses expanded groups. No action in this section deletes database data.
 
+## View vector embeddings
+
+**Embeddings** in the sidebar shows a table's embedding column: a fixed-size
+list of at least eight floats, such as `FixedSizeList(768 x Float32)` or a
+10,000-dimension hypervector. Its badge counts the columns found. With none,
+the page says what to add; after adding a column to a table, choose
+**Refresh source** on the Schema page. It places the
+vectors on their first three principal components, in **2D** or **3D**. Choose
+which embedding column to show with **Column**; it is greyed out while there is
+only one.
+In the demo, `people.embedding` holds 16 floats per person that cluster by
+research area, so **Colour by** `affiliation` shows three groups.
+
+- **Colour by** picks a column, and every value of it gets a colour. There are
+  eight colours, so past the eighth value they repeat. The legend lists the 12
+  commonest values with their counts, then how many more there are.
+- Click a point to list its nearest rows by cosine similarity of the full
+  vectors, and set how many with **K** (1–100). For a mapped node table,
+  **Properties** opens the node in the inspector and **Show in graph** adds it
+  to the graph.
+- The projection is held in memory only and is never saved. **Settings →
+  Embedding memory** (default 512 MiB) bounds how many vectors are loaded.
+  Larger tables are sampled evenly, and neighbours are searched among the
+  loaded rows. At most 25,000 points are drawn at once.
+
 ## Grouping and virtual properties
 
 Open **Tools → Grouping & virtual properties**. Choose a mapped node type,

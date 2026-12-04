@@ -159,6 +159,8 @@ export interface Settings {
   theme: "light" | "dark";
   nodeLimit: number;
   nodeDistance: number;
+  /** MiB of vectors the embedding viewer may hold in memory. */
+  embeddingBudgetMib: number;
 }
 export interface Source {
   sessionId: string;

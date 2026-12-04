@@ -66,7 +66,12 @@ function transport(prepare: Promise<unknown>) {
   const rpc = vi.fn(async (request: Record<string, unknown>) => {
     switch (request.op) {
       case "settings":
-        return { theme: "dark", nodeLimit: 500, nodeDistance: 30 };
+        return {
+          theme: "dark",
+          nodeLimit: 500,
+          nodeDistance: 30,
+          embeddingBudgetMib: 512,
+        };
       case "sources":
         return {
           root: "/data",

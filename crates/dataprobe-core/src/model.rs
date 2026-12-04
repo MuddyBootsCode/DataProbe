@@ -170,6 +170,8 @@ pub struct Settings {
     pub theme: String,
     pub node_limit: usize,
     pub node_distance: usize,
+    /// Memory for one embedding space's vectors, in MiB; bounds how many rows the viewer loads.
+    pub embedding_budget_mib: usize,
 }
 
 impl Default for Settings {
@@ -178,6 +180,7 @@ impl Default for Settings {
             theme: "dark".into(),
             node_limit: 500,
             node_distance: 30,
+            embedding_budget_mib: 512,
         }
     }
 }

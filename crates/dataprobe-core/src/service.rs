@@ -18,6 +18,8 @@ struct Session {
     result: Option<QueryResult>,
     validation: Option<(String, Mapping, crate::discovery::AcceptedReview)>,
     review_ready: bool,
+    /// The embedding viewer's space: in memory only, dropped with the session.
+    embedding: Option<Arc<crate::embedding::Space>>,
 }
 
 impl Session {
@@ -442,6 +444,7 @@ impl Service {
                     result: None,
                     validation: None,
                     review_ready: false,
+                    embedding: None,
                 });
                 Ok(json!(opened))
             }
@@ -507,6 +510,7 @@ impl Service {
                     result: None,
                     validation: None,
                     review_ready: false,
+                    embedding: None,
                 });
                 Ok(json!(opened))
             }
@@ -647,6 +651,7 @@ impl Service {
                     result: None,
                     validation: None,
                     review_ready: false,
+                    embedding: None,
                 });
                 Ok(json!(opened))
             }
@@ -675,6 +680,7 @@ impl Service {
                     result: None,
                     validation: None,
                     review_ready: false,
+                    embedding: None,
                 });
                 Ok(json!(opened))
             }
@@ -837,6 +843,7 @@ impl Service {
                     result: None,
                     validation: None,
                     review_ready: false,
+                    embedding: None,
                 });
                 Ok(json!(opened))
             }
@@ -857,6 +864,33 @@ impl Service {
                 Ok(Value::Null)
             }
             "query" => self.run_query(&request).await,
+            "embedding-open" => self.open_embedding(&request).await,
+            "embedding-nearest" | "embedding-groups" => {
+                let space = {
+                    let guard = self.session.lock().await;
+                    let session = guard.as_ref().context("Open a source first")?;
+                    ensure!(
+                        request["sessionId"].as_str() == Some(&session.source.session_id),
+                        "Source session changed; reopen this view"
+                    );
+                    session
+                        .embedding
+                        .clone()
+                        .filter(|s| {
+                            request["table"].as_str() == Some(&s.table)
+                                && request["column"].as_str() == Some(&s.column)
+                        })
+                        .context("This embedding view was closed; open it again")?
+                };
+                if op == "embedding-nearest" {
+                    let row = request["i"].as_u64().context("Missing row")? as usize;
+                    let k = request["k"].as_u64().unwrap_or(10) as usize;
+                    space.nearest(row, k)
+                } else {
+                    let column = request["colourBy"].as_str().context("Missing column")?;
+                    space.groups(column).await
+                }
+            }
             // The session lock is released while the engine reads, so other requests proceed.
             "sample" | "inspect" => {
                 let (source, cell) = {
@@ -1152,6 +1186,61 @@ impl Service {
             s.result = Some(result);
         }
         Ok(json!(first))
+    }
+
+    /// Reads and projects one embedding column, replacing the session's previous space. Cancellable
+    /// through `cancel` with its request ID; the space is never written anywhere.
+    async fn open_embedding(&self, request: &Value) -> Result<Value> {
+        let source = {
+            let mut guard = self.session.lock().await;
+            let session = guard.as_mut().context("Open a source first")?;
+            ensure!(
+                request["sessionId"].as_str() == Some(&session.source.session_id),
+                "Source session changed; reopen this view"
+            );
+            session.embedding = None; // free the old space before reading the next
+            session.source.clone()
+        };
+        let id = request["requestId"]
+            .as_str()
+            .context("Missing request ID")?
+            .to_string();
+        let table = request["table"]
+            .as_str()
+            .context("Missing table")?
+            .to_string();
+        let column = request["column"]
+            .as_str()
+            .context("Missing column")?
+            .to_string();
+        let budget = self.source_settings(&source)?.embedding_budget_mib;
+        let notify = Arc::new(Notify::new());
+        self.active.lock().await.insert(id.clone(), notify.clone());
+        let reading = source.clone();
+        // shortcut: Cancel drops the read at its next await; a projection already running finishes first.
+        let task = query_runtime()
+            .spawn(async move { crate::embedding::open(&reading, &table, &column, budget).await });
+        let abort = task.abort_handle();
+        let result = tokio::select! {
+            _ = notify.notified() => {
+                abort.abort();
+                Err(anyhow::anyhow!("Embedding view cancelled"))
+            }
+            result = task => result.unwrap_or_else(|e| Err(anyhow::anyhow!("Embedding projection failed: {e}"))),
+        };
+        self.active.lock().await.remove(&id);
+        let space = Arc::new(result?);
+        let summary = space.summary();
+        let mut guard = self.session.lock().await;
+        let session = guard
+            .as_mut()
+            .context("Source closed while the embeddings were read")?;
+        ensure!(
+            session.source.session_id == source.session_id,
+            "Source changed while the embeddings were read"
+        );
+        session.embedding = Some(space);
+        Ok(summary)
     }
 
     async fn review_operation(&self, op: &str, request: &Value) -> Result<Value> {
@@ -1459,6 +1548,10 @@ fn validate_settings(settings: &Settings) -> Result<()> {
     ensure!(
         (30..=300).contains(&settings.node_distance),
         "Node distance must be between 30 and 300"
+    );
+    ensure!(
+        (64..=65536).contains(&settings.embedding_budget_mib),
+        "Embedding memory must be between 64 MiB and 64 GiB"
     );
     Ok(())
 }

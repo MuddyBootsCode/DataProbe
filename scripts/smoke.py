@@ -70,7 +70,7 @@ def main():
             saved_style['id'] = str(uuid.uuid4())
             saved_style['name'] = 'HDC Labs'
             assert rpc({'op': 'graph-style-save', 'style': saved_style})[0] == 400
-            assert rpc({'op': 'settings'})[1] == {'theme': 'dark', 'nodeLimit': 500, 'nodeDistance': 30}
+            assert rpc({'op': 'settings'})[1] == {'theme': 'dark', 'nodeLimit': 500, 'nodeDistance': 30, 'embeddingBudgetMib': 512}
             assert rpc({'op': 'settings', 'settings': {'theme': 'light', 'nodeLimit': 5001}})[0] == 400
             assert rpc({'op': 'open', 'path': str(root)})[0] == 400
             status, source = rpc({'op': 'open', 'path': str(root / 'data/demo')})
@@ -173,7 +173,7 @@ def main():
             assert rpc({'op': 'close'})[0] == 200
             status, project = rpc({'op': 'project-open', 'id': project_id})
             assert status == 200 and project['project']['name'] == 'Renamed project', project
-            assert project['workspace']['settings'] == {'theme': 'dark', 'nodeLimit': 4, 'nodeDistance': 30}
+            assert project['workspace']['settings'] == {'theme': 'dark', 'nodeLimit': 4, 'nodeDistance': 30, 'embeddingBudgetMib': 512}
             assert project['workspace']['query'] == 'RETURN 42' and project['workspace']['layouts']['schema'] == 'tree'
             assert project['workspace']['savedQueries'][0]['name'] == 'Exact person'
             sid = project['sessionId']
