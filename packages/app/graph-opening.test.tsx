@@ -30,6 +30,15 @@ const source: Source = {
         { name: "id", dataType: "Int64", nullable: false, children: [] },
       ],
     },
+    {
+      name: "notes",
+      path: "/data/demo/notes.lance",
+      rows: 5,
+      version: 3,
+      fields: [
+        { name: "text", dataType: "Utf8", nullable: true, children: [] },
+      ],
+    },
   ],
   mapping: {
     version: 1,
@@ -247,6 +256,32 @@ it("shows the schema views only for a validated mapping", async () => {
   await act(async () => button("Tables").click());
   expect(container.querySelector('[data-table="people"]')).not.toBeNull();
   expect(localStorage.getItem("dataprobe:schema-view")).toBe("tables");
+});
+
+it("lists tables by their graph role, and counts every table on Schema", async () => {
+  const { provider } = transport(
+    Promise.resolve({
+      mapping: source.mapping,
+      findings: [],
+      validationId: "clean",
+    }),
+  );
+  await open(provider);
+  const sidebar = container.querySelector(".sidebar")!.textContent!;
+  expect(sidebar).not.toContain("NODE TYPES");
+  expect(sidebar.indexOf("Nodes")).toBeLessThan(
+    sidebar.indexOf("people · Person"),
+  );
+  expect(sidebar.indexOf("people · Person")).toBeLessThan(
+    sidebar.indexOf("Unmapped"),
+  );
+  expect(sidebar.indexOf("Unmapped")).toBeLessThan(sidebar.indexOf("notes"));
+  expect(
+    container.querySelector('[aria-label="Schema"]')!.textContent,
+  ).toContain("2");
+  // A mapped row opens its type, with the table's version and rows.
+  await act(async () => button("people · Person2").click());
+  expect(container.textContent).toContain("Table version 1 · 2 rows");
 });
 
 it("asks for a review instead of drawing an unvalidated schema", async () => {

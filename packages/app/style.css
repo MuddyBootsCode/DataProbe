@@ -316,8 +316,7 @@ small {
 .sidebar-section {
   padding-top: 23px;
 }
-.table-nav,
-.type-nav {
+.table-nav {
   width: 100%;
   background: none;
   border: 0;
@@ -334,6 +333,8 @@ small {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
 }
 .table-nav small {
   margin-left: auto;
@@ -343,21 +344,15 @@ small {
 .table-nav.selected {
   background: var(--hover);
 }
-.type-nav svg {
-  width: 14px;
+.table-nav em {
+  font-style: normal;
+  color: var(--text);
 }
-.type-nav .reveal-arrow {
-  margin-left: auto;
+.table-group {
+  padding: 10px 12px 2px;
   color: var(--muted);
-  font-size: 11px;
-  opacity: 0;
-}
-.type-nav:hover .reveal-arrow {
-  opacity: 1;
-}
-.type-search {
-  width: 100%;
-  margin-bottom: 6px;
+  font-size: 10px;
+  letter-spacing: 0.4px;
 }
 .section-toggle {
   background: none;

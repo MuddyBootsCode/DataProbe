@@ -1,5 +1,5 @@
 import { GraphReview, type ReviewDraft } from "./GraphReview";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   faArrowRight,
@@ -252,12 +252,10 @@ export function ProbeApp({ provider }: { provider: Provider }) {
     [error, setError] = useState<ShownError>(""),
     [queryMark, setQueryMark] = useState<QueryMark | null>(null),
     [saveStatus, setSaveStatus] = useState("");
-  const [typeFilter, setTypeFilter] = useState(""),
-    [drafts, setDrafts] = useState<Record<string, Appearance>>({});
+  const [drafts, setDrafts] = useState<Record<string, Appearance>>({});
   const [tablesOpen, setTablesOpen] = useStoredFlag(
       "probe:sidebar-tables-open",
     ),
-    [typesOpen, setTypesOpen] = useStoredFlag("probe:sidebar-types-open"),
     [caseSort, setCaseSort] = useStoredFlag("probe:sidebar-case-sort");
   const [hiddenTypes, setHiddenTypes] = useState<string[]>([]);
   const [expandedGroups, setExpandedGroups] = useState<string[]>([]),
@@ -1601,19 +1599,28 @@ export function ProbeApp({ provider }: { provider: Provider }) {
         s.name.startsWith("Interaction demo"),
     ) || sources?.sources.find((s) => s.name === "demo");
   const researchDemo = sources?.sources.find((s) => s.name === "demo");
-  const allTypes = [...(source?.mapping?.nodes ?? [])].sort((a, b) =>
-    a.label.localeCompare(b.label),
-  );
-  // The filter box shows only above 6 types, so a leftover filter must not hide types.
-  const matchingTypes =
-    allTypes.length > 6
-      ? allTypes.filter((n) =>
-          n.label.toLowerCase().includes(typeFilter.toLowerCase()),
-        )
-      : allTypes;
-  const nodeTypes = typesOpen ? matchingTypes : allTypes.slice(0, 3);
   const sourceTables = source ? (source.publishedTables ?? source.tables) : [];
-  const sortedTables = caseSort ? sortByCase(sourceTables) : sourceTables;
+  /** A table's role in the mapping: the node or relationship type it holds, or unmapped. */
+  const tableRole = (name: string) => {
+    const node = source?.mapping?.nodes.find((n) => n.table === name);
+    if (node)
+      return { group: "Nodes", kind: "type" as const, label: node.label };
+    const edge = source?.mapping?.edges.find((e) => e.table === name);
+    if (edge)
+      return {
+        group: "Relationships",
+        kind: "relationship" as const,
+        label: edge.label,
+      };
+    return { group: "Unmapped", kind: null, label: null };
+  };
+  const caseSorted = caseSort ? sortByCase(sourceTables) : sourceTables;
+  // With a mapping, the list is grouped by role; within a group it keeps the chosen sort.
+  const sortedTables = source?.mapping
+    ? ["Nodes", "Relationships", "Unmapped"].flatMap((group) =>
+        caseSorted.filter((t) => tableRole(t.name).group === group),
+      )
+    : caseSorted;
   // Folded, the list still shows the selected table so its highlight is not lost.
   const sidebarTables = tablesOpen
     ? sortedTables
@@ -1848,7 +1855,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
           >
             <FontAwesomeIcon icon={faDiagramProject} />
             <span className="nav-text">Schema</span>
-            {source?.mapping && <span>{source.mapping.nodes.length}</span>}
+            {source && <span>{sourceTables.length}</span>}
           </button>
           {source && (
             <button
@@ -1915,27 +1922,64 @@ export function ProbeApp({ provider }: { provider: Provider }) {
                   a–z · A–Z
                 </button>
               </div>
-              {sidebarTables.map((table, i) => (
-                <button
-                  className={`table-nav ${selectedTable === table.name ? "selected" : ""} ${
-                    caseSort &&
-                    i > 0 &&
-                    isCapitalised(table.name) &&
-                    !isCapitalised(sidebarTables[i - 1].name)
-                      ? "group-start"
-                      : ""
-                  }`}
-                  key={table.name}
-                  onClick={() => {
-                    setSelection({ kind: "table", table });
-                    setInspector(true);
-                  }}
-                >
-                  <FontAwesomeIcon icon={faTable} />
-                  <span>{table.name}</span>
-                  <small>{table.rows?.toLocaleString() ?? "—"}</small>
-                </button>
-              ))}
+              {sidebarTables.map((table, i) => {
+                const role = tableRole(table.name);
+                const style =
+                  role.kind === "type"
+                    ? typeStyle(effective!, role.label)
+                    : null;
+                return (
+                  <Fragment key={table.name}>
+                    {source.mapping &&
+                      (i === 0 ||
+                        tableRole(sidebarTables[i - 1].name).group !==
+                          role.group) && (
+                        <div className="table-group">{role.group}</div>
+                      )}
+                    <button
+                      className={`table-nav ${selectedTable === table.name ? "selected" : ""} ${
+                        caseSort &&
+                        !source.mapping &&
+                        i > 0 &&
+                        isCapitalised(table.name) &&
+                        !isCapitalised(sidebarTables[i - 1].name)
+                          ? "group-start"
+                          : ""
+                      }`}
+                      onClick={() => {
+                        setSelection(
+                          role.kind
+                            ? { kind: role.kind, label: role.label }
+                            : { kind: "table", table },
+                        );
+                        setInspector(true);
+                      }}
+                    >
+                      <FontAwesomeIcon
+                        icon={
+                          style
+                            ? iconFor(style.icon)
+                            : role.kind === "relationship"
+                              ? faArrowRight
+                              : faTable
+                        }
+                        style={style ? { color: style.color } : undefined}
+                      />
+                      <span
+                        title={
+                          role.label
+                            ? `${table.name} · ${role.label}`
+                            : table.name
+                        }
+                      >
+                        {table.name}
+                        {role.label && <em> · {role.label}</em>}
+                      </span>
+                      <small>{table.rows?.toLocaleString() ?? "—"}</small>
+                    </button>
+                  </Fragment>
+                );
+              })}
               {sidebarTables.length < sortedTables.length && (
                 <button
                   className="table-nav more-nav"
@@ -1945,66 +1989,6 @@ export function ProbeApp({ provider }: { provider: Provider }) {
                 </button>
               )}
             </div>
-            {source.mapping && (
-              <div className="sidebar-section types-section">
-                <div className="sidebar-label">
-                  <button
-                    className="section-toggle"
-                    aria-expanded={typesOpen}
-                    onClick={() => {
-                      setTypesOpen(!typesOpen);
-                      setTypeFilter("");
-                    }}
-                  >
-                    <FontAwesomeIcon
-                      icon={typesOpen ? faChevronDown : faChevronRight}
-                    />
-                    NODE TYPES <span>{allTypes.length}</span>
-                  </button>
-                </div>
-                {typesOpen && allTypes.length > 6 && (
-                  <input
-                    className="type-search"
-                    aria-label="Filter node types"
-                    placeholder="Find type…"
-                    value={typeFilter}
-                    onChange={(e) => setTypeFilter(e.target.value)}
-                  />
-                )}{" "}
-                {nodeTypes.map((n) => {
-                  const style = typeStyle(effective!, n.label);
-                  return (
-                    <button
-                      key={n.label}
-                      className="type-nav"
-                      onClick={() => {
-                        setView("schema");
-                        setSelection({ kind: "type", label: n.label });
-                        setInspector(true);
-                      }}
-                    >
-                      <FontAwesomeIcon
-                        icon={iconFor(style.icon)}
-                        style={{ color: style.color }}
-                      />
-                      {n.label}
-                      <FontAwesomeIcon
-                        className="reveal-arrow"
-                        icon={faChevronRight}
-                      />
-                    </button>
-                  );
-                })}
-                {!typesOpen && allTypes.length > 3 && (
-                  <button
-                    className="type-nav more-nav"
-                    onClick={() => setTypesOpen(true)}
-                  >
-                    … {allTypes.length - 3} more
-                  </button>
-                )}
-              </div>
-            )}
           </>
         )}
         <div className="sidebar-bottom" />
@@ -4192,6 +4176,10 @@ function RelationshipInspector({
       <p className="small muted">
         Endpoints: {edge.source} → {edge.target}
       </p>
+      <p className="small muted">
+        Table version {table.version} ·{" "}
+        {table.rows?.toLocaleString() ?? "Unknown"} rows
+      </p>
       {!edge.key && (
         <p className="small muted">
           Only endpoint columns apply to the grouped relationship. Inspect its
@@ -4253,6 +4241,10 @@ function TypeInspector({
           </p>
         </div>
       </div>
+      <p className="small muted">
+        Table version {table.version} ·{" "}
+        {table.rows?.toLocaleString() ?? "Unknown"} rows
+      </p>
       <details open className="inspector-section">
         <summary>
           Properties <span>{table.fields.length}</span>

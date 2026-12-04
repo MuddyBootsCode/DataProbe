@@ -87,13 +87,17 @@ independent mappings. This example expects `people.lance` and `knows.lance`:
 {
   "version": 1,
   "nodes": [
-    {"label": "Person", "table": "people", "key": "id", "display": "name"}
+    { "label": "Person", "table": "people", "key": "id", "display": "name" }
   ],
   "edges": [
     {
-      "label": "KNOWS", "table": "knows", "key": "edge_id",
-      "source": "src", "target": "dst",
-      "sourceType": "Person", "targetType": "Person"
+      "label": "KNOWS",
+      "table": "knows",
+      "key": "edge_id",
+      "source": "src",
+      "target": "dst",
+      "sourceType": "Person",
+      "targetType": "Person"
     }
   ]
 }
@@ -231,12 +235,16 @@ select a node or relationship to open its property inspector. **Explore as table
 and result Nodes/Relationships tabs support keyboard selection. Select a query
 row's number to inspect all fields. **Back to graph** restores the graph view.
 
-The sidebar's **Tables** and **Node types** sections show their first three entries;
-select the section name or **… N more** to show them all. Node types are listed
-A–Z, with **Find type…** above more than six. **a–z · A–Z** next to Tables lists
-lowercase table names first, then capitalised ones, A–Z within each, which separates
-node tables from relationship tables when a dataset follows that naming convention.
-The browser remembers which sections are open and whether the sort is on.
+The sidebar's **Tables** list shows its first three entries; select **Tables** or
+**… N more** to show them all. Once the dataset has a graph mapping, tables are
+grouped under **Nodes**, **Relationships** and **Unmapped**, and a mapped row reads
+`table · Label` with its type's icon. Selecting a mapped row opens that node or
+relationship type in the inspector, with the table's version and row count;
+selecting an unmapped row opens the table itself. Without a mapping the list is
+one flat group. **a–z · A–Z** next to Tables lists lowercase table names first,
+then capitalised ones, A–Z within each (within each role group when there is a
+mapping). The **Schema** badge counts every table in the dataset, mapped or not.
+The browser remembers whether the list is open and whether the sort is on.
 
 **Clear stage** empties the displayed graph and its filters while keeping the
 dataset, query text and query results. **Undo view** restores the cleared view.
@@ -470,20 +478,20 @@ Open **Settings → Keyboard shortcuts** for the in-app reference.
 
 The editor must have focus. **Mod** means Command on macOS and Ctrl elsewhere.
 
-| Shortcut | Action |
-| --- | --- |
-| Tab | Accept the highlighted completion; otherwise move focus normally |
-| Mod+Enter | Run query |
-| Mod+S | Open the saved-query authoring dialog |
-| Mod+E | Toggle the editor's expanded workspace view |
-| Mod+R | Search local query history |
-| Alt+Shift+F; Ctrl+Shift+F on Windows/Linux | Format query |
-| Mod+D | Select the next matching word |
-| Alt+Up / Down | Move a line |
-| Mod+Shift+K | Delete a line |
-| Mod+F | Open editor search/replace |
-| Alt+drag | Rectangular editor selection |
-| Escape | Close an open graph action menu |
+| Shortcut                                   | Action                                                           |
+| ------------------------------------------ | ---------------------------------------------------------------- |
+| Tab                                        | Accept the highlighted completion; otherwise move focus normally |
+| Mod+Enter                                  | Run query                                                        |
+| Mod+S                                      | Open the saved-query authoring dialog                            |
+| Mod+E                                      | Toggle the editor's expanded workspace view                      |
+| Mod+R                                      | Search local query history                                       |
+| Alt+Shift+F; Ctrl+Shift+F on Windows/Linux | Format query                                                     |
+| Mod+D                                      | Select the next matching word                                    |
+| Alt+Up / Down                              | Move a line                                                      |
+| Mod+Shift+K                                | Delete a line                                                    |
+| Mod+F                                      | Open editor search/replace                                       |
+| Alt+drag                                   | Rectangular editor selection                                     |
+| Escape                                     | Close an open graph action menu                                  |
 
 ## Discover and link a Bind project
 
@@ -515,11 +523,11 @@ Bind's Schema tab and publish again.
 
 Default registry locations are:
 
-| Platform | Directory |
-|---|---|
-| macOS | `~/Library/Application Support/HDC Labs/Ingest/instances/` |
-| Linux | `${XDG_DATA_HOME:-~/.local/share}/hdclabs/ingest/instances/` |
-| Windows | `%LOCALAPPDATA%\HDC Labs\Ingest\instances\` |
+| Platform | Directory                                                    |
+| -------- | ------------------------------------------------------------ |
+| macOS    | `~/Library/Application Support/HDC Labs/Ingest/instances/`   |
+| Linux    | `${XDG_DATA_HOME:-~/.local/share}/hdclabs/ingest/instances/` |
+| Windows  | `%LOCALAPPDATA%\HDC Labs\Ingest\instances\`                  |
 
 For a custom location, copy the directory from Bind Settings. On desktop choose
 **Choose registry directory…**; either host also accepts an absolute host path
@@ -560,16 +568,16 @@ Back up source data separately from the workspace. See
 project storage. `PROBE_CONFIG` overrides that location; point both local
 hosts at the same directory to share projects and preferences.
 
-| Symptom | Action |
-|---|---|
-| Source path rejected | Select an existing supported source under the configured host data root. |
-| Tables appear but no graph | Import/edit and validate a graph mapping in Schema. |
-| Source is too large | Use a prepared smaller dataset or a linked Bind publication with a bounded sample. |
-| Query fails or times out | Inspect the visible error, add filters/limits and check supported query shapes. Multiple UNWIND clauses are rejected. |
-| Graph has fewer nodes than expected | Check the sample/scope label and node limit; re-sample or rerun after raising the limit. |
-| Bind is absent or offline | Check its backend and registry directory, then Discover / Refresh. A cached linked publication can still open offline. |
-| New data is not visible | Reopen a standalone source or explicitly refresh a linked publication. |
-| Old UI remains after an update | Quit completely and reopen the intended installed app or development shortcut. |
+| Symptom                             | Action                                                                                                                 |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Source path rejected                | Select an existing supported source under the configured host data root.                                               |
+| Tables appear but no graph          | Import/edit and validate a graph mapping in Schema.                                                                    |
+| Source is too large                 | Use a prepared smaller dataset or a linked Bind publication with a bounded sample.                                     |
+| Query fails or times out            | Inspect the visible error, add filters/limits and check supported query shapes. Multiple UNWIND clauses are rejected.  |
+| Graph has fewer nodes than expected | Check the sample/scope label and node limit; re-sample or rerun after raising the limit.                               |
+| Bind is absent or offline           | Check its backend and registry directory, then Discover / Refresh. A cached linked publication can still open offline. |
+| New data is not visible             | Reopen a standalone source or explicitly refresh a linked publication.                                                 |
+| Old UI remains after an update      | Quit completely and reopen the intended installed app or development shortcut.                                         |
 
 Source data stays read-only throughout these actions. Platform and qualification
 limits are recorded in the [installation and qualification records](docs/installation.md).
