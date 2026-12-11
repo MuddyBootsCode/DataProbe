@@ -5,6 +5,8 @@ export interface CanvasAction {
   label: string;
   symbol: string;
   disabled?: boolean;
+  /** Why the item is unavailable, shown as its tooltip and read with its name. */
+  hint?: string;
   run: () => void;
 }
 /** A hollow action ring leaves the clicked node visible; text and keyboard access mirror pointer actions. */
@@ -51,7 +53,7 @@ export function NodeActions({
       document.removeEventListener("keydown", key);
     };
   }, []);
-  const all = [
+  const all: CanvasAction[] = [
     ...actions,
     {
       id: "queries",
@@ -123,7 +125,7 @@ export function NodeActions({
               <g
                 key={a.id}
                 role="menuitem"
-                aria-label={a.label}
+                aria-label={a.hint ? `${a.label}: ${a.hint}` : a.label}
                 aria-disabled={!!a.disabled}
                 tabIndex={a.disabled ? -1 : 0}
                 onClick={() => !a.disabled && a.run()}
@@ -145,7 +147,7 @@ export function NodeActions({
                 <text x={Math.cos(mid) * 73} y={Math.sin(mid) * 73 + 12}>
                   {a.label}
                 </text>
-                <title>{a.label}</title>
+                <title>{a.hint || a.label}</title>
               </g>
             );
           })}

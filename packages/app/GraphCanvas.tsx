@@ -133,6 +133,8 @@ export function GraphCanvas({
   onToggleGroup,
   onSavedQuery,
   savedQueries = [],
+  onFindPath,
+  route,
 }: {
   graph: Graph;
   source: Source;
@@ -160,6 +162,10 @@ export function GraphCanvas({
   onToggleGroup?: (id: string) => void;
   onSavedQuery?: (query: SavedQuery, entity?: Entity) => void;
   savedQueries?: SavedQuery[];
+  /** Ring node first, then the other selected node. */
+  onFindPath?: (ids: [string, string]) => void;
+  /** Node and relationship IDs on a found route; everything else is dimmed. */
+  route?: string[];
   onPositionsChange?: (
     positions: Record<string, { x: number; y: number }>,
   ) => void;
@@ -495,6 +501,27 @@ export function GraphCanvas({
   const hideIds = menu?.node
     ? contextSelection(menu.node.group?.members || [menu.node.id], selectedIds)
     : [];
+  const pathOther =
+    menu?.node && !menu.node.group && hideIds.length === 2
+      ? hideIds.find((id) => id !== menu.node!.id)
+      : undefined;
+  const pathPair: [string, string] | null =
+    menu?.node &&
+    pathOther &&
+    hideIds.includes(menu.node.id) &&
+    graph.nodes.some((n) => n.id === pathOther)
+      ? [menu.node.id, pathOther]
+      : null;
+  const routeSet = useMemo(
+    () => (route?.length ? new Set(route) : null),
+    [route],
+  );
+  /** Off the highlighted route, counting a group or bundled edge by its members. */
+  function offRoute(id: string, members?: string[]) {
+    return (
+      !!routeSet && !routeSet.has(id) && !members?.some((m) => routeSet.has(m))
+    );
+  }
   function startBox(event: React.PointerEvent<HTMLDivElement>) {
     if (
       schema ||
@@ -583,6 +610,10 @@ export function GraphCanvas({
     onMultiSelect?.([...ids]);
   }
   function relationshipColor(l: Link) {
+    if (routeSet)
+      return offRoute(l.entity.id, (l.entity as ViewEntity).memberEdges)
+        ? colors.link + "33"
+        : colors.selected;
     return selected === l.entity.id ||
       selectedIds.includes(l.entity.id) ||
       (l.entity as ViewEntity).memberEdges?.some((id) =>
@@ -634,6 +665,8 @@ export function GraphCanvas({
           }
           linkColor={relationshipColor}
           linkWidth={(l) =>
+            (routeSet &&
+              !offRoute(l.entity.id, (l.entity as ViewEntity).memberEdges)) ||
             selected === l.entity.id ||
             selectedIds.includes(l.entity.id) ||
             (l.entity as ViewEntity).memberEdges?.some((id) =>
@@ -779,8 +812,10 @@ export function GraphCanvas({
             const style = typeStyle(styleRef.current, n.label);
             const x = n.x ?? 0,
               y = n.y ?? 0,
-              r = nodeRadius(n);
+              r = nodeRadius(n),
+              dim = offRoute(n.id, n.group?.members);
             ctx.save();
+            if (dim) ctx.globalAlpha = 0.2;
             ctx.beginPath();
             ctx.arc(x, y, r, 0, Math.PI * 2);
             ctx.fillStyle = n.group?.expanded
@@ -830,6 +865,7 @@ export function GraphCanvas({
               (!schema && data.nodes.length < 60)
             ) {
               ctx.save();
+              if (dim) ctx.globalAlpha = 0.2;
               ctx.font = `${Math.max(3, 12 / scale)}px "Source Sans 3 Variable", system-ui`;
               ctx.textAlign = "center";
               ctx.fillStyle = selected === n.id ? colors.selected : colors.text;
@@ -915,6 +951,8 @@ export function GraphCanvas({
               ctx.restore();
             }
             if (!schema && scale < 0.85) return;
+            if (offRoute(l.entity.id, (l.entity as ViewEntity).memberEdges))
+              return;
             const midpoint = linkMidpoint(
               { x: a.x, y: a.y ?? 0 },
               { x: b.x, y: b.y ?? 0 },
@@ -1004,6 +1042,23 @@ export function GraphCanvas({
                       setMenu(null);
                     },
                   },
+                  ...(onFindPath
+                    ? [
+                        {
+                          id: "path",
+                          label: "Find path",
+                          symbol: "⇝",
+                          disabled: !pathPair,
+                          hint: pathPair
+                            ? undefined
+                            : "Select exactly two nodes to find a path between them",
+                          run: () => {
+                            onFindPath(pathPair!);
+                            setMenu(null);
+                          },
+                        },
+                      ]
+                    : []),
                   {
                     id: "pin",
                     label: positions.current[positionScope]?.[menu.node.id]

@@ -813,6 +813,21 @@ fn quote(name: &str) -> String {
     format!("`{}`", name.replace('`', "``"))
 }
 
+/// A key column in a `WHERE … IN $keys` read. The engine binds integer lists as Int64 and cannot
+/// test a UInt64 column against them, so those columns are read through `toInteger`.
+fn key_ref(source: &Source, table: &str, var: &str, column: &str) -> Result<String> {
+    let unsigned = mapped_table(source, table)?
+        .fields
+        .iter()
+        .any(|f| f.name == column && f.data_type == "UInt64");
+    let column = format!("{var}.{}", quote(column));
+    Ok(if unsigned {
+        format!("toInteger({column})")
+    } else {
+        column
+    })
+}
+
 /// `values` renders 64-bit integers as strings; the engine compares them as integers.
 fn key_values(source: &Source, table: &str, column: &str, keys: Vec<Value>) -> Result<Value> {
     let integer = mapped_table(source, table)?
@@ -875,9 +890,9 @@ async fn lookup(
                 .find(|n| n.label.eq_ignore_ascii_case(&label))
                 .context("Result entity type is not mapped")?;
             let query = format!(
-                "MATCH (x:{}) WHERE x.{} IN $keys RETURN x",
+                "MATCH (x:{}) WHERE {} IN $keys RETURN x",
                 quote(&n.label),
-                quote(&n.key)
+                key_ref(source, &n.table, "x", &n.key)?
             );
             let keys = key_values(source, &n.table, &n.key, keys)?;
             let rows = fetch(engine, &query, HashMap::from([("keys".into(), keys)])).await?;
@@ -943,11 +958,11 @@ async fn lookup(
                 continue;
             }
             let query = format!(
-                "MATCH (:{})-[x:{}]->(:{}) WHERE x.{} IN $keys RETURN x",
+                "MATCH (:{})-[x:{}]->(:{}) WHERE {} IN $keys RETURN x",
                 quote(&e.source_type),
                 quote(&e.label),
                 quote(&e.target_type),
-                quote(e.key.as_ref().unwrap())
+                key_ref(source, &e.table, "x", e.key.as_ref().unwrap())?
             );
             let keys = key_values(source, &e.table, e.key.as_ref().unwrap(), keys)?;
             let rows = fetch(engine, &query, HashMap::from([("keys".into(), keys)])).await?;
@@ -1028,13 +1043,16 @@ async fn seed_ids(
     Ok((0, vec![]))
 }
 
-/// Neighbours of `ids` in both directions, as (from, to) pairs, at most `cap` per query.
+/// Neighbours of `ids` as (frontier node, neighbour) pairs, at most `cap` per query, and whether
+/// any query reached that cap. `outgoing` follows only relationships that start at the frontier.
 async fn neighbors(
     engine: &CypherEngine,
     source: &Source,
     ids: &[String],
     cap: usize,
-) -> Result<Vec<(String, String)>> {
+    outgoing: bool,
+    shared: bool,
+) -> Result<(Vec<(String, String)>, bool)> {
     let mapping = source.mapping.as_ref().context("Graph mapping missing")?;
     let node = |label: &str| {
         mapping
@@ -1047,22 +1065,31 @@ async fn neighbors(
         let (label, key) = parse_id(id)?;
         keys.entry(label.to_lowercase()).or_default().push(key);
     }
-    let mut pairs = vec![];
+    let (mut pairs, mut full) = (vec![], false);
     for e in &mapping.edges {
         let (Some(s), Some(t)) = (node(&e.source_type), node(&e.target_type)) else {
             continue;
         };
         // Outgoing from a frontier source node, then incoming to a frontier target node.
         for (from, from_var) in [(s, "a"), (t, "b")] {
+            if outgoing && from_var == "b" {
+                continue;
+            }
             let Some(frontier) = keys.get(&from.label.to_lowercase()) else {
                 continue;
             };
+            // A shared cap bounds the pairs read across every type and side, not each read.
+            let limit = if shared { cap - pairs.len() } else { cap };
+            if limit == 0 {
+                full = true;
+                break;
+            }
             let query = format!(
-                "MATCH (a:{})-[:{}]->(b:{}) WHERE {from_var}.{} IN $keys RETURN DISTINCT a.{} AS start_key, b.{} AS end_key LIMIT {cap}",
+                "MATCH (a:{})-[:{}]->(b:{}) WHERE {} IN $keys RETURN DISTINCT a.{} AS start_key, b.{} AS end_key LIMIT {limit}",
                 quote(&s.label),
                 quote(&e.label),
                 quote(&t.label),
-                quote(&from.key),
+                key_ref(source, &from.table, from_var, &from.key)?,
                 quote(&s.key),
                 quote(&t.key)
             );
@@ -1070,7 +1097,9 @@ async fn neighbors(
                 "keys".into(),
                 key_values(source, &from.table, &from.key, frontier.clone())?,
             )]);
-            for row in fetch(engine, &query, params).await? {
+            let rows = fetch(engine, &query, params).await?;
+            full |= rows.len() >= limit;
+            for row in rows {
                 let (Some(a), Some(b)) = (row.get("start_key"), row.get("end_key")) else {
                     continue;
                 };
@@ -1082,7 +1111,259 @@ async fn neighbors(
             }
         }
     }
-    Ok(pairs)
+    Ok((pairs, full))
+}
+
+/// Every relationship among `ids`, up to `cap` plus one so callers can tell the cap was reached.
+/// With `per_type`, each relationship type has its own cap, so one type cannot crowd out another.
+async fn edges_among(
+    engine: &CypherEngine,
+    source: &Source,
+    ids: &[String],
+    cap: usize,
+    per_type: bool,
+) -> Result<Vec<Entity>> {
+    let mapping = source.mapping.as_ref().context("Graph mapping missing")?;
+    let mut keys: HashMap<String, Vec<Value>> = HashMap::new();
+    for id in ids {
+        let (label, key) = parse_id(id)?;
+        keys.entry(label.to_lowercase()).or_default().push(key);
+    }
+    let node = |label: &str| {
+        mapping
+            .nodes
+            .iter()
+            .find(|n| n.label.eq_ignore_ascii_case(label))
+    };
+    let mut edges = vec![];
+    for e in &mapping.edges {
+        let (Some(s), Some(t)) = (node(&e.source_type), node(&e.target_type)) else {
+            continue;
+        };
+        let (Some(a), Some(b)) = (
+            keys.get(&s.label.to_lowercase()),
+            keys.get(&t.label.to_lowercase()),
+        ) else {
+            continue;
+        };
+        let used = if per_type { 0 } else { edges.len() };
+        if used > cap {
+            continue;
+        }
+        let projection = if e.key.is_none() {
+            format!(
+                "DISTINCT r.{} AS from_key, r.{} AS to_key",
+                quote(&e.source),
+                quote(&e.target)
+            )
+        } else {
+            "r".into()
+        };
+        let query = format!(
+            "MATCH (a:{})-[r:{}]->(b:{}) WHERE {} IN $a AND {} IN $b RETURN {projection} LIMIT {}",
+            quote(&s.label),
+            quote(&e.label),
+            quote(&t.label),
+            key_ref(source, &s.table, "a", &s.key)?,
+            key_ref(source, &t.table, "b", &t.key)?,
+            cap + 1 - used
+        );
+        let params = HashMap::from([
+            ("a".into(), key_values(source, &s.table, &s.key, a.clone())?),
+            ("b".into(), key_values(source, &t.table, &t.key, b.clone())?),
+        ]);
+        for row in fetch(engine, &query, params).await? {
+            let props = if e.key.is_none() {
+                serde_json::json!({e.source.clone():row.get("from_key"),e.target.clone():row.get("to_key")})
+            } else {
+                unprefixed(row, "r__")
+            };
+            edges.extend(edge_entity(source, e, &props));
+        }
+    }
+    let mut seen = HashSet::new();
+    edges.retain(|e| seen.insert(e.id.clone()));
+    Ok(edges)
+}
+
+pub const MAX_PATH_STEPS: usize = 6;
+pub const MAX_PATHS: usize = 25;
+/// Relationships read per type among a route's nodes. Routes have at most 150 steps, so this
+/// bounds the rows (and their properties) held in memory while leaving room for parallel ones.
+const ROUTE_EDGES: usize = 1_000;
+/// Nodes a path search may reach, and neighbour pairs it may read per level across all
+/// relationship types, before it stops and asks for a smaller step limit.
+const PATH_VISIT_LIMIT: usize = 100_000;
+
+/// Shortest routes between two nodes across every mapped relationship type. The search grows
+/// outward from `from` one level at a time; each level is one neighbour read per relationship
+/// type and side, so a route may mix types (Person -KNOWS- Person -OWNS- Vehicle).
+pub async fn find_paths(
+    engine: &CypherEngine,
+    source: &Source,
+    request: &PathRequest,
+) -> Result<PathResult> {
+    let started = Instant::now();
+    ensure!(
+        (1..=MAX_PATH_STEPS).contains(&request.steps),
+        "Choose between 1 and {MAX_PATH_STEPS} steps"
+    );
+    ensure!(request.from != request.to, "Choose two different nodes");
+    let mapping = source.mapping.as_ref().context("Open the graph first")?;
+    for id in [&request.from, &request.to] {
+        let (owner, label, _): (String, String, Value) =
+            serde_json::from_str(id).context("Invalid entity ID")?;
+        ensure!(
+            owner == source.source_id
+                && mapping
+                    .nodes
+                    .iter()
+                    .any(|n| n.label.eq_ignore_ascii_case(&label)),
+            "Find path needs two nodes from this source"
+        );
+    }
+    // Each reached node's parents: the nodes one level nearer `from` that lead to it.
+    let mut parents: HashMap<String, Vec<String>> = HashMap::from([(request.from.clone(), vec![])]);
+    let mut frontier = vec![request.from.clone()];
+    let (mut steps, mut capped) = (None, false);
+    for step in 1..=request.steps {
+        if frontier.is_empty() {
+            break;
+        }
+        let (pairs, full) = neighbors(
+            engine,
+            source,
+            &frontier,
+            PATH_VISIT_LIMIT,
+            request.outgoing,
+            true,
+        )
+        .await?;
+        let mut level: HashMap<String, Vec<String>> = HashMap::new();
+        let (mut next, mut seen) = (vec![], HashSet::new());
+        for (from, to) in pairs {
+            // Parallel relationships repeat a pair; a set keeps high fan-in linear.
+            if parents.contains_key(&to) || !seen.insert((from.clone(), to.clone())) {
+                continue;
+            }
+            let found = level.entry(to.clone()).or_default();
+            if found.is_empty() {
+                next.push(to);
+            }
+            found.push(from);
+        }
+        parents.extend(level);
+        if parents.contains_key(&request.to) {
+            // A capped read on the last level may have missed other routes of the same length.
+            (steps, capped) = (Some(step), full);
+            break;
+        }
+        ensure!(
+            !full && parents.len() <= PATH_VISIT_LIMIT,
+            "The search reached {PATH_VISIT_LIMIT} nodes within {step} steps without a route; lower the step limit"
+        );
+        frontier = next;
+    }
+    let Some(steps) = steps else {
+        return Ok(PathResult {
+            elapsed_ms: started.elapsed().as_millis(),
+            ..Default::default()
+        });
+    };
+    let cap = if request.all { MAX_PATHS } else { 1 };
+    let mut found = vec![];
+    routes(&parents, &request.to, &mut vec![], cap + 1, &mut found);
+    let more = found.len() > cap || capped;
+    found.truncate(cap);
+    // Each route step, as (nearer `from`, nearer `to`).
+    let hops: HashSet<(&str, &str)> = found
+        .iter()
+        .flat_map(|route| route.windows(2).map(|w| (w[0].as_str(), w[1].as_str())))
+        .collect();
+    let mut order: Vec<String> = vec![];
+    for id in found.iter().flatten() {
+        if !order.contains(id) {
+            order.push(id.clone());
+        }
+    }
+    let mut taken = HashSet::new();
+    let mut edges = edges_among(engine, source, &order, ROUTE_EDGES, true).await?;
+    // A type over its budget had relationships left unread. All routes keep parallel ones, so
+    // the result says so; one route draws a single relationship per step either way.
+    let mut per_type: HashMap<String, usize> = HashMap::new();
+    edges.retain(|e| {
+        let n = per_type.entry(e.label.clone()).or_default();
+        *n += 1;
+        *n <= ROUTE_EDGES
+    });
+    let truncated = request.all && per_type.values().any(|&n| n > ROUTE_EDGES);
+    edges.retain(|e| {
+        let (Some(a), Some(b)) = (e.source.as_deref(), e.target.as_deref()) else {
+            return false;
+        };
+        let hop = if hops.contains(&(a, b)) {
+            (a, b)
+        } else if !request.outgoing && hops.contains(&(b, a)) {
+            (b, a)
+        } else {
+            return false;
+        };
+        // One shortest route draws one relationship per step; all routes keep parallel ones.
+        request.all || taken.insert((hop.0.to_string(), hop.1.to_string()))
+    });
+    let drawn: HashSet<(&str, &str)> = edges
+        .iter()
+        .filter_map(|e| Some((e.source.as_deref()?, e.target.as_deref()?)))
+        .flat_map(|(a, b)| [(a, b), (b, a)])
+        .collect();
+    ensure!(
+        hops.iter().all(|hop| drawn.contains(hop)),
+        "Too many relationships between the route's nodes to draw it"
+    );
+    let mut nodes = HashMap::new();
+    lookup(
+        engine,
+        source,
+        &order.iter().cloned().collect(),
+        true,
+        &mut nodes,
+    )
+    .await?;
+    Ok(PathResult {
+        graph: Graph {
+            nodes: order.iter().filter_map(|id| nodes.remove(id)).collect(),
+            edges,
+            truncated,
+        },
+        paths: found.len(),
+        more,
+        steps: Some(steps),
+        elapsed_ms: started.elapsed().as_millis(),
+    })
+}
+
+/// Routes ending at `at`, read back through `parents`, until `cap` are found; each runs from the
+/// search start to the target.
+fn routes(
+    parents: &HashMap<String, Vec<String>>,
+    at: &str,
+    tail: &mut Vec<String>,
+    cap: usize,
+    found: &mut Vec<Vec<String>>,
+) {
+    if found.len() >= cap {
+        return;
+    }
+    tail.push(at.to_string());
+    match parents.get(at).map(Vec::as_slice) {
+        Some([]) | None => found.push(tail.iter().rev().cloned().collect()),
+        Some(previous) => {
+            for p in previous {
+                routes(parents, p, tail, cap, found);
+            }
+        }
+    }
+    tail.pop();
 }
 
 /// A seeded breadth-first sample, read on demand: only the sampled nodes and the edges among
@@ -1139,7 +1420,7 @@ pub async fn sample(
             }
         }
         let mut adjacent: HashMap<&str, Vec<String>> = HashMap::new();
-        let pairs = neighbors(engine, source, &frontier, limit * 2).await?;
+        let (pairs, _) = neighbors(engine, source, &frontier, limit * 2, false, false).await?;
         for (a, b) in &pairs {
             adjacent.entry(a).or_default().push(b.clone());
         }
@@ -1155,59 +1436,7 @@ pub async fn sample(
         frontier = next;
     }
     // Every edge among the chosen nodes, not only the ones the walk followed.
-    let mut keys: HashMap<String, Vec<Value>> = HashMap::new();
-    for id in &order {
-        let (label, key) = parse_id(id)?;
-        keys.entry(label.to_lowercase()).or_default().push(key);
-    }
-    let node = |label: &str| {
-        mapping
-            .nodes
-            .iter()
-            .find(|n| n.label.eq_ignore_ascii_case(label))
-    };
-    let mut edges = vec![];
-    for e in &mapping.edges {
-        let (Some(s), Some(t)) = (node(&e.source_type), node(&e.target_type)) else {
-            continue;
-        };
-        let (Some(a), Some(b)) = (
-            keys.get(&s.label.to_lowercase()),
-            keys.get(&t.label.to_lowercase()),
-        ) else {
-            continue;
-        };
-        if edges.len() > limit * 2 {
-            continue;
-        }
-        let projection = if e.key.is_none() {
-            format!(
-                "DISTINCT r.{} AS from_key, r.{} AS to_key",
-                quote(&e.source),
-                quote(&e.target)
-            )
-        } else {
-            "r".into()
-        };
-        let query = format!(
-            "MATCH (a:{})-[r:{}]->(b:{}) WHERE a.{} IN $a AND b.{} IN $b RETURN {projection} LIMIT {}",
-            quote(&s.label), quote(&e.label), quote(&t.label), quote(&s.key), quote(&t.key), limit * 2 + 1 - edges.len()
-        );
-        let params = HashMap::from([
-            ("a".into(), key_values(source, &s.table, &s.key, a.clone())?),
-            ("b".into(), key_values(source, &t.table, &t.key, b.clone())?),
-        ]);
-        for row in fetch(engine, &query, params).await? {
-            let props = if e.key.is_none() {
-                serde_json::json!({e.source.clone():row.get("from_key"),e.target.clone():row.get("to_key")})
-            } else {
-                unprefixed(row, "r__")
-            };
-            edges.extend(edge_entity(source, e, &props));
-        }
-    }
-    let mut seen = HashSet::new();
-    edges.retain(|e| seen.insert(e.id.clone()));
+    let mut edges = edges_among(engine, source, &order, limit * 2, false).await?;
     let mut found = HashMap::new();
     lookup(engine, source, &chosen, true, &mut found).await?;
     let truncated = order.len() < total || edges.len() > limit * 2;

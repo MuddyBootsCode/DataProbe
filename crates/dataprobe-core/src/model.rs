@@ -247,6 +247,36 @@ pub struct QueryInput {
     pub parameters: BTreeMap<String, QueryParameter>,
 }
 
+/// Find path between two nodes, searched across every mapped relationship type.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PathRequest {
+    pub from: String,
+    pub to: String,
+    pub steps: usize,
+    /// Follow relationship direction from `from` to `to`; otherwise either way.
+    #[serde(default)]
+    pub outgoing: bool,
+    /// All shortest routes (capped) rather than one.
+    #[serde(default)]
+    pub all: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PathResult {
+    /// The routes' nodes and relationships; empty when no route exists within the limit.
+    /// `truncated` means parallel relationships along the routes were left out.
+    pub graph: Graph,
+    /// Routes returned, at most the cap.
+    pub paths: usize,
+    /// More shortest routes exist than were returned, or may exist because a read was capped.
+    pub more: bool,
+    /// Length of the shortest route, when one was found.
+    pub steps: Option<usize>,
+    pub elapsed_ms: u128,
+}
+
 /// Namespaced exact keys keep types and overlapping table IDs distinct.
 pub fn entity_id(source: &str, label: &str, key: &Value) -> String {
     serde_json::to_string(&(source, label.to_lowercase(), key)).expect("JSON value serialization")

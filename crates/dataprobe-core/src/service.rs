@@ -864,6 +864,7 @@ impl Service {
                 Ok(Value::Null)
             }
             "query" => self.run_query(&request).await,
+            "path" => self.run_path(&request).await,
             "embedding-open" => self.open_embedding(&request).await,
             "embedding-nearest" | "embedding-groups" => {
                 let space = {
@@ -1202,6 +1203,48 @@ impl Service {
             s.result = Some(result);
         }
         Ok(json!(first))
+    }
+
+    /// Find path between two nodes. It holds the single query slot, so Cancel and the one-active-query
+    /// rule apply as for Cypher queries; the result is not kept as the session's query result.
+    async fn run_path(&self, request: &Value) -> Result<Value> {
+        let (source, cell) = {
+            let mut guard = self.session.lock().await;
+            let s = guard.as_mut().context("Open a source first")?;
+            ensure!(
+                request["sessionId"].as_str() == Some(&s.source.session_id),
+                "Source session changed"
+            );
+            s.engine()
+        };
+        let id = request["requestId"]
+            .as_str()
+            .context("Missing request ID")?
+            .to_string();
+        let path: PathRequest = serde_json::from_value(request["path"].clone())?;
+        let notify = Arc::new(Notify::new());
+        {
+            let mut active = self.active.lock().await;
+            ensure!(
+                active.is_empty(),
+                "Cancel the running query before starting another"
+            );
+            active.insert(id.clone(), notify.clone());
+        }
+        let task = query_runtime().spawn(async move {
+            let engine = ready(&source, &cell).await?;
+            query::find_paths(&engine, &source, &path).await
+        });
+        let abort = task.abort_handle();
+        let result = tokio::select! {
+            _ = notify.notified() => {
+                abort.abort();
+                Err(anyhow::anyhow!("Query cancelled"))
+            }
+            result = task => result.unwrap_or_else(|e| Err(anyhow::anyhow!("Query engine failed: {e}"))),
+        };
+        self.active.lock().await.remove(&id);
+        Ok(json!(result?))
     }
 
     /// Reads and projects one embedding column, replacing the session's previous space. Cancellable

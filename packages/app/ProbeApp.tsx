@@ -68,6 +68,17 @@ import { GraphCanvas } from "./GraphCanvas";
 import { GraphStyles } from "./GraphStyles";
 import { QueryEditor, type QueryMark } from "./QueryEditor";
 import { QueryPrompt } from "./QueryPrompt";
+import { PathPrompt } from "./PathPrompt";
+import {
+  DEFAULT_PATH_SETTINGS,
+  pathRequest,
+  routeFits,
+  routeIds,
+  routeOnStage,
+  routeSummary,
+  type PathResult,
+  type PathSettings,
+} from "./path-query";
 import { ParameterValueInput } from "./ParameterValueInput";
 import { DisplayLabels, VisualPanel } from "./VisualPanel";
 import {
@@ -269,6 +280,14 @@ export function ProbeApp({ provider }: { provider: Provider }) {
       saved: SavedQuery;
       node?: Entity;
     } | null>(null),
+    [pathEnds, setPathEnds] = useState<[Entity, Entity] | null>(null),
+    [pathSettings, setPathSettings] = useState(DEFAULT_PATH_SETTINGS),
+    // `nodes` are the route nodes the merge kept; the highlight lasts while they are all shown.
+    [route, setRoute] = useState<{
+      ids: string[];
+      nodes: string[];
+      names: string;
+    }>(),
     [editorFullscreen, setEditorFullscreen] = useState(false),
     [createQuery, setCreateQuery] = useState<Pick<
       SavedQuery,
@@ -566,6 +585,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
     setPropertyRules([]);
     setExpandedGroups([]);
     setExpansions({});
+    setRoute(undefined);
     setParameterQuery(null);
     setLocalWork(local);
     localWorkRef.current = local;
@@ -995,6 +1015,54 @@ export function ProbeApp({ provider }: { provider: Provider }) {
       if (ticket === generation.current) setRunning(null);
     }
   }
+  /** A search across every relationship type in the query slot; the route merges in like Expand. */
+  async function findPath(from: Entity, to: Entity, chosen: PathSettings) {
+    setPathEnds(null);
+    setPathSettings(chosen);
+    if (running || busy || !source) return;
+    const ticket = generation.current,
+      id = crypto.randomUUID(),
+      names = `${entityName(from, source)} and ${entityName(to, source)}`;
+    // `running` (not `busy`) so the Run query button becomes Cancel.
+    setRunning(id);
+    setError("");
+    try {
+      const value = await request<PathResult>("path", {
+        path: pathRequest(from, to, chosen),
+        requestId: id,
+      });
+      if (ticket !== generation.current) return;
+      if (!value.graph.nodes.length) {
+        setRoute(undefined);
+        setExpandNote({
+          graph: graphRef.current,
+          text: routeSummary(value, chosen, names),
+        });
+        return;
+      }
+      if (!routeFits(graphRef.current, value.graph, settings.nodeLimit)) {
+        setRoute(undefined);
+        setExpandNote({
+          graph: graphRef.current,
+          text: `${routeSummary(value, chosen, names)} · the route does not fit within the node limit; clear the stage or raise the limit`,
+        });
+        return;
+      }
+      addExpandedGraph(value.graph);
+      const ids = routeIds(value.graph),
+        onRoute = new Set(ids);
+      setHiddenIds((v) => v.filter((x) => !onRoute.has(x)));
+      setRoute({ ids, nodes: value.graph.nodes.map((n) => n.id), names });
+      setExpandNote({
+        graph: graphRef.current,
+        text: routeSummary(value, chosen, names),
+      });
+    } catch (e) {
+      if (ticket === generation.current) setError(String(e));
+    } finally {
+      if (ticket === generation.current) setRunning(null);
+    }
+  }
   function undoView() {
     if (!explorePast.length) return;
     const snapshot = explorationState();
@@ -1201,6 +1269,18 @@ export function ProbeApp({ provider }: { provider: Provider }) {
     selection?.kind === "entity"
       ? savedQueriesDraft.filter((q) => q.nodeType === selection.entity.label)
       : [];
+  // Undo of a merge that added only a relationship leaves both nodes, so relationships count too.
+  const shownRoute =
+    route && routeOnStage(graph, route.ids) ? route : undefined;
+  // Type, search and property filters can hide part of a drawn route; the notice says so.
+  const visibleIds = new Set(
+      [...visibleGraph.nodes, ...visibleGraph.edges].map((e) => e.id),
+    ),
+    routeFiltered = !!shownRoute?.ids.some((id) => !visibleIds.has(id));
+  // Once Undo removes part of the route it ends, so a later graph can't bring it back.
+  useEffect(() => {
+    if (route && !shownRoute) setRoute(undefined);
+  }, [route, shownRoute]);
   const hiddenSet = new Set(hiddenIds),
     activeFocus = focus?.hidden.every((id) => hiddenSet.has(id))
       ? focus
@@ -1418,6 +1498,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
       rememberExploration();
       setGraph(value);
       setExpansions({});
+      setRoute(undefined);
       setExpandedGroups([]);
       autoExplore.current = false;
       setResult(null);
@@ -1465,6 +1546,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
       });
       if (ticket !== generation.current) return;
       setExpansions({});
+      setRoute(undefined);
       setExpandedGroups([]);
       recordQuery("complete", executed as CompiledExpansion, {
         elapsedMs: value.elapsedMs,
@@ -2534,7 +2616,15 @@ export function ProbeApp({ provider }: { provider: Provider }) {
                     setSelectedIds([]);
                     setSelection(null);
                     setExpandedGroups([]);
+                    setRoute(undefined);
                   }}
+                  onFindPath={(ids) => {
+                    const [a, b] = ids.map((id) =>
+                      visibleGraph.nodes.find((n) => n.id === id),
+                    );
+                    if (a && b) setPathEnds([a, b]);
+                  }}
+                  route={shownRoute?.ids}
                   onExpand={(entity, reveal) =>
                     void expandNode(entity, reveal ? "reveal" : undefined)
                   }
@@ -2551,7 +2641,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
                     setSelectedIds([]);
                   }}
                   notice={
-                    activeFocus && (
+                    activeFocus ? (
                       <>
                         Neighbourhood of <strong>{activeFocus.name}</strong>
                         <span>·</span>
@@ -2567,6 +2657,22 @@ export function ProbeApp({ provider }: { provider: Provider }) {
                           Show all
                         </button>
                       </>
+                    ) : (
+                      shownRoute && (
+                        <>
+                          Path between <strong>{shownRoute.names}</strong>
+                          <span>·</span>
+                          {routeFiltered && (
+                            <>
+                              Part of the route is hidden by filters
+                              <span>·</span>
+                            </>
+                          )}
+                          <button onClick={() => setRoute(undefined)}>
+                            Clear path
+                          </button>
+                        </>
+                      )
                     )
                   }
                   onUndo={undoView}
@@ -3145,6 +3251,17 @@ export function ProbeApp({ provider }: { provider: Provider }) {
             onAction={projectAction}
             initialInstallation={etlFocus}
             onCatalog={noteCatalog}
+          />
+        </Modal>
+      )}
+      {pathEnds && source?.mapping && (
+        <Modal title="Find path" onClose={() => setPathEnds(null)}>
+          <PathPrompt
+            from={entityName(pathEnds[0], source)}
+            to={entityName(pathEnds[1], source)}
+            initial={pathSettings}
+            onCancel={() => setPathEnds(null)}
+            onRun={(chosen) => void findPath(pathEnds[0], pathEnds[1], chosen)}
           />
         </Modal>
       )}
