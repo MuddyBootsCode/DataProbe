@@ -8,6 +8,7 @@ import {
   mergeGraph,
   neighbourhoodView,
   nodeBadgeCenter,
+  tableRows,
 } from "./graph-data";
 import { entityName, typeStyle } from "./appearance";
 import type { Entity, Graph, Source } from "./types";
@@ -240,4 +241,63 @@ describe("graph presentation contract", () => {
     expect(linkMidpoint(start, end, [4, 8])).toEqual({ x: 4, y: 4 });
     expect(linkMidpoint(start, start, [8, 8, -8, 8])).toEqual({ x: 0, y: 6 });
   });
+});
+
+it("keeps only matching relationships in a table even when their endpoints stay", () => {
+  const entity = (
+    id: string,
+    label: string,
+    properties: Entity["properties"],
+    ends: [string, string] | null = null,
+  ): Entity => ({
+    id,
+    label,
+    table: label.toLowerCase(),
+    key: id,
+    properties,
+    source: ends?.[0] ?? null,
+    target: ends?.[1] ?? null,
+  });
+  const graph: Graph = {
+    nodes: [
+      entity("a", "Person", { age: 30 }),
+      entity("b", "Person", { age: 50 }),
+    ],
+    edges: [
+      entity("old", "KNOWS", { since: 2001 }, ["a", "b"]),
+      entity("new", "KNOWS", { since: 2024 }, ["a", "b"]),
+      entity("owns", "OWNS", {}, ["a", "b"]),
+    ],
+    truncated: false,
+  };
+  const rules = [
+    { field: "since", operator: "greater" as const, value: "2020" },
+  ];
+  const visible = filterGraph(graph, [], 500, "", [], rules);
+  // The graph keeps every relationship between the retained endpoints.
+  expect(visible.edges.map((e) => e.id)).toEqual(["old", "new", "owns"]);
+  // A table row with the filtered property must match it; rows without it stay.
+  expect(tableRows(visible.edges, rules).map((e) => e.id)).toEqual([
+    "new",
+    "owns",
+  ]);
+  expect(tableRows(visible.nodes, rules).map((e) => e.id)).toEqual(["a", "b"]);
+  // Find works the same way: the graph keeps both parallel KNOWS, the table only the match.
+  const found = filterGraph(graph, [], 500, "2024");
+  expect(found.edges.map((e) => e.id)).toEqual(["old", "new", "owns"]);
+  expect(tableRows(found.edges, [], "2024").map((e) => e.id)).toEqual(["new"]);
+  // Decimals that round to the same float still compare exactly.
+  const precise = {
+    ...graph,
+    nodes: [entity("p", "Person", { score: "9007199254740992.01" })],
+    edges: [],
+  };
+  const above = [
+    { field: "score", operator: "greater" as const, value: "9007199254740992" },
+  ];
+  expect(
+    tableRows(filterGraph(precise, [], 500, "", [], above).nodes, above).map(
+      (e) => e.id,
+    ),
+  ).toEqual(["p"]);
 });

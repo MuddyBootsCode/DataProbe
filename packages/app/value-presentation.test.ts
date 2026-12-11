@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { pathSummary, valueEntries, valuePath } from "./value-presentation";
+import {
+  compareValues,
+  formatColumnFilter,
+  parseColumnFilter,
+  pathSummary,
+  valueEntries,
+  valuePath,
+} from "./value-presentation";
 import type { Source, Value } from "./types";
 
 describe("readable row values", () => {
@@ -162,5 +169,53 @@ describe("path row summaries", () => {
     expect(pathSummary(path, changed)).toBe(
       "Person 9007199254740993 — KNOWS — Person 2",
     );
+  });
+});
+
+describe("table sorting and column filters", () => {
+  const sorted = (values: Value[], descending = false) =>
+    values
+      .map((value, index) => ({ value, index }))
+      .sort((a, b) => compareValues(a.value, b.value, descending))
+      .map((entry) => entry.index);
+  it("orders numbers exactly, then text, with nulls last in both directions", () => {
+    const values: Value[] = [
+      "10",
+      null,
+      "9007199254740993",
+      2,
+      "9007199254740992",
+      "1a",
+      1.5,
+    ];
+    expect(sorted(values)).toEqual([6, 3, 0, 4, 2, 5, 1]);
+    expect(sorted(values, true)).toEqual([5, 2, 4, 0, 3, 6, 1]);
+    expect(sorted(["b", "C", "a", true])).toEqual([2, 0, 1, 3]);
+    // Decimals that round to the same float still sort exactly.
+    expect(
+      sorted(["9007199254740992.01", "9007199254740992.00", "-0.50", "-0.5"]),
+    ).toEqual([2, 3, 1, 0]);
+  });
+  it("reads a typed filter as one property condition", () => {
+    expect(parseColumnFilter("  ")).toBeNull();
+    expect(parseColumnFilter(">30")).toEqual({
+      operator: "greater",
+      value: "30",
+    });
+    expect(parseColumnFilter("< 5")).toEqual({ operator: "less", value: "5" });
+    expect(parseColumnFilter("=Ada")).toEqual({
+      operator: "equals",
+      value: "Ada",
+    });
+    expect(parseColumnFilter("Is NULL")).toEqual({
+      operator: "null",
+      value: "",
+    });
+    expect(parseColumnFilter("lond")).toEqual({
+      operator: "contains",
+      value: "lond",
+    });
+    for (const text of [">30", "<5", "=Ada", "null", "lond"])
+      expect(formatColumnFilter(parseColumnFilter(text)!)).toBe(text);
   });
 });

@@ -206,6 +206,22 @@ export interface QueryResult {
   truncated: boolean;
   elapsedMs: number;
   totalRows: number;
+  /** Rows matching `records`, set once a filtered page has been read. */
+  matchedRows?: number;
+  /** Original 1-based row numbers of `rows`, set once a filtered page has been read. */
+  rowNumbers?: number[];
+  /** The Records search, conditions and sort the current page was read with. */
+  records?: RecordsQuery;
+}
+/** Narrows a retained result's rows in Rust before paging. Never reruns Cypher. */
+export interface RecordsQuery {
+  search: string;
+  conditions: {
+    field: string;
+    operator: "equals" | "contains" | "greater" | "less" | "null";
+    value: string;
+  }[];
+  sort: { field: string; descending: boolean } | null;
 }
 export interface Provider {
   mode: "Chrome" | "Desktop";

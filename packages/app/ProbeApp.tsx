@@ -48,6 +48,7 @@ import type {
   Mapping,
   Provider,
   QueryResult,
+  RecordsQuery,
   Source,
   Table,
   Value,
@@ -87,7 +88,8 @@ import { EtlConnections } from "./EtlConnections";
 import { filterGraph, mergeGraph, neighbourhoodView } from "./graph-data";
 import { schemaGraph, schemaNodeId } from "./schema-graph";
 import { SchemaTables } from "./SchemaTables";
-import { valueEntries, valuePath, pathSummary } from "./value-presentation";
+import { ResultsTable, shownTab, type ResultsTab } from "./ResultsTable";
+import { ValueView } from "./ValueView";
 import { LocalTools } from "./LocalTools";
 import { NeighborRead } from "./NeighborRead";
 import type { PropertyRule } from "./exploration";
@@ -286,6 +288,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
     [restoredPositions, setRestoredPositions] = useState<
       Record<string, { x: number; y: number }>
     >({});
+  const [resultsTab, setResultsTab] = useState<ResultsTab>("records");
   const [propertyRules, setPropertyRules] = useState<PropertyRule[]>([]),
     [propertyField, setPropertyField] = useState(""),
     [propertyOperator, setPropertyOperator] =
@@ -334,6 +337,9 @@ export function ProbeApp({ provider }: { provider: Provider }) {
       propertyRules,
     ],
   );
+  // The graph's Find and Filters also narrow the Nodes and Relationships tables.
+  const entityTable =
+    view === "table" && shownTab(resultsTab, result, graph) !== "records";
   const sourceRef = useRef(source);
   sourceRef.current = source;
   const graphRef = useRef(graph);
@@ -341,6 +347,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
   const resultRef = useRef(result);
   resultRef.current = result;
   const generation = useRef(0),
+    pageRead = useRef(0),
     saveQueue = useRef(Promise.resolve()),
     queuedSaves = useRef(0),
     saveTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>()),
@@ -1524,24 +1531,29 @@ export function ProbeApp({ provider }: { provider: Provider }) {
       setError(String(e));
     }
   }
-  async function changePage(next: number) {
-    if (!result) return;
-    const ticket = generation.current;
+  /** False when the page read failed, so Records can restore the query its rows belong to. */
+  async function changePage(next: number, records?: RecordsQuery) {
+    if (!result) return false;
+    const ticket = generation.current,
+      read = ++pageRead.current;
     try {
-      const value = await request<{ rows: QueryResult["rows"] }>("page", {
-        requestId: result.requestId,
-        offset: next * 100,
-      });
+      const value = await request<
+        Pick<QueryResult, "rows" | "matchedRows" | "rowNumbers">
+      >("page", { requestId: result.requestId, offset: next * 100, records });
+      const current = resultRef.current;
       if (
         ticket !== generation.current ||
-        resultRef.current?.requestId !== result.requestId
+        read !== pageRead.current ||
+        current?.requestId !== result.requestId
       )
-        return;
-      setResult({ ...result, rows: value.rows });
+        return true;
+      setResult({ ...current, ...value, records });
       setSelection((current) => (current?.kind === "row" ? null : current));
       setPage(next);
+      return true;
     } catch (e) {
       setError(String(e));
+      return false;
     }
   }
   function changeStyle(label: string, style: Appearance) {
@@ -2043,7 +2055,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
               </h1>
             )}
             <div className="heading-actions">
-              {source?.mapping && view === "graph" && (
+              {source?.mapping && (view === "graph" || entityTable) && (
                 <input
                   className="loaded-graph-search"
                   aria-label="Find in loaded graph"
@@ -2056,7 +2068,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
                 />
               )}
               {source?.mapping &&
-                view === "graph" &&
+                (view === "graph" || entityTable) &&
                 graph.nodes.length > 0 && (
                   <details className="filter-menu" data-popup>
                     <summary>
@@ -2167,7 +2179,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
                   </details>
                 )}
               {source?.mapping &&
-                view === "graph" &&
+                (view === "graph" || entityTable) &&
                 (graph.nodes.length > 0 ||
                   explorePast.length > 0 ||
                   exploreFuture.length > 0) && (
@@ -2477,10 +2489,20 @@ export function ProbeApp({ provider }: { provider: Provider }) {
                 }
               />
             ) : view === "table" ? (
-              <Results
+              <ResultsTable
                 source={effective!}
                 result={result}
                 graph={visibleGraph}
+                loaded={graph}
+                tab={resultsTab}
+                onTab={setResultsTab}
+                rules={propertyRules}
+                search={graphSearch}
+                onAddRule={(rule) => {
+                  if (propertyRules.length >= 10) return;
+                  rememberExploration();
+                  setPropertyRules([...propertyRules, rule]);
+                }}
                 page={page}
                 onPage={changePage}
                 onSelect={selectEntity}
@@ -4543,92 +4565,6 @@ function Copy({ value }: { value: Value }) {
   );
 }
 /** Read nested values as labeled paths instead of drilling through one disclosure per level. */
-function ValueView({
-  value,
-  compact = false,
-}: {
-  value: Value;
-  compact?: boolean;
-}) {
-  const [limit, setLimit] = useState(100);
-  useEffect(() => setLimit(100), [value]);
-  const { entries, more } = useMemo(
-    () => valueEntries(value, compact ? 4 : limit),
-    [value, compact, limit],
-  );
-  if (entries.length === 1 && !entries[0].path.length)
-    return <AtomicValue value={entries[0].value} compact={compact} />;
-  return (
-    <div className={compact ? "value-preview" : "value-details"}>
-      <dl className="flat-values">
-        {entries.map((entry) => (
-          <div key={JSON.stringify(entry.path)}>
-            <dt>{valuePath(entry.path)}</dt>
-            <dd>
-              <AtomicValue value={entry.value} compact={compact} />
-            </dd>
-          </div>
-        ))}
-      </dl>
-      {more &&
-        (compact ? (
-          <span className="small muted">More in details</span>
-        ) : (
-          <button
-            className="value-more"
-            onClick={() => setLimit((count) => count + 100)}
-          >
-            Show next 100 values
-          </button>
-        ))}
-    </div>
-  );
-}
-
-/** Small lists are visible inline; only unusually long lists need a single load-more action. */
-function AtomicValue({ value, compact }: { value: Value; compact: boolean }) {
-  const [limit, setLimit] = useState(100);
-  useEffect(() => setLimit(100), [value]);
-  if (value === null) return <span className="null-value">null</span>;
-  if (Array.isArray(value)) {
-    const shown = compact ? 4 : limit;
-    return value.length ? (
-      <span className="value-list">
-        {value.slice(0, shown).map((item, index) => (
-          <span className="value-item" key={index}>
-            {item === null ? (
-              <span className="null-value">null</span>
-            ) : item === "" ? (
-              '""'
-            ) : (
-              String(item)
-            )}
-          </span>
-        ))}
-        {value.length > shown &&
-          (compact ? (
-            <span className="muted">+{value.length - shown} items</span>
-          ) : (
-            <button
-              className="value-more"
-              onClick={() => setLimit((count) => count + 100)}
-            >
-              Show next 100 items
-            </button>
-          ))}
-      </span>
-    ) : (
-      <span className="muted">Empty list</span>
-    );
-  }
-  if (typeof value === "object")
-    return <span className="muted">Empty object</span>;
-  return (
-    <span className={`property-value ${compact ? "value-preview" : ""}`}>
-      {value === "" ? '""' : String(value)}
-    </span>
-  );
-}
 function Fields({ fields }: { fields: Field[] }) {
   return (
     <div className="field-list">
@@ -4649,182 +4585,6 @@ function Fields({ fields }: { fields: Field[] }) {
           )}
         </div>
       ))}
-    </div>
-  );
-}
-
-function Results({
-  source,
-  result,
-  graph,
-  page,
-  onPage,
-  onSelect,
-  selectedRow,
-  onInspectRow,
-}: {
-  source: Source;
-  result: QueryResult | null;
-  graph: Graph;
-  page: number;
-  onPage: (page: number) => void;
-  onSelect: (e: Entity) => void;
-  selectedRow: number | null;
-  onInspectRow: (
-    row: Record<string, Value>,
-    number: number,
-    fields: Field[],
-  ) => void;
-}) {
-  const [kind, setKind] = useState<"records" | "nodes" | "edges">(
-    result ? "records" : "nodes",
-  );
-  const entities = kind === "nodes" ? graph.nodes : graph.edges;
-  const tabs = (
-    <div className="result-tabs">
-      {result && (
-        <button
-          className={kind === "records" ? "selected" : ""}
-          onClick={() => setKind("records")}
-        >
-          Records · {result.totalRows}
-        </button>
-      )}
-      {graph.nodes.length > 0 && (
-        <>
-          <button
-            className={kind === "nodes" ? "selected" : ""}
-            onClick={() => setKind("nodes")}
-          >
-            Nodes · {graph.nodes.length}
-          </button>
-          <button
-            className={kind === "edges" ? "selected" : ""}
-            onClick={() => setKind("edges")}
-          >
-            Relationships · {graph.edges.length}
-          </button>
-        </>
-      )}
-    </div>
-  );
-  if (!result || (kind !== "records" && graph.nodes.length > 0))
-    return (
-      <div className="results">
-        {tabs}
-        <div className="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>Name</th>
-                <th>Type</th>
-                <th>Source table</th>
-                <th>ID</th>
-                <th>Properties</th>
-              </tr>
-            </thead>
-            <tbody>
-              {entities.map((n) => (
-                <tr key={n.id}>
-                  <td>
-                    <button onClick={() => onSelect(n)}>
-                      {n.source ? n.label : entityName(n, source)}
-                    </button>
-                  </td>
-                  <td>{n.label}</td>
-                  <td>{n.table}</td>
-                  <td>{String(n.key)}</td>
-                  <td>
-                    <ValueView value={n.properties} compact />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {!entities.length && (
-            <p className="muted padded">No {kind} in this view.</p>
-          )}
-        </div>
-      </div>
-    );
-  return (
-    <div className="results">
-      {tabs}
-      <div className="result-summary">
-        {result.totalRows.toLocaleString()} rows retained
-        {result.truncated ? " · result limit reached" : ""}
-        <small>Select a row number for full details</small>
-        <span>{result.elapsedMs} ms</span>
-      </div>
-      <div className="table-scroll">
-        <table>
-          <thead>
-            <tr>
-              <th className="row-index" scope="col">
-                Row
-              </th>
-              {result.fields.map((f) => (
-                <th key={f.name}>
-                  {f.name}
-                  <small>{f.dataType}</small>
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {result.rows.map((row, i) => (
-              <tr
-                key={i}
-                className={
-                  selectedRow === page * 100 + i + 1
-                    ? "selected-row"
-                    : undefined
-                }
-              >
-                <td className="row-index">
-                  <button
-                    aria-label={`Inspect row ${page * 100 + i + 1}`}
-                    onClick={() =>
-                      onInspectRow(row, page * 100 + i + 1, result.fields)
-                    }
-                  >
-                    {page * 100 + i + 1}
-                  </button>
-                </td>
-                {result.fields.map((f) => {
-                  const value = row[f.name] ?? null,
-                    summary =
-                      f.dataType === "Path" ? pathSummary(value, source) : null;
-                  return (
-                    <td key={f.name}>
-                      {summary !== null ? (
-                        <span className="path-summary">{summary}</span>
-                      ) : (
-                        <ValueView value={value} compact />
-                      )}
-                    </td>
-                  );
-                })}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <div className="pagination">
-        <span>
-          Rows {result.totalRows ? page * 100 + 1 : 0}–
-          {Math.min((page + 1) * 100, result.totalRows)} of {result.totalRows}
-        </span>
-        <button disabled={page === 0} onClick={() => onPage(page - 1)}>
-          Previous
-        </button>
-        <button
-          disabled={(page + 1) * 100 >= result.totalRows}
-          onClick={() => onPage(page + 1)}
-        >
-          Next
-        </button>
-      </div>
     </div>
   );
 }

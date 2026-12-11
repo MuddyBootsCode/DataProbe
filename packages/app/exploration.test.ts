@@ -27,6 +27,17 @@ it("compares loaded wide integers exactly and distinguishes missing from null", 
     matchesProperty(n, { field: "note", operator: "null", value: "" }),
   ).toBe(true);
 });
+it("matches numbers by value and strings by exact text", () => {
+  const n: any = { properties: { score: 1, big: 1e21, code: "007" } };
+  const equals = (field: string, value: string) =>
+    matchesProperty(n, { field, operator: "equals", value });
+  expect(equals("score", "1.0")).toBe(true);
+  expect(equals("score", "1")).toBe(true);
+  expect(equals("score", "")).toBe(false);
+  expect(equals("big", "1e21")).toBe(true);
+  expect(equals("code", "7")).toBe(false);
+  expect(equals("code", "007")).toBe(true);
+});
 it("builds schema-valid neighbor choices with an exact identity anchor", () => {
   const mapping: any = {
     nodes: [],

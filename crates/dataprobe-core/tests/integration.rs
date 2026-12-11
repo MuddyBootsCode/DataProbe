@@ -1780,3 +1780,56 @@ async fn demo_people_embeddings_cluster_by_research_area() -> anyhow::Result<()>
     assert_eq!(groups["distinct"], 3);
     Ok(())
 }
+
+#[tokio::test]
+async fn record_pages_search_filter_and_sort_every_retained_row() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().canonicalize()?;
+    let demo = root.join("demo");
+    fixture::generate(&demo).await?;
+    let service = Service::new(root.clone(), root.join("config"))?;
+    let opened = service.dispatch(json!({"op":"open","path":demo})).await?;
+    let result = service
+        .dispatch(json!({"op":"query","sessionId":opened["sessionId"],"requestId":"rows",
+            "query":"MATCH (n:Person) RETURN n.id AS id, n.name AS name, n.external_id AS external"}))
+        .await?;
+    assert_eq!(result["totalRows"], 24);
+    let page = |records: serde_json::Value, offset: u64| {
+        service.dispatch(json!({"op":"page","sessionId":opened["sessionId"],"requestId":"rows","offset":offset,"records":records}))
+    };
+
+    let unfiltered = page(serde_json::Value::Null, 0).await?;
+    assert_eq!(unfiltered["matchedRows"], 24);
+    assert_eq!(unfiltered["rowNumbers"][0], 1);
+
+    let found = page(json!({"search":"LAMPORT"}), 0).await?;
+    assert_eq!(found["matchedRows"], 1);
+    assert_eq!(found["totalRows"], 24);
+    assert_eq!(found["rows"][0]["name"], "Leslie Lamport");
+    let number = found["rowNumbers"][0].as_u64().unwrap() as usize;
+    assert_eq!(unfiltered["rows"][number - 1]["name"], "Leslie Lamport");
+
+    // Int64 values travel as strings; the condition compares them exactly.
+    let large = page(
+        json!({"conditions":[{"field":"external","operator":"greater","value":"9007199254741000"}],
+            "sort":{"field":"id","descending":true}}),
+        0,
+    )
+    .await?;
+    assert_eq!(large["matchedRows"], 16);
+    assert_eq!(large["rows"][0]["id"], "24");
+    assert_eq!(large["rows"][15]["id"], "9");
+
+    let sorted = page(json!({"sort":{"field":"id","descending":true}}), 20).await?;
+    assert_eq!(sorted["rows"].as_array().unwrap().len(), 4);
+    assert_eq!(sorted["rows"][3]["id"], "1");
+
+    assert!(page(json!({"sort":{"field":"missing"}}), 0).await.is_err());
+    assert!(service
+        .dispatch(
+            json!({"op":"page","sessionId":opened["sessionId"],"requestId":"stale","offset":0})
+        )
+        .await
+        .is_err());
+    Ok(())
+}

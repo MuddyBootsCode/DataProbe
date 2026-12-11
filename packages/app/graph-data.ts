@@ -1,5 +1,5 @@
 import { matchesProperty, type PropertyRule } from "./exploration";
-import type { Graph } from "./types";
+import type { Entity, Graph } from "./types";
 
 /**
  * Hide every node more than one relationship from `id`. `focused` is what an
@@ -27,6 +27,15 @@ export function neighbourhoodView(
   };
 }
 
+/** What Find in loaded records searches: type, key and properties. */
+function searchText(record: Entity): string {
+  return JSON.stringify([
+    record.label,
+    record.key,
+    record.properties,
+  ]).toLocaleLowerCase();
+}
+
 /** Hiding a type also hides incident edges, preserving a valid displayed graph. */
 export function filterGraph(
   graph: Graph,
@@ -39,10 +48,8 @@ export function filterGraph(
   const excluded = new Set(hidden);
   const removed = new Set(hiddenIds),
     term = search.toLocaleLowerCase();
-  const matches = (record: any) =>
-    JSON.stringify([record.label, record.key, record.properties])
-      .toLocaleLowerCase()
-      .includes(term) &&
+  const matches = (record: Entity) =>
+    searchText(record).includes(term) &&
     propertyRules.every((rule) => matchesProperty(record, rule));
   const matchedEdges = graph.edges.filter(
     (e) => !excluded.has(e.label) && !removed.has(e.id) && matches(e),
@@ -70,6 +77,28 @@ export function filterGraph(
         ids.has(edge.target!),
     ),
   };
+}
+
+/**
+ * Table rows for the shared Find text and property conditions. `filterGraph` keeps every
+ * relationship between retained nodes so the drawing stays connected; a table row must contain
+ * the Find text itself, and must match each condition on a property it has. Rows without the
+ * property stay, as they do in the graph.
+ */
+export function tableRows(
+  entities: Entity[],
+  propertyRules: PropertyRule[],
+  search = "",
+): Entity[] {
+  const term = search.toLocaleLowerCase();
+  return entities.filter(
+    (entity) =>
+      (!term || searchText(entity).includes(term)) &&
+      propertyRules.every(
+        (rule) =>
+          !(rule.field in entity.properties) || matchesProperty(entity, rule),
+      ),
+  );
 }
 
 /** Badge centre on the node's upper-right diagonal, overlapping the rim by a tenth of the badge so it stays attached without covering the node. */

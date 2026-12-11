@@ -1087,9 +1087,25 @@ impl Service {
                             "Query results changed"
                         );
                         let offset = request["offset"].as_u64().unwrap_or(0) as usize;
-                        Ok(
-                            json!({"rows":result.rows.iter().skip(offset).take(100).collect::<Vec<_>>(),"totalRows":result.total_rows}),
-                        )
+                        // Search, conditions and sort apply to every retained row before paging.
+                        let records: crate::values::RowQuery = match request.get("records") {
+                            Some(records) if !records.is_null() => {
+                                serde_json::from_value(records.clone())
+                                    .context("Invalid row search, conditions or sort")?
+                            }
+                            _ => Default::default(),
+                        };
+                        let columns: Vec<&str> =
+                            result.fields.iter().map(|f| f.name.as_str()).collect();
+                        let matched = crate::values::select_rows(&result.rows, &columns, &records)?;
+                        let page: Vec<usize> =
+                            matched.iter().skip(offset).take(100).copied().collect();
+                        Ok(json!({
+                            "rows": page.iter().map(|&i| &result.rows[i]).collect::<Vec<_>>(),
+                            "rowNumbers": page.iter().map(|&i| i + 1).collect::<Vec<_>>(),
+                            "totalRows": result.total_rows,
+                            "matchedRows": matched.len(),
+                        }))
                     }
                     _ => bail!("Unknown operation: {op}"),
                 }

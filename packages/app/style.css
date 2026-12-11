@@ -1120,6 +1120,45 @@ th.row-index {
   font-size: 11px;
   color: var(--muted);
 }
+.result-summary button {
+  font-size: 11px;
+  padding: 4px 9px;
+}
+.records-search {
+  width: 220px;
+  font-size: 11px;
+  padding: 5px 9px;
+}
+.type-picker select {
+  font-size: 11px;
+  padding: 4px 8px;
+}
+th .sort-header {
+  padding: 0;
+  background: none;
+  border: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+th .sort-header span {
+  color: var(--muted);
+}
+.entity-table th,
+.entity-table td {
+  min-width: 90px;
+}
+th .column-filter {
+  display: block;
+  width: 100%;
+  min-width: 70px;
+  max-width: 180px;
+  margin-top: 6px;
+  font-size: 11px;
+  padding: 3px 6px;
+  font-weight: 400;
+}
 .pagination {
   display: flex;
   align-items: center;
