@@ -402,11 +402,6 @@ fn validate_query_shape(query: &lance_csr::ast::CypherQuery) -> Result<()> {
         .collect();
     // shortcut: multiple UNWIND clauses can panic in the pinned engine; enable after its upstream regression is fixed.
     ensure!(clauses.iter().filter(|c|matches!(c,ReadingClause::Unwind(_))).count()<=1,"Multiple UNWIND clauses are unavailable in this engine revision. Use one UNWIND or separate queries.");
-    for clause in clauses {
-        if let ReadingClause::Call(inner) = clause {
-            validate_query_shape(inner)?;
-        }
-    }
     for branch in &query.union_branches {
         validate_query_shape(&branch.query)?;
     }
