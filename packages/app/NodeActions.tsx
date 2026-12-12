@@ -155,6 +155,20 @@ export function NodeActions({
       )}
       {showQueries && (
         <div className="context-query-list">
+          {stage &&
+            actions.map((a) => (
+              <button
+                key={a.id}
+                role="menuitem"
+                disabled={a.disabled}
+                onClick={a.run}
+              >
+                <span className="ring-symbol" aria-hidden="true">
+                  {a.symbol}
+                </span>{" "}
+                {a.label}
+              </button>
+            ))}
           <strong>{stage ? "Global saved queries" : `${title} queries`}</strong>
           {queries.length ? (
             queries.map((q) => (

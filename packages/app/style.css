@@ -2609,6 +2609,9 @@ th .column-filter {
   border: 1px solid var(--accent);
   background: color-mix(in srgb, var(--warm) 20%, transparent);
 }
+.graph-canvas[data-drawing] canvas {
+  cursor: crosshair;
+}
 .query-prompt,
 .visual-panel {
   display: flex;

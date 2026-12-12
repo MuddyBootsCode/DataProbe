@@ -86,7 +86,9 @@ import {
   checkVisual,
   collapseAdded,
   projectionRules,
+  addSelectionGroup,
   type ExpansionAdded,
+  type GroupRule,
   type VisualSettings,
 } from "./graph-interactions";
 import {
@@ -127,6 +129,8 @@ import { parseBindLink } from "./bind-link";
 import { isCapitalised, sortByCase } from "./sidebar-lists";
 
 const APP_VERSION = "0.1.0";
+// Each node is one read-only query; a run expands at most this many, and running again continues.
+const EXPAND_ALL_LIMIT = 25;
 
 const LAST_OPEN = "probe:last-open";
 const RECENT = "probe:recent";
@@ -303,7 +307,14 @@ export function ProbeApp({ provider }: { provider: Provider }) {
     [localPanel, setLocalPanel] = useState<string | null>(null),
     [graphSearch, setGraphSearch] = useState(""),
     [hiddenIds, setHiddenIds] = useState<string[]>([]),
-    [focus, setFocus] = useState<{ name: string; hidden: string[] }>(),
+    [focus, setFocus] = useState<{
+      name: string;
+      hidden: string[];
+      selection?: boolean;
+    }>(),
+    // Groups made from a selection are view-only for the session.
+    [selectionGroups, setSelectionGroups] = useState<GroupRule[]>([]),
+    [expandAllCancel, setExpandAllCancel] = useState<(() => void) | null>(null),
     [selectedIds, setSelectedIds] = useState<string[]>([]),
     [restoredPositions, setRestoredPositions] = useState<
       Record<string, { x: number; y: number }>
@@ -318,13 +329,14 @@ export function ProbeApp({ provider }: { provider: Provider }) {
     graph: Graph;
     hiddenTypes: string[];
     hiddenIds: string[];
-    focus?: { name: string; hidden: string[] };
+    focus?: { name: string; hidden: string[]; selection?: boolean };
     search: string;
     rules: PropertyRule[];
     selectedIds: string[];
     positions: Record<string, { x: number; y: number }>;
     expandedGroups: string[];
     expansions: Record<string, ExpansionAdded>;
+    selectionGroups: GroupRule[];
   };
   const [explorePast, setExplorePast] = useState<ExplorationState[]>([]),
     [exploreFuture, setExploreFuture] = useState<ExplorationState[]>([]);
@@ -586,6 +598,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
     setPropertyRules([]);
     setExpandedGroups([]);
     setExpansions({});
+    setSelectionGroups([]);
     setRoute(undefined);
     setParameterQuery(null);
     setLocalWork(local);
@@ -1265,11 +1278,105 @@ export function ProbeApp({ provider }: { provider: Provider }) {
       if (ticket === generation.current) setBusy("");
     }
   }
+  /** Expands each node in turn through the read-only expand path, as one Undo step. */
+  async function expandAll(entities: Entity[]) {
+    if (running || busy) return;
+    const todo = entities
+      .filter((e) => !expansions[e.id])
+      .slice(0, EXPAND_ALL_LIMIT);
+    if (!todo.length) {
+      setExpandNote({
+        graph: graphRef.current,
+        text: "Every selected node is already expanded",
+      });
+      return;
+    }
+    const ticket = generation.current,
+      before = explorationState(),
+      added = { ...expansions };
+    // Anything else that replaces the graph (Undo, a new query) ends the run without recording it.
+    let expected = graphRef.current,
+      cancelled = false,
+      requestId = "",
+      truncated = false,
+      done = 0;
+    setExpandAllCancel(() => () => {
+      cancelled = true;
+      if (requestId) void request("cancel", { requestId });
+    });
+    setError("");
+    // One Undo step for the run, recorded before it starts so a view change made meanwhile
+    // (Hide selected, a filter) lands after it in the history.
+    setExplorePast((p) => [...p.slice(-9), before]);
+    setExploreFuture([]);
+    try {
+      for (const entity of todo) {
+        if (cancelled) break;
+        setBusy(`Expanding ${done + 1} of ${todo.length}`);
+        const compiled = await request<CompiledExpansion>("neighbor-compile", {
+          label: entity.label,
+          entityId: entity.id,
+        });
+        const stale = () =>
+          cancelled ||
+          ticket !== generation.current ||
+          graphRef.current !== expected;
+        if (stale()) break;
+        requestId = crypto.randomUUID();
+        const incoming = await previewExpansion(compiled, requestId);
+        requestId = "";
+        if (stale()) break;
+        const current = graphRef.current,
+          next = mergeGraph(current, incoming.graph, settings.nodeLimit),
+          nodes = new Set(current.nodes.map((n) => n.id)),
+          edges = new Set(current.edges.map((e) => e.id));
+        const addition = (added[entity.id] = {
+          nodes: next.nodes.filter((n) => !nodes.has(n.id)).map((n) => n.id),
+          edges: next.edges.filter((e) => !edges.has(e.id)).map((e) => e.id),
+        });
+        truncated ||= !!(incoming.truncated || next.truncated);
+        graphRef.current = expected = next;
+        setGraph(next);
+        // Graph and expansion records change together, so any snapshot taken mid-run is consistent.
+        setExpansions((current) => ({ ...current, [entity.id]: addition }));
+        setExpandedGraph(true);
+        done++;
+      }
+    } catch (e) {
+      if (!cancelled && ticket === generation.current) setError(String(e));
+    } finally {
+      setExpandAllCancel(null);
+      if (ticket === generation.current) {
+        setBusy("");
+        // A run that changed nothing leaves no Undo step, unless something was recorded after it.
+        if (!done)
+          setExplorePast((p) =>
+            p[p.length - 1] === before ? p.slice(0, -1) : p,
+          );
+        if (done && graphRef.current === expected) {
+          const rest = entities.filter((e) => !added[e.id]).length;
+          setExpandNote({
+            graph: graphRef.current,
+            text: `Expanded ${done} of ${todo.length} selected nodes${rest ? ` · ${rest} not expanded, run again for the rest` : ""}`,
+          });
+        }
+        if (truncated)
+          setError(
+            "Neighbor results are bounded by 100 paths and the configured graph budget; additional relationships may exist.",
+          );
+      }
+    }
+  }
   // Derived from the hidden records, so Undo, Restore hidden records and a new graph all end the view.
   const nodeQueries =
     selection?.kind === "entity"
       ? savedQueriesDraft.filter((q) => q.nodeType === selection.entity.label)
       : [];
+  // Selection groups come first, so a node chosen for one leaves its property group.
+  const groupRules = useMemo(
+    () => [...selectionGroups, ...(source?.workspace.visual?.groups || [])],
+    [selectionGroups, source?.workspace.visual?.groups],
+  );
   // Undo of a merge that added only a relationship leaves both nodes, so relationships count too.
   const shownRoute =
     route && routeOnStage(graph, route.ids) ? route : undefined;
@@ -1291,13 +1398,16 @@ export function ProbeApp({ provider }: { provider: Provider }) {
     if (sourceRef.current?.project)
       scheduleSave("savedQueries", "preferences", { savedQueries: queries });
   }
-  async function previewExpansion(compiled: CompiledExpansion) {
+  async function previewExpansion(
+    compiled: CompiledExpansion,
+    requestId: string = crypto.randomUUID(),
+  ) {
     const ticket = generation.current;
     const value = await request<QueryResult>("query", {
       query: compiled.query,
       parameters: compiled.parameters,
       purpose: "preview",
-      requestId: crypto.randomUUID(),
+      requestId,
     });
     if (ticket !== generation.current)
       throw new Error(
@@ -1336,6 +1446,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
       positions: structuredClone(restoredPositions),
       expandedGroups: [...expandedGroups],
       expansions: structuredClone(expansions),
+      selectionGroups,
     };
   }
   function rememberExploration() {
@@ -1355,6 +1466,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
     setRestoredPositions(state.positions);
     setExpandedGroups(state.expandedGroups);
     setExpansions(state.expansions);
+    setSelectionGroups(state.selectionGroups);
     setExpandedGraph(true);
   }
   function updateLocalWork(next: LocalWork) {
@@ -2270,7 +2382,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
                       className="icon"
                       title="Undo view"
                       aria-label="Undo view"
-                      disabled={!explorePast.length}
+                      disabled={!explorePast.length || !!busy}
                       onClick={undoView}
                     >
                       <FontAwesomeIcon icon={faRotateLeft} />
@@ -2279,7 +2391,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
                       className="icon"
                       title="Redo view"
                       aria-label="Redo view"
-                      disabled={!exploreFuture.length}
+                      disabled={!exploreFuture.length || !!busy}
                       onClick={() => {
                         const snapshot = explorationState();
                         setExplorePast((p) => [...p.slice(-9), snapshot]);
@@ -2640,10 +2752,45 @@ export function ProbeApp({ provider }: { provider: Provider }) {
                     // The ring can keep a multi-selection; most of it is about to be hidden.
                     setSelectedIds([]);
                   }}
+                  onKeepOnly={(ids) => {
+                    rememberExploration();
+                    const keep = new Set(ids),
+                      // The whole loaded graph, so records past the node limit cannot fill the freed slots.
+                      others = graph.nodes
+                        .filter((n) => !keep.has(n.id) && !hiddenSet.has(n.id))
+                        .map((n) => n.id);
+                    // Carry an earlier focus forward so Show all restores both.
+                    const hidden = [
+                      ...new Set([...(activeFocus?.hidden || []), ...others]),
+                    ];
+                    setHiddenIds((v) => [...new Set([...v, ...others])]);
+                    setFocus(
+                      hidden.length
+                        ? {
+                            name: `${ids.filter((id) => visibleGraph.nodes.some((n) => n.id === id)).length} selected nodes`,
+                            hidden,
+                            selection: true,
+                          }
+                        : undefined,
+                    );
+                  }}
+                  onExpandAll={(entities) => void expandAll(entities)}
+                  onGroup={(ids) => {
+                    rememberExploration();
+                    const id = `selection-${crypto.randomUUID()}`;
+                    setSelectionGroups((v) =>
+                      addSelectionGroup(v, visibleGraph.nodes, ids, id),
+                    );
+                    setSelectedIds([]);
+                    setSelection(null);
+                  }}
                   notice={
                     activeFocus ? (
                       <>
-                        Neighbourhood of <strong>{activeFocus.name}</strong>
+                        {activeFocus.selection
+                          ? "Showing only "
+                          : "Neighbourhood of "}
+                        <strong>{activeFocus.name}</strong>
                         <span>·</span>
                         <button
                           onClick={() => {
@@ -2677,7 +2824,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
                   }
                   onUndo={undoView}
                   canUndo={!!explorePast.length}
-                  groups={source.workspace.visual?.groups || []}
+                  groups={groupRules}
                   expandedGroups={expandedGroups}
                   onToggleGroup={(id) => {
                     rememberExploration();
@@ -2768,6 +2915,9 @@ export function ProbeApp({ provider }: { provider: Provider }) {
               <div className="loading-overlay" role="status">
                 <span className="spinner" />
                 {busy}…
+                {expandAllCancel && (
+                  <button onClick={expandAllCancel}>Cancel</button>
+                )}
               </div>
             )}
           </div>

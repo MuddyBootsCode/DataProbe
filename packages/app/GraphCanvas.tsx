@@ -19,7 +19,7 @@ import {
 import { layouts, layoutPositions, graphScope } from "./layouts";
 import type { Layout } from "./layouts";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
-import { NodeActions } from "./NodeActions";
+import { NodeActions, type CanvasAction } from "./NodeActions";
 import {
   groupedGraph,
   groupRadius,
@@ -50,6 +50,10 @@ function GestureList() {
       </li>
       <li>
         <kbd>Double-click</kbd> a node to expand or collapse its neighbours
+      </li>
+      <li>
+        <kbd>Right-click</kbd> empty canvas to box select; <kbd>Shift</kbd> adds
+        to the selection, <kbd>Esc</kbd> cancels
       </li>
       <li>
         <kbd>Ctrl</kbd> + drag to select a rectangle of records
@@ -141,6 +145,9 @@ export function GraphCanvas({
   onExpand,
   onHide,
   onNeighbourhood,
+  onKeepOnly,
+  onExpandAll,
+  onGroup,
   notice,
   onUndo,
   canUndo = false,
@@ -170,6 +177,9 @@ export function GraphCanvas({
   onExpand?: (entity: Entity, reveal?: boolean) => void;
   onHide?: (ids: string[]) => void;
   onNeighbourhood?: (entity: Entity) => void;
+  onKeepOnly?: (ids: string[]) => void;
+  onExpandAll?: (entities: Entity[]) => void;
+  onGroup?: (ids: string[]) => void;
   notice?: ReactNode;
   onUndo?: () => void;
   canUndo?: boolean;
@@ -187,7 +197,8 @@ export function GraphCanvas({
     positions: Record<string, { x: number; y: number }>,
   ) => void;
 }) {
-  const [selectionMode, setSelectionMode] = useState(false);
+  // The armed one-shot drawing tool; Ctrl + drag draws a box without arming one.
+  const [selectionMode, setSelectionMode] = useState<"box" | null>(null);
   const [gesturesSeen, setGesturesSeen] = useState(() => {
     try {
       return localStorage.getItem(GESTURES_SEEN) === "1";
@@ -203,6 +214,8 @@ export function GraphCanvas({
     [rectangle, setRectangle] = useState<{
       start: { x: number; y: number };
       end: { x: number; y: number };
+      add: boolean;
+      cancelled?: boolean;
     } | null>(null);
   const boxDrag = useRef<typeof rectangle>(null),
     suppressClick = useRef(false),
@@ -484,6 +497,20 @@ export function GraphCanvas({
       api.current?.resumeAnimation();
     };
   }, [menu, data, size.width, size.height]);
+  // Always attached and reading the drag ref, so Escape works before a re-render.
+  useEffect(() => {
+    const key = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setSelectionMode(null);
+      if (!boxDrag.current) return;
+      // The release still arrives; it ends the cancelled drawing without selecting or clicking.
+      boxDrag.current.cancelled = true;
+      setRectangle(null);
+      api.current?.resumeAnimation();
+    };
+    document.addEventListener("keydown", key);
+    return () => document.removeEventListener("keydown", key);
+  }, []);
   function persistPins() {
     const pins = { ...positions.current[positionScope] };
     onPositionsChange?.(pins);
@@ -495,7 +522,10 @@ export function GraphCanvas({
     } catch {}
   }
   function pin(node: Node) {
-    const pins = (positions.current[positionScope] ||= {});
+    // A copy: the old map is the parent's restoredPositions, which Undo snapshots.
+    const pins = (positions.current[positionScope] = {
+      ...positions.current[positionScope],
+    });
     if (pins[node.id]) {
       delete pins[node.id];
       node.fx = undefined;
@@ -550,6 +580,120 @@ export function GraphCanvas({
     graph.nodes.some((n) => n.id === pathOther)
       ? [menu.node.id, pathOther]
       : null;
+  const pathActions: CanvasAction[] = onFindPath
+    ? [
+        {
+          id: "path",
+          label: "Find path",
+          symbol: "⇝",
+          disabled: !pathPair,
+          hint: pathPair
+            ? undefined
+            : "Select exactly two nodes to find a path between them",
+          run: () => {
+            onFindPath(pathPair!);
+            setMenu(null);
+          },
+        },
+      ]
+    : [];
+  const nodeIds = new Set(graph.nodes.map((n) => n.id)),
+    selectedNodes = hideIds.filter((id) => nodeIds.has(id)),
+    // A selected node's ring acts on the whole selection; a group keeps its own ring.
+    selectionRing =
+      !!menu?.node && !menu.node.group && selectedNodes.length > 1,
+    // Pins apply to drawn nodes: a collapsed group counts once when all its members are selected.
+    chosen = new Set(selectedNodes),
+    pinTargets = (data.nodes as Node[]).filter((n) =>
+      n.group
+        ? !n.group.expanded && n.group.members.every((id) => chosen.has(id))
+        : chosen.has(n.id),
+    ),
+    allPinned = pinTargets.every(
+      (n) => positions.current[positionScope]?.[n.id],
+    );
+  function pinAll(nodes: Node[], on: boolean) {
+    const pins = (positions.current[positionScope] = {
+      ...positions.current[positionScope],
+    });
+    for (const node of nodes) {
+      if (on) {
+        node.fx = node.x || 0;
+        node.fy = node.y || 0;
+        pins[node.id] = { x: node.fx, y: node.fy };
+      } else {
+        delete pins[node.id];
+        node.fx = undefined;
+        node.fy = undefined;
+      }
+    }
+    positionGroupMembers(data.nodes);
+    persistPins();
+    setMenu(null);
+    api.current?.d3ReheatSimulation();
+  }
+  function run(action: () => void) {
+    return () => {
+      action();
+      setMenu(null);
+    };
+  }
+  // Empty canvas offers the drawing tools; a selected node's ring offers whole-selection actions.
+  const extraActions: CanvasAction[] = !menu?.node
+    ? [
+        {
+          id: "box",
+          label: "Box select",
+          symbol: "▭",
+          run: run(() => setSelectionMode("box")),
+        },
+      ]
+    : [
+        ...pathActions,
+        {
+          id: "expand-all",
+          label: `Expand all · ${selectedNodes.length}`,
+          symbol: "↔",
+          disabled: !onExpandAll,
+          run: run(() => {
+            const ids = new Set(selectedNodes);
+            onExpandAll?.(graph.nodes.filter((n) => ids.has(n.id)));
+          }),
+        },
+        {
+          id: "keep-only",
+          label: `Keep only · ${selectedNodes.length}`,
+          symbol: "◎",
+          disabled: !onKeepOnly,
+          run: run(() => onKeepOnly?.(hideIds)),
+        },
+        {
+          id: "pin-all",
+          label: `${allPinned ? "Unpin" : "Pin"} all · ${pinTargets.length}`,
+          symbol: "⌖",
+          run: () => pinAll(pinTargets, !allPinned),
+        },
+        {
+          id: "group",
+          label: `Group · ${selectedNodes.length}`,
+          symbol: "⊕",
+          disabled: !onGroup,
+          run: run(() => onGroup?.(selectedNodes)),
+        },
+        {
+          id: "hide",
+          label: `Hide · ${hideIds.length}`,
+          symbol: "−",
+          run: run(() => onHide?.(hideIds)),
+        },
+        {
+          id: "undo",
+          label: "Undo",
+          symbol: "↶",
+          disabled: !canUndo,
+          run: run(() => onUndo?.()),
+        },
+      ];
   const routeSet = useMemo(
     () => (route?.length ? new Set(route) : null),
     [route],
@@ -575,18 +719,21 @@ export function GraphCanvas({
     event.stopPropagation();
     event.currentTarget.setPointerCapture(event.pointerId);
     api.current?.pauseAnimation();
-    boxDrag.current = { start: p, end: p };
+    boxDrag.current = {
+      start: p,
+      end: p,
+      add: event.shiftKey,
+    };
     setRectangle(boxDrag.current);
   }
   function moveBox(event: React.PointerEvent<HTMLDivElement>) {
     if (!boxDrag.current) return;
     event.preventDefault();
     event.stopPropagation();
-    const r = event.currentTarget.getBoundingClientRect();
-    boxDrag.current = {
-      ...boxDrag.current,
-      end: { x: event.clientX - r.left, y: event.clientY - r.top },
-    };
+    if (boxDrag.current.cancelled) return;
+    const r = event.currentTarget.getBoundingClientRect(),
+      end = { x: event.clientX - r.left, y: event.clientY - r.top };
+    boxDrag.current = { ...boxDrag.current, end };
     setRectangle(boxDrag.current);
   }
   function endBox(event: React.PointerEvent<HTMLDivElement>) {
@@ -600,20 +747,22 @@ export function GraphCanvas({
     if (event.currentTarget.hasPointerCapture(event.pointerId))
       event.currentTarget.releasePointerCapture(event.pointerId);
     suppressClick.current = true;
-    setSelectionMode(false);
+    setSelectionMode(null);
+    if (box.cancelled) return;
+    const base = box.add ? selectedIds : [];
     if (Math.hypot(box.start.x - box.end.x, box.start.y - box.end.y) < 3) {
-      onClear?.();
+      if (!box.add) onClear?.();
       return;
     }
+    const screen = (n: Node) =>
+      api.current!.graph2ScreenCoords(n.x || 0, n.y || 0);
     const rect = {
         left: Math.min(box.start.x, box.end.x),
         right: Math.max(box.start.x, box.end.x),
         top: Math.min(box.start.y, box.end.y),
         bottom: Math.max(box.start.y, box.end.y),
       },
-      ids = new Set(selectedIds);
-    const screen = (n: Node) =>
-      api.current!.graph2ScreenCoords(n.x || 0, n.y || 0);
+      ids = new Set(base);
     for (const n of data.nodes as Node[]) {
       if (inRect(screen(n), rect))
         (n.group?.members || [n.id]).forEach((id) => ids.add(id));
@@ -668,6 +817,7 @@ export function GraphCanvas({
       onPointerDownCapture={startBox}
       onPointerMoveCapture={moveBox}
       onPointerUpCapture={endBox}
+      data-drawing={selectionMode || undefined}
       onPointerCancel={() => {
         boxDrag.current = null;
         setRectangle(null);
@@ -1023,12 +1173,23 @@ export function GraphCanvas({
           }}
         />
       )}
-      {notice && <div className="canvas-notice">{notice}</div>}
+      {selectionMode ? (
+        <div className="canvas-notice" role="status">
+          Drag a box around records
+          <span>·</span>Shift adds<span>·</span>Esc cancels
+        </div>
+      ) : (
+        notice && <div className="canvas-notice">{notice}</div>
+      )}
       {menu && (
         <NodeActions
           x={menu.node ? size.width / 2 : menu.x}
           y={menu.node ? size.height / 2 : menu.y}
-          title={menu.node?.label || "Stage"}
+          title={
+            selectionRing
+              ? `Selection of ${selectedNodes.length}`
+              : menu.node?.label || "Stage"
+          }
           stage={!menu.node}
           onClose={() => setMenu(null)}
           queries={savedQueries.filter((q) =>
@@ -1041,7 +1202,7 @@ export function GraphCanvas({
             setMenu(null);
           }}
           actions={
-            menu.node
+            menu.node && !selectionRing
               ? [
                   {
                     id: "expand",
@@ -1080,23 +1241,7 @@ export function GraphCanvas({
                       setMenu(null);
                     },
                   },
-                  ...(onFindPath
-                    ? [
-                        {
-                          id: "path",
-                          label: "Find path",
-                          symbol: "⇝",
-                          disabled: !pathPair,
-                          hint: pathPair
-                            ? undefined
-                            : "Select exactly two nodes to find a path between them",
-                          run: () => {
-                            onFindPath(pathPair!);
-                            setMenu(null);
-                          },
-                        },
-                      ]
-                    : []),
+                  ...pathActions,
                   {
                     id: "pin",
                     label: positions.current[positionScope]?.[menu.node.id]
@@ -1126,7 +1271,7 @@ export function GraphCanvas({
                     },
                   },
                 ]
-              : []
+              : extraActions
           }
         />
       )}
@@ -1164,10 +1309,10 @@ export function GraphCanvas({
           <button
             title="Rectangle selection (Ctrl + drag)"
             aria-label="Select with rectangle"
-            aria-pressed={selectionMode}
+            aria-pressed={selectionMode === "box"}
             onClick={() => {
               setMenu(null);
-              setSelectionMode((v) => !v);
+              setSelectionMode((v) => (v === "box" ? null : "box"));
             }}
           >
             <FontAwesomeIcon icon={faObjectGroup} />

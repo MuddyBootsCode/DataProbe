@@ -7,6 +7,7 @@ import {
   groupRadius,
   positionGroupMembers,
   contextSelection,
+  addSelectionGroup,
 } from "./graph-interactions";
 const node = (id: string, make: string) => ({
   id,
@@ -190,4 +191,47 @@ it("keeps the selection when the right-clicked node is part of it", () => {
   expect(contextSelection(["a", "b"], selected)).toBe(selected);
   expect(contextSelection(["a", "c"], selected)).toEqual(["a", "c"]);
   expect(contextSelection(["a"], [])).toEqual(["a"]);
+});
+it("a new selection group takes its nodes from an earlier one", () => {
+  const graph = {
+    nodes: [node("a", "Ford"), node("b", "Ford"), node("c", "Ford")],
+    edges: [],
+    truncated: false,
+  };
+  const first = addSelectionGroup([], graph.nodes, ["a", "b"], "one");
+  const both = addSelectionGroup(first, graph.nodes, ["a", "b", "c"], "two");
+  const grouped = groupedGraph(graph, both, []);
+  expect(grouped.nodes.map((n) => n.id)).toEqual(["__view_group:two"]);
+  expect(both[0]).toMatchObject({ label: "Vehicle", value: "Selection 2" });
+  // Nothing selected that is still in the graph makes no group.
+  expect(addSelectionGroup(both, graph.nodes, ["gone"], "three")).toBe(both);
+});
+it("groups a fixed list of node IDs from a selection", () => {
+  const original = {
+    nodes: [node("1", "Toyota"), node("2", "Ford"), node("3", "Ford")],
+    edges: [edge("a", "1", "3")],
+    truncated: false,
+  };
+  const grouped = groupedGraph(
+    original,
+    [
+      {
+        id: "s",
+        label: "Vehicle",
+        property: "selection",
+        value: "Selection 1",
+        ids: ["1", "2"],
+      },
+    ],
+    [],
+  );
+  const group = grouped.nodes.find((n) => n.id === "__view_group:s")!;
+  expect((group as { group?: { members: string[] } }).group?.members).toEqual([
+    "1",
+    "2",
+  ]);
+  expect(group.key).toBe("Selection 1");
+  expect(grouped.nodes.map((n) => n.id).sort()).toEqual(
+    ["3", "__view_group:s"].sort(),
+  );
 });

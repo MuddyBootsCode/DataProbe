@@ -4,6 +4,8 @@ export interface GroupRule {
   label: string;
   property: string;
   value: string;
+  /** A group made from a selection holds a fixed list of node IDs instead of a property rule. */
+  ids?: string[];
 }
 export interface VirtualProperty {
   id: string;
@@ -25,6 +27,33 @@ export type ViewEntity = Entity & {
   group?: { id: string; members: string[]; expanded: boolean };
   memberEdges?: string[];
 };
+/**
+ * A group made from a selection goes first, so it takes its nodes from earlier groups (first match
+ * wins in groupedGraph). The most common type among its nodes gives it its icon and colour.
+ */
+export function addSelectionGroup(
+  groups: GroupRule[],
+  nodes: Entity[],
+  ids: string[],
+  id: string,
+): GroupRule[] {
+  const chosen = new Set(ids),
+    labels = new Map<string, number>();
+  for (const n of nodes)
+    if (chosen.has(n.id)) labels.set(n.label, (labels.get(n.label) || 0) + 1);
+  const label = [...labels].sort((a, b) => b[1] - a[1])[0]?.[0];
+  if (!label) return groups;
+  return [
+    {
+      id,
+      label,
+      property: "selection",
+      value: `Selection ${groups.length + 1}`,
+      ids,
+    },
+    ...groups,
+  ];
+}
 /** Group projection retains the original graph; synthetic identities never reach storage or inspect RPCs. */
 export function groupedGraph(
   graph: Graph,
@@ -34,12 +63,15 @@ export function groupedGraph(
   const membership = new Map<string, string>(),
     groups: ViewEntity[] = [];
   for (const rule of rules) {
+    const fixed = rule.ids && new Set(rule.ids);
     const members = graph.nodes
       .filter(
         (n) =>
-          n.label === rule.label &&
           !membership.has(n.id) &&
-          String(n.properties[rule.property]) === rule.value,
+          (fixed
+            ? fixed.has(n.id)
+            : n.label === rule.label &&
+              String(n.properties[rule.property]) === rule.value),
       )
       .map((n) => n.id);
     if (!members.length) continue;
