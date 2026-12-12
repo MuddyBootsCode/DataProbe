@@ -32,6 +32,17 @@ import {
 } from "./graph-interactions";
 import type { SavedQuery } from "./types";
 import {
+  arrangeForce,
+  holdForce,
+  pushClear,
+  release,
+  settle,
+  sizesChanged,
+  type Point,
+  type Positions,
+} from "./stable-layout";
+import {
+  faArrowsRotate,
   faObjectGroup,
   faUnlock,
   faLayerGroup,
@@ -71,7 +82,7 @@ function GestureList() {
   );
 }
 
-type Node = NodeObject & ViewEntity;
+type Node = NodeObject & ViewEntity & { layoutAnchor?: Point };
 type Link = LinkObject<Node> & {
   entity: Entity;
   __controlPoints?: number[] | null;
@@ -233,6 +244,13 @@ export function GraphCanvas({
   const positions = useRef<
     Record<string, Record<string, { x: number; y: number }>>
   >({});
+  // Where the settled Force layout fixed each node, kept apart from user pins.
+  const settled = useRef<Record<string, Positions>>({});
+  const fullLayout = useRef(true);
+  const [relayouts, setRelayouts] = useState(0);
+  const appliedRelayouts = useRef(0);
+  const holding = useRef(false);
+  const emittedPins = useRef<{ scope: string; pins: Positions } | null>(null);
   const scope = graphScope(source, schema);
   const [localLayout, setLayout] = useState<Layout>(() => {
     try {
@@ -248,13 +266,22 @@ export function GraphCanvas({
   const positionScope = `${scope}:${layout}`;
   useEffect(() => {
     if (!restoredPositions) return;
+    // Pins this canvas just reported come back as props; they are already applied.
+    if (
+      emittedPins.current?.pins === restoredPositions &&
+      emittedPins.current.scope === positionScope
+    )
+      return;
     localStorage.setItem(
       `graph-layout:${positionScope}`,
       JSON.stringify(restoredPositions),
     );
     positions.current[positionScope] = restoredPositions;
+    // Nodes without a restored pin go back to where the settled layout fixed them.
+    const kept =
+      layout === "force" ? (settled.current[positionScope] ?? {}) : {};
     for (const node of data.nodes) {
-      const p = restoredPositions[node.id];
+      const p = restoredPositions[node.id] ?? kept[node.id];
       if (!p) {
         node.fx = undefined;
         node.fy = undefined;
@@ -298,11 +325,32 @@ export function GraphCanvas({
         : layoutPositions(projected, layout),
       previous,
     );
+    if (layout === "force") {
+      // Settled nodes stay fixed and added nodes start beside their origin.
+      // Only a new graph or Re-layout runs the full layout.
+      const relayout = appliedRelayouts.current !== relayouts;
+      appliedRelayouts.current = relayouts;
+      const kept =
+        !relayout &&
+        arrangeForce(next.nodes, next.links, {
+          previous,
+          settled: settled.current[positionScope] ?? {},
+          pins: positions.current[positionScope] ?? {},
+        });
+      if (!kept) settled.current[positionScope] = {};
+      fullLayout.current = !kept;
+    }
     for (const group of next.nodes as Node[]) {
       if (!group.group) continue;
       const members = group.group.members;
       const old = members.map((id) => previous[id]).filter(Boolean);
+      // In the Force layout a pinned or settled group stays where it was fixed.
+      const fixed =
+        layout === "force" && group.fx !== undefined && group.fy !== undefined
+          ? { x: group.fx, y: group.fy }
+          : undefined;
       const center =
+        fixed ||
         previous[group.id] ||
         (old.length
           ? {
@@ -323,15 +371,29 @@ export function GraphCanvas({
           if (distance >= clearance) continue;
           const x = center.x + (distance ? dx / distance : 1) * clearance,
             y = center.y + (distance ? dy / distance : 0) * clearance;
-          Object.assign(other, { x, y });
-          if (other.fx !== undefined) Object.assign(other, { fx: x, fy: y });
+          if (layout === "force")
+            pushClear(
+              other,
+              { x, y },
+              !!positions.current[positionScope]?.[other.id],
+            );
+          else {
+            Object.assign(other, { x, y });
+            if (other.fx !== undefined) Object.assign(other, { fx: x, fy: y });
+          }
         }
       }
     }
     positionGroupMembers(next.nodes);
     priorData.current = { scope: positionScope, nodes: next.nodes };
     return next;
-  }, [projected, positionScope, layout]);
+  }, [projected, positionScope, layout, relayouts]);
+  // The same nodes in a new object restart ForceGraph's layout, warm-up included.
+  const [reruns, setReruns] = useState(0);
+  const shownData = useMemo(
+    () => (reruns ? { nodes: data.nodes, links: data.links } : data),
+    [data, reruns],
+  );
   // The first relationship between two nodes is straight; later ones, in either direction, curve.
   const parallel = useMemo(() => {
     const index = new Map<string, number>(),
@@ -474,11 +536,64 @@ export function GraphCanvas({
       (
         charge as typeof charge & { strength: (value: number) => void }
       ).strength(-4 * spacing);
-    // A weak pull to the centre stops disconnected pieces from drifting apart.
-    api.current?.d3Force("x", forceX<Node>(0).strength(0.1));
-    api.current?.d3Force("y", forceY<Node>(0).strength(0.1));
-    api.current?.d3ReheatSimulation();
+    // ForceGraph's own centring force shifts free nodes every tick when fixed
+    // nodes hold the centre of mass away from zero, so the anchor pull replaces it.
+    api.current?.d3Force("center", null);
+    anchorForces();
+    // Registered last, so it clears the velocity the other forces add while a node is dragged.
+    api.current?.d3Force(
+      "hold",
+      holdForce<Node>(() => holding.current) as unknown as Parameters<
+        ForceGraphMethods<Node, Link>["d3Force"]
+      >[1],
+    );
+    // Only a new graph or Re-layout reheats everything. For added nodes
+    // ForceGraph already starts a short run, and only they are free to move.
+    if (fullLayout.current) {
+      fullLayout.current = false;
+      api.current?.d3ReheatSimulation();
+    }
   }, [data, layout, nodeDistance, sizeSignature, mounted]);
+  // A new node distance or node size spreads the whole graph again.
+  const lastDistance = useRef(nodeDistance);
+  useEffect(() => {
+    if (lastDistance.current === nodeDistance) return;
+    lastDistance.current = nodeDistance;
+    setRelayouts((n) => n + 1);
+  }, [nodeDistance]);
+  const lastSizes = useRef<Record<string, number>>({});
+  useEffect(() => {
+    const sizes = Object.fromEntries(
+      nodeLabels.map((label) => [label, typeStyle(source, label).size]),
+    );
+    if (sizesChanged(lastSizes.current, sizes)) setRelayouts((n) => n + 1);
+    lastSizes.current = { ...lastSizes.current, ...sizes };
+  }, [sizeSignature]);
+  /** A weak pull to the centre stops disconnected pieces drifting apart; nodes laid out on their own are pulled to their anchor instead. */
+  function anchorForces() {
+    api.current?.d3Force(
+      "x",
+      forceX<Node>((n) => n.layoutAnchor?.x ?? 0).strength(0.1),
+    );
+    api.current?.d3Force(
+      "y",
+      forceY<Node>((n) => n.layoutAnchor?.y ?? 0).strength(0.1),
+    );
+  }
+  /** Released pins drift back among their neighbours; in the Force layout every other node stays fixed. */
+  function releaseLocally(ids: string[]) {
+    if (!ids.length) return;
+    const stored = settled.current[positionScope];
+    for (const id of ids) delete stored?.[id];
+    release(data.nodes as Node[], ids, data.links);
+    anchorForces();
+    positionGroupMembers(data.nodes);
+    // With reduced motion the cooldown is zero ticks, so a reheat would settle
+    // the released nodes before they move. A fresh graph object makes
+    // ForceGraph run its warm-up ticks first, without animation.
+    if (reduced) setReruns((n) => n + 1);
+    else api.current?.d3ReheatSimulation();
+  }
   useEffect(() => {
     let first = 0,
       second = 0;
@@ -513,6 +628,7 @@ export function GraphCanvas({
   }, []);
   function persistPins() {
     const pins = { ...positions.current[positionScope] };
+    emittedPins.current = { scope: positionScope, pins };
     onPositionsChange?.(pins);
     try {
       localStorage.setItem(
@@ -522,22 +638,26 @@ export function GraphCanvas({
     } catch {}
   }
   function pin(node: Node) {
-    // A copy: the old map is the parent's restoredPositions, which Undo snapshots.
+    // Copy the pin map so Undo snapshots remain intact.
     const pins = (positions.current[positionScope] = {
       ...positions.current[positionScope],
     });
-    if (pins[node.id]) {
-      delete pins[node.id];
-      node.fx = undefined;
-      node.fy = undefined;
-    } else {
+    const unpin = !!pins[node.id];
+    if (unpin) delete pins[node.id];
+    else {
       node.fx = node.x || 0;
       node.fy = node.y || 0;
       pins[node.id] = { x: node.fx, y: node.fy };
     }
     persistPins();
     setMenu(null);
-    api.current?.d3ReheatSimulation();
+    if (layout !== "force") {
+      if (unpin) {
+        node.fx = undefined;
+        node.fy = undefined;
+      }
+      api.current?.d3ReheatSimulation();
+    } else if (unpin) releaseLocally([node.id]);
   }
   function clearStage() {
     if (suppressClick.current) {
@@ -630,7 +750,8 @@ export function GraphCanvas({
     positionGroupMembers(data.nodes);
     persistPins();
     setMenu(null);
-    api.current?.d3ReheatSimulation();
+    if (!on && layout === "force") releaseLocally(nodes.map((node) => node.id));
+    else api.current?.d3ReheatSimulation();
   }
   function run(action: () => void) {
     return () => {
@@ -829,7 +950,7 @@ export function GraphCanvas({
           ref={api}
           width={size.width}
           height={size.height}
-          graphData={data}
+          graphData={shownData}
           backgroundColor={colors.background}
           nodeId="id"
           nodeRelSize={1}
@@ -925,11 +1046,24 @@ export function GraphCanvas({
             }
           }}
           onEngineStop={() => {
+            // Warm-up ticks skip onEngineTick, so members catch up with their group first.
+            positionGroupMembers(data.nodes);
+            // A drag held past the cooldown stops the engine with the layout
+            // unfinished; drag end restarts it, and the layout settles then.
+            if (layout === "force" && !holding.current)
+              settled.current[positionScope] = {
+                ...settled.current[positionScope],
+                ...settle(
+                  data.nodes as Node[],
+                  positions.current[positionScope] ?? {},
+                ),
+              };
             if (!dragged.current) fitGraph();
             initiallyFitted.current = true;
           }}
           onNodeDrag={(node) => {
             dragged.current = true;
+            holding.current = true;
             if (node.group?.expanded) positionGroupMembers(data.nodes);
           }}
           onNodeClick={(n, event) => {
@@ -985,13 +1119,16 @@ export function GraphCanvas({
             }
           }}
           onNodeDragEnd={(n) => {
+            holding.current = false;
             positionGroupMembers(data.nodes);
             if (n.x !== undefined && n.y !== undefined) {
               n.fx = n.x;
               n.fy = n.y;
               positions.current[positionScope] ??= {};
               positions.current[positionScope][n.id] = { x: n.x, y: n.y };
-              onPositionsChange?.({ ...positions.current[positionScope] });
+              const pins = { ...positions.current[positionScope] };
+              emittedPins.current = { scope: positionScope, pins };
+              onPositionsChange?.(pins);
               try {
                 localStorage.setItem(
                   `graph-layout:${positionScope}`,
@@ -1323,18 +1460,40 @@ export function GraphCanvas({
             title="Release all pinned positions"
             aria-label="Release all pins"
             onClick={() => {
-              for (const n of data.nodes) {
-                n.fx = undefined;
-                n.fy = undefined;
-              }
-              positionGroupMembers(data.nodes);
-              positions.current[positionScope] = {};
-              onPositionsChange?.({});
+              const pinned = Object.keys(
+                positions.current[positionScope] ?? {},
+              );
+              const none: Positions = {};
+              positions.current[positionScope] = none;
+              emittedPins.current = { scope: positionScope, pins: none };
+              onPositionsChange?.(none);
               localStorage.removeItem(`graph-layout:${positionScope}`);
-              api.current?.d3ReheatSimulation();
+              // Only user pins are released; the settled Force layout stays fixed.
+              if (layout === "force") releaseLocally(pinned);
+              else {
+                for (const n of data.nodes) {
+                  n.fx = undefined;
+                  n.fy = undefined;
+                }
+                positionGroupMembers(data.nodes);
+                api.current?.d3ReheatSimulation();
+              }
             }}
           >
             <FontAwesomeIcon icon={faUnlock} />
+          </button>
+        )}
+        {layout === "force" && (
+          <button
+            title="Re-layout: run the force layout again (pins stay)"
+            aria-label="Re-layout"
+            onClick={() => {
+              setMenu(null);
+              dragged.current = false;
+              setRelayouts((n) => n + 1);
+            }}
+          >
+            <FontAwesomeIcon icon={faArrowsRotate} />
           </button>
         )}
         <details className="layout-picker" data-popup>

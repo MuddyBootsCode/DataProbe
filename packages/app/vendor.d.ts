@@ -9,7 +9,11 @@ declare module "d3-force-3d" {
     initialize(nodes: T[], random?: () => number, dimensions?: number): void;
     strength(value: number): PositionForce<T>;
   };
-  /** Pulls nodes toward one coordinate; DataProbe uses it to keep components together. */
-  export function forceX<T>(x?: number): PositionForce<T>;
-  export function forceY<T>(y?: number): PositionForce<T>;
+  /** Pulls nodes toward a coordinate, fixed or per node; DataProbe uses it to keep components together. */
+  export function forceX<T>(
+    x?: number | ((node: T) => number),
+  ): PositionForce<T>;
+  export function forceY<T>(
+    y?: number | ((node: T) => number),
+  ): PositionForce<T>;
 }
