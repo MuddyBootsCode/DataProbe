@@ -12,6 +12,7 @@ import {
   graphData,
   linkMidpoint,
   linkArrow,
+  linkCurvature,
   graphBounds,
   nodeBadgeCenter,
 } from "./graph-data";
@@ -76,6 +77,22 @@ type Link = LinkObject<Node> & {
  *
  * With `nodeRadius`, (x, y) is the node centre and the badge sits outside that node; otherwise it is centred on (x, y).
  */
+let measureContext: CanvasRenderingContext2D | null | undefined;
+/** Width of label text in pixels; estimated where no canvas is available, as in tests. */
+function textWidth(text: string, size: number) {
+  if (!text) return 0;
+  if (measureContext === undefined) {
+    try {
+      measureContext = document.createElement("canvas").getContext("2d");
+    } catch {
+      measureContext = null;
+    }
+  }
+  if (!measureContext) return text.length * size * 0.55;
+  measureContext.font = `${size}px "Source Sans 3 Variable", system-ui`;
+  return measureContext.measureText(text).width;
+}
+
 function countBadge(
   ctx: CanvasRenderingContext2D,
   count: number | undefined,
@@ -302,13 +319,12 @@ export function GraphCanvas({
     priorData.current = { scope: positionScope, nodes: next.nodes };
     return next;
   }, [projected, positionScope, layout]);
-  // Relationship types between the same two node types bend apart instead of overlapping.
+  // The first relationship between two nodes is straight; later ones, in either direction, curve.
   const parallel = useMemo(() => {
     const index = new Map<string, number>(),
       seen = new Map<string, number>();
-    if (!schema) return index;
     for (const edge of projected.edges) {
-      const pair = `${edge.source}\n${edge.target}`,
+      const pair = [String(edge.source), String(edge.target)].sort().join("\n"),
         n = seen.get(pair) ?? 0;
       index.set(edge.id, n);
       seen.set(pair, n + 1);
@@ -324,6 +340,22 @@ export function GraphCanvas({
     .join("|");
   const styleRef = useRef(source);
   styleRef.current = source;
+  /** The name and subtitle drawn under a node, shared by drawing and layout spacing. */
+  const labelLines = (n: Node) => {
+    const style = typeStyle(styleRef.current, n.label);
+    const title = schema
+      ? n.label
+      : n.group
+        ? String(n.key)
+        : entityName(n, styleRef.current);
+    return {
+      title: title.length > 28 ? title.slice(0, 27) + "…" : title,
+      subtitle:
+        !schema && style.subtitleTemplate && !n.group
+          ? displayLabel(style.subtitleTemplate, n.properties).slice(0, 48)
+          : "",
+    };
+  };
   const paths = useRef(new Map<string, Path2D>());
   const labelCells = useRef(new Set<string>());
   // Edge labels are drawn after nodes so node labels win the collision grid.
@@ -400,11 +432,17 @@ export function GraphCanvas({
     if (layout !== "force" || !mounted) return;
     api.current?.d3Force(
       "collide",
-      forceCollide<Node>((node) =>
-        node.group?.expanded
-          ? groupRadius(node.group.members.length) + 12
-          : typeStyle(styleRef.current, node.label).size + 8,
-      ),
+      forceCollide<Node>((node) => {
+        if (node.group?.expanded)
+          return groupRadius(node.group.members.length) + 12;
+        const size = typeStyle(styleRef.current, node.label).size;
+        const { title, subtitle } = labelLines(node);
+        // Labels are measured at 100% zoom. Two lines hang about 30 units below a node,
+        // so r + 16 on each of two stacked nodes keeps the upper label off the lower node.
+        const halfWidth =
+          Math.max(textWidth(title, 12), textWidth(subtitle, 10)) / 2;
+        return Math.max(size + 16, halfWidth + 4);
+      }),
     );
     // Spacing grows linearly with the node count so large samples don't pack into a ball.
     const spacing = nodeDistance + data.nodes.length / 10;
@@ -675,14 +713,20 @@ export function GraphCanvas({
               ? 2.5
               : 1.2
           }
-          linkCurvature={(l) =>
-            l.entity.source === l.entity.target
-              ? schema
-                ? 1.5 + 0.5 * (parallel.get(l.entity.id) ?? 0)
-                : 0.5
-              : (layout === "chord" ? 0.35 : 0.12) +
-                0.3 * (parallel.get(l.entity.id) ?? 0)
-          }
+          linkCurvature={(l) => {
+            const a = l.source as Node,
+              b = l.target as Node;
+            return linkCurvature({
+              selfLoop: l.entity.source === l.entity.target,
+              schema,
+              parallelIndex: parallel.get(l.entity.id) ?? 0,
+              sameRow:
+                layout !== "force" &&
+                a.y !== undefined &&
+                b.y !== undefined &&
+                Math.abs(a.y - b.y) < 1,
+            });
+          }}
           warmupTicks={layout !== "force" ? 0 : reduced ? 80 : 40}
           cooldownTicks={layout !== "force" ? 0 : reduced ? 0 : 100}
           onRenderFramePre={() => {
@@ -869,16 +913,17 @@ export function GraphCanvas({
               ctx.font = `${Math.max(3, 12 / scale)}px "Source Sans 3 Variable", system-ui`;
               ctx.textAlign = "center";
               ctx.fillStyle = selected === n.id ? colors.selected : colors.text;
-              const label = schema
-                ? n.label
-                : n.group
-                  ? String(n.key)
-                  : entityName(n, source);
-              const visible =
-                label.length > 28 ? label.slice(0, 27) + "…" : label;
+              const { title: visible, subtitle } = labelLines(n);
               const labelY = y + r + 13 / scale;
               const cell = 12 / scale;
-              const halfWidth = ctx.measureText(visible).width / 2 + 3 / scale;
+              const titleWidth = ctx.measureText(visible).width;
+              ctx.font = `${10 / scale}px "Source Sans 3 Variable", system-ui`;
+              const subtitleWidth = ctx.measureText(subtitle).width;
+              ctx.font = `${Math.max(3, 12 / scale)}px "Source Sans 3 Variable", system-ui`;
+              const halfWidth =
+                Math.max(titleWidth, subtitleWidth) / 2 + 3 / scale;
+              // Reserve the subtitle line too, so the next label can't land on it.
+              const bottom = labelY + (subtitle ? 16 : 3) / scale;
               const cells: string[] = [];
               for (
                 let cx = Math.floor((x - halfWidth) / cell);
@@ -887,7 +932,7 @@ export function GraphCanvas({
               )
                 for (
                   let cy = Math.floor((labelY - 11 / scale) / cell);
-                  cy <= Math.floor((labelY + 3 / scale) / cell);
+                  cy <= Math.floor(bottom / cell);
                   cy++
                 )
                   cells.push(`${cx}:${cy}`);
@@ -901,16 +946,9 @@ export function GraphCanvas({
                 ctx.strokeStyle = colors.background;
                 ctx.strokeText(visible, x, labelY);
                 ctx.fillText(visible, x, labelY);
-                if (!schema && style.subtitleTemplate && !n.group) {
+                if (subtitle) {
                   ctx.font = `${10 / scale}px "Source Sans 3 Variable", system-ui`;
-                  ctx.fillText(
-                    displayLabel(style.subtitleTemplate, n.properties).slice(
-                      0,
-                      48,
-                    ),
-                    x,
-                    labelY + 13 / scale,
-                  );
+                  ctx.fillText(subtitle, x, labelY + 13 / scale);
                 }
                 cells.forEach((key) => labelCells.current.add(key));
               }

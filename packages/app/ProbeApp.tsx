@@ -39,6 +39,7 @@ import {
   faBraille,
 } from "@fortawesome/free-solid-svg-icons";
 import { EmbeddingView } from "./EmbeddingView";
+import { NavTooltip } from "./NavTooltip";
 import { embeddingColumns } from "./embeddings";
 import type {
   Appearance,
@@ -1754,6 +1755,11 @@ export function ProbeApp({ provider }: { provider: Provider }) {
     defaultSettings.current = saved;
     return saved;
   };
+  const themeToggleRef = useRef<HTMLButtonElement>(null);
+  const sidebarRef = useRef<HTMLElement>(null);
+  const datasetLabel = source
+    ? `Dataset · ${source.project?.name ?? source.name}`
+    : "Open dataset";
   return (
     <div className={`app-shell${navCollapsed ? " nav-collapsed" : ""}`}>
       <div className="review-notices">
@@ -1828,11 +1834,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
         </div>
         <button
           className="icon theme-toggle"
-          title={
-            settings.theme === "dark"
-              ? "Switch to light mode"
-              : "Switch to dark mode"
-          }
+          ref={themeToggleRef}
           aria-label={
             settings.theme === "dark"
               ? "Switch to light mode"
@@ -1848,20 +1850,25 @@ export function ProbeApp({ provider }: { provider: Provider }) {
         >
           <FontAwesomeIcon icon={settings.theme === "dark" ? faSun : faMoon} />
         </button>
+        <NavTooltip
+          key={settings.theme}
+          container={themeToggleRef}
+          enabled={settingsReady}
+          placement="below-end"
+        />
       </header>
       <aside
+        ref={sidebarRef}
         className="sidebar"
         id="workspace-navigation"
         aria-label="Navigation"
       >
+        <NavTooltip container={sidebarRef} enabled={navCollapsed} />
         <details className="local-tool-menu dataset-menu" data-popup>
           <summary
             className="nav-item project-button"
-            title={
-              source
-                ? `Dataset · ${source.project?.name ?? source.name}`
-                : "Open dataset"
-            }
+            aria-label={datasetLabel}
+            title={navCollapsed ? undefined : datasetLabel}
           >
             <FontAwesomeIcon icon={faDatabaseIcon} />
             <strong>
@@ -1933,7 +1940,6 @@ export function ProbeApp({ provider }: { provider: Provider }) {
         <div className="sidebar-label">WORKSPACE</div>
         <nav aria-label="Workspace views">
           <button
-            title="Explore graph"
             aria-label="Explore graph"
             className={view === "graph" ? "nav-item active" : "nav-item"}
             onClick={openExplore}
@@ -1942,7 +1948,6 @@ export function ProbeApp({ provider }: { provider: Provider }) {
             <span className="nav-text">Explore graph</span>
           </button>
           <button
-            title="Schema"
             aria-label="Schema"
             className={view === "schema" ? "nav-item active" : "nav-item"}
             onClick={() => setView("schema")}
@@ -1953,7 +1958,6 @@ export function ProbeApp({ provider }: { provider: Provider }) {
           </button>
           {source && (
             <button
-              title="Embeddings"
               aria-label="Embeddings"
               className={view === "embeddings" ? "nav-item active" : "nav-item"}
               onClick={() => setView("embeddings")}
@@ -1965,7 +1969,6 @@ export function ProbeApp({ provider }: { provider: Provider }) {
           )}
           {source?.mapping && (
             <button
-              title="Query Builder"
               aria-label="Query Builder"
               className="nav-item"
               disabled={!!busy || !!running}
@@ -1981,7 +1984,6 @@ export function ProbeApp({ provider }: { provider: Provider }) {
           )}
           {result && (
             <button
-              title="Query results"
               aria-label="Query results"
               className={view === "table" ? "nav-item active" : "nav-item"}
               onClick={() => setView("table")}
@@ -2088,7 +2090,6 @@ export function ProbeApp({ provider }: { provider: Provider }) {
         <div className="sidebar-bottom" />
         <button
           className="nav-item settings-button"
-          title="Settings"
           aria-label="Settings"
           disabled={!settingsReady}
           onClick={() => setSettingsOpen(true)}
@@ -2098,7 +2099,6 @@ export function ProbeApp({ provider }: { provider: Provider }) {
         </button>
         <button
           className="nav-item collapse-button"
-          title={navCollapsed ? "Expand navigation" : "Collapse navigation"}
           aria-label={
             navCollapsed ? "Expand navigation" : "Collapse navigation"
           }

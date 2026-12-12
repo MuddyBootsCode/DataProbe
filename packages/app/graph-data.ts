@@ -111,6 +111,27 @@ export function nodeBadgeCenter(
   return { x: node.x + offset, y: node.y - offset };
 }
 
+/**
+ * How far a relationship bends. The first one between two nodes is straight and later
+ * ones, in either direction, curve apart. Fixed layouts line nodes up in rows, so an edge
+ * between two nodes in the same row bends: straight, it would run through the nodes and
+ * relationships between them.
+ */
+export function linkCurvature({
+  selfLoop,
+  schema,
+  parallelIndex,
+  sameRow,
+}: {
+  selfLoop: boolean;
+  schema: boolean;
+  parallelIndex: number;
+  sameRow: boolean;
+}) {
+  if (selfLoop) return schema ? 1.5 + 0.5 * parallelIndex : 0.5;
+  return (sameRow ? 0.12 : 0) + 0.3 * parallelIndex;
+}
+
 /** Follow the renderer's quadratic/cubic curve so relationship badges sit on the link. */
 export function linkMidpoint(
   a: { x: number; y: number },

@@ -4,6 +4,7 @@ import {
   filterGraph,
   linkMidpoint,
   linkArrow,
+  linkCurvature,
   graphBounds,
   mergeGraph,
   neighbourhoodView,
@@ -240,6 +241,35 @@ describe("graph presentation contract", () => {
     expect(linkMidpoint(start, end)).toEqual({ x: 4, y: 0 });
     expect(linkMidpoint(start, end, [4, 8])).toEqual({ x: 4, y: 4 });
     expect(linkMidpoint(start, start, [8, 8, -8, 8])).toEqual({ x: 0, y: 6 });
+  });
+});
+
+describe("linkCurvature", () => {
+  const edge = { selfLoop: false, schema: false, parallelIndex: 0 };
+  it("draws a single relationship between two nodes straight", () => {
+    expect(linkCurvature({ ...edge, sameRow: false })).toBe(0);
+  });
+  it("bends later relationships between the same two nodes apart", () => {
+    expect(
+      linkCurvature({ ...edge, parallelIndex: 1, sameRow: false }),
+    ).toBeGreaterThan(linkCurvature({ ...edge, sameRow: false }));
+  });
+  it("bends same-row edges so A→C doesn't run over A→B and B→C in Sequence layout", () => {
+    expect(linkCurvature({ ...edge, sameRow: true })).toBeGreaterThan(0);
+  });
+  it("keeps self-loops visible", () => {
+    expect(linkCurvature({ ...edge, selfLoop: true, sameRow: false })).toBe(
+      0.5,
+    );
+    expect(
+      linkCurvature({
+        ...edge,
+        selfLoop: true,
+        schema: true,
+        parallelIndex: 1,
+        sameRow: false,
+      }),
+    ).toBe(2);
   });
 });
 
