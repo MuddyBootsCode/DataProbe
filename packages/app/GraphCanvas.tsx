@@ -1124,9 +1124,11 @@ export function GraphCanvas({
             if (n.x !== undefined && n.y !== undefined) {
               n.fx = n.x;
               n.fy = n.y;
-              positions.current[positionScope] ??= {};
-              positions.current[positionScope][n.id] = { x: n.x, y: n.y };
-              const pins = { ...positions.current[positionScope] };
+              // A new map: the old one is the parent's restoredPositions, which Undo snapshots.
+              const pins = (positions.current[positionScope] = {
+                ...positions.current[positionScope],
+                [n.id]: { x: n.x, y: n.y },
+              });
               emittedPins.current = { scope: positionScope, pins };
               onPositionsChange?.(pins);
               try {

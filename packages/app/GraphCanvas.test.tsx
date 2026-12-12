@@ -10,17 +10,28 @@ vi.mock("react-force-graph-2d", () => ({
   default: ({
     graphData,
     onNodeRightClick,
+    onNodeDragEnd,
   }: {
     graphData: Graph;
     onNodeRightClick: (node: Entity, event: MouseEvent) => void;
+    onNodeDragEnd: (node: Entity & { x?: number; y?: number }) => void;
   }) => (
-    <button
-      onClick={() =>
-        onNodeRightClick(graphData.nodes[0], new MouseEvent("contextmenu"))
-      }
-    >
-      Open node menu
-    </button>
+    <>
+      <button
+        onClick={() =>
+          onNodeRightClick(graphData.nodes[0], new MouseEvent("contextmenu"))
+        }
+      >
+        Open node menu
+      </button>
+      <button
+        onClick={() =>
+          onNodeDragEnd(Object.assign(graphData.nodes[0], { x: 120, y: 90 }))
+        }
+      >
+        Drag node
+      </button>
+    </>
   ),
 }));
 const source: Source = {
@@ -129,3 +140,32 @@ it.each([{ ids: ["a"] }, { ids: ["a", "b", "c"] }])(
     expect(findPath).not.toHaveBeenCalled();
   },
 );
+
+it("drags into a new positions map so Undo keeps the old pins", async () => {
+  const before = { b: { x: 1, y: 2 } };
+  const onPositionsChange = vi.fn();
+  await act(async () =>
+    root.render(
+      <GraphCanvas
+        graph={graph}
+        source={source}
+        selected={null}
+        selectedIds={[]}
+        onSelect={() => {}}
+        theme="dark"
+        restoredPositions={before}
+        onPositionsChange={onPositionsChange}
+      />,
+    ),
+  );
+  await act(async () =>
+    [...container.querySelectorAll("button")]
+      .find((b) => b.textContent === "Drag node")!
+      .click(),
+  );
+  expect(before).toEqual({ b: { x: 1, y: 2 } });
+  expect(onPositionsChange).toHaveBeenCalledWith({
+    a: { x: 120, y: 90 },
+    b: { x: 1, y: 2 },
+  });
+});
