@@ -99,6 +99,24 @@ async fn probe_rpc(
         .map_err(|e| dataprobe_core::query::error_body(&e))
 }
 
+/// One byte range of the bundled or chosen basemap, the only file this command reads.
+#[tauri::command]
+async fn read_map_range(
+    service: tauri::State<'_, Service>,
+    offset: u64,
+    length: u64,
+    revision: Option<String>,
+) -> Result<tauri::ipc::Response, String> {
+    let path = service.map_path().map_err(|e| format!("{e:#}"))?;
+    tokio::task::spawn_blocking(move || {
+        dataprobe_core::basemap::read_range(&path, offset, length, revision.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map(tauri::ipc::Response::new)
+    .map_err(|e| format!("{e:#}"))
+}
+
 /// Smoke-test the built native executable against real temporary Lance data without a window.
 fn desktop_self_test() -> Result<(), Box<dyn std::error::Error>> {
     for directory in [
@@ -198,6 +216,25 @@ fn main() {
         .manage(Service::new(root, config).expect("initialize graph workspace"))
         .manage(Links::default())
         .setup(|app| {
+            // Installers ship the world map as a bundle resource beside the app.
+            let bundled = app
+                .path()
+                .resolve(
+                    "basemap/world.pmtiles",
+                    tauri::path::BaseDirectory::Resource,
+                )
+                .ok()
+                .filter(|path| path.is_file())
+                // `tauri dev` runs unbundled, so it reads the checkout's copy.
+                .or_else(|| {
+                    cfg!(debug_assertions)
+                        .then(|| {
+                            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                                .join("../../../assets/basemap/world.pmtiles")
+                        })
+                        .filter(|path| path.is_file())
+                });
+            app.state::<Service>().set_bundled_map(bundled);
             let queue = |app: &tauri::AppHandle, urls: Vec<String>| {
                 if urls.is_empty() {
                     return;
@@ -219,6 +256,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             probe_rpc,
+            read_map_range,
             take_links,
             read_project_json_file,
             write_project_json_file,

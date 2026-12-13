@@ -72,3 +72,35 @@ it("uses the preset palette for new types and falls back from display fields abs
   expect(branded.Person.color).toBe("#CD6F3E");
   expect(branded.Person.display).toBe("name");
 });
+it("keeps each source's map columns when capturing and applying a style", () => {
+  const located = {
+    ...source,
+    workspace: {
+      ...source.workspace,
+      appearance: {
+        Person: {
+          icon: "user",
+          color: "#123456",
+          size: 20,
+          display: "name",
+          latitude: "lat",
+          longitude: "lon",
+        },
+      },
+    },
+  };
+  const style = captureGraphStyle(located, "Located");
+  expect(style.appearance.Person).not.toHaveProperty("latitude");
+  expect(style.appearance.Person).not.toHaveProperty("longitude");
+  // An older preset that carried other columns neither erases nor replaces these.
+  const older = {
+    ...style,
+    appearance: {
+      Person: { ...style.appearance.Person, latitude: "y", longitude: "x" },
+    },
+  };
+  const applied = applyGraphStyle(located, older);
+  expect(applied.Person.latitude).toBe("lat");
+  expect(applied.Person.longitude).toBe("lon");
+  expect(applyGraphStyle(source, older).Person).not.toHaveProperty("latitude");
+});

@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
-import { layouts, layoutPositions, graphScope } from "./layouts";
+import { schemaLayouts, layoutPositions, graphScope } from "./layouts";
 import { schemaGraph } from "./schema-graph";
 import { icons, iconFor } from "./appearance";
 import type { Source } from "./types";
@@ -98,7 +98,7 @@ describe("schema canvas and layout contracts", () => {
     expect(graph.edges.map((edge) => edge.schemaCount)).toEqual([3500, 27]);
   });
   it("places every node with finite coordinates despite cycles and keeps topology intact", () => {
-    for (const layout of layouts) {
+    for (const layout of schemaLayouts) {
       const positions = layoutPositions(graph, layout);
       expect(Object.keys(positions)).toHaveLength(
         layout === "force" ? 0 : graph.nodes.length,

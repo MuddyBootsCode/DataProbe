@@ -41,6 +41,11 @@ pub fn descriptor_path(directory: &Path) -> Option<PathBuf> {
     Some(directory.join(DESCRIPTOR_FILE)).filter(|p| p.is_file())
 }
 
+/// Names a source's saved workspace; `path` is the canonical directory.
+pub(crate) fn source_id(path: &Path) -> String {
+    format!("{:x}", Sha256::digest(path.to_string_lossy().as_bytes()))
+}
+
 pub async fn open(root: &Path, path: &Path, config: &Path) -> Result<Source> {
     open_with_workspace(root, path, config, None).await
 }
@@ -63,7 +68,7 @@ pub(crate) async fn open_with_workspace(
         path.is_dir(),
         "Choose a Lance dataset or directory of Lance tables"
     );
-    let source_id = format!("{:x}", Sha256::digest(path.to_string_lossy().as_bytes()));
+    let source_id = source_id(&path);
     let workspace_path = config.join(format!("{source_id}.json"));
     let workspace: Workspace = if let Some(workspace) = workspace {
         workspace

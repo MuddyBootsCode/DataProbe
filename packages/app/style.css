@@ -1459,8 +1459,9 @@ th .column-filter {
   font-size: 11px;
   z-index: 8;
 }
+/* The menu hangs from the bottom of the control column, so five layouts fit on a short canvas. */
 .layout-picker {
-  position: relative;
+  position: static;
 }
 .layout-picker > summary {
   display: grid;
@@ -3569,4 +3570,95 @@ button.primary,
   white-space: nowrap;
   pointer-events: none;
   box-shadow: 0 4px 14px rgb(0 0 0 / 0.35);
+}
+
+/* Map layout: a passive MapLibre basemap under the transparent graph canvas. */
+.graph-canvas {
+  isolation: isolate;
+}
+.map-basemap {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+.map-basemap > div {
+  width: 100%;
+  height: 100%;
+}
+.map-attribution {
+  position: absolute;
+  left: 8px;
+  bottom: 4px;
+  z-index: 4;
+  max-width: calc(100% - 90px);
+  font-size: 11px;
+  color: var(--muted);
+  pointer-events: none;
+  text-shadow: 0 0 3px var(--canvas);
+}
+.map-attribution:empty {
+  display: none;
+}
+.map-tray {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  z-index: 5;
+  max-width: 280px;
+  padding: 6px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--raised);
+  font-size: 13px;
+}
+.map-tray summary {
+  cursor: pointer;
+}
+.map-tray ul {
+  max-height: 40vh;
+  overflow: auto;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.map-tray button {
+  display: flex;
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  text-align: left;
+  color: inherit;
+}
+.map-tray button[aria-pressed="true"] {
+  background: var(--selected-bg);
+  color: var(--accent);
+}
+.map-tray-type {
+  color: var(--muted);
+}
+.map-columns {
+  margin: 12px 0 0;
+  padding: 0;
+  border: 0;
+}
+.map-columns label {
+  display: grid;
+  gap: 4px;
+  margin-top: 6px;
+}
+.settings-map-file .map-file-path {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.settings-map-file .map-file-path button {
+  justify-self: start;
+}
+.settings-map-file > button {
+  margin-right: 8px;
 }

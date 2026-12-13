@@ -142,7 +142,7 @@ export function readLocalWork(raw: unknown): LocalWork {
       Object.values(view.positions).some(
         (p) => !p || !Number.isFinite(p.x) || !Number.isFinite(p.y),
       ) ||
-      !["force", "tree", "sequence", "chord"].includes(view.layout) ||
+      !["force", "tree", "sequence", "chord", "map"].includes(view.layout) ||
       !Number.isInteger(view.nodeLimit) ||
       view.nodeLimit < 1 ||
       view.nodeLimit > 5000

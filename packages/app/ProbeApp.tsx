@@ -55,6 +55,7 @@ import type {
   Value,
   Workspace,
   Settings,
+  MapFile,
   ProjectInfo,
   ProjectExport,
   QueryParameters,
@@ -67,6 +68,8 @@ import { graphScope, layouts } from "./layouts";
 import { entityName, iconFor, icons, palette, typeStyle } from "./appearance";
 import { GraphCanvas } from "./GraphCanvas";
 import { GraphStyles } from "./GraphStyles";
+import { MapFileSettings } from "./MapFileSettings";
+import { numericType } from "./map";
 import { QueryEditor, type QueryMark } from "./QueryEditor";
 import { QueryPrompt } from "./QueryPrompt";
 import { PathPrompt } from "./PathPrompt";
@@ -216,6 +219,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
       () => window.matchMedia("(max-width: 820px)").matches,
     ),
     [settingsOpen, setSettingsOpen] = useState(false),
+    [mapFile, setMapFile] = useState<MapFile | null>(null),
     [settingsReady, setSettingsReady] = useState(false);
   const [source, setSource] = useState<Source | null>(null),
     [graph, setGraph] = useState<Graph>(emptyGraph),
@@ -508,6 +512,10 @@ export function ProbeApp({ provider }: { provider: Provider }) {
       .catch(() => {}); // Bind may be offline; the cached publication still opens.
   }, [openLink?.installationId, openLink?.publicationId]);
   useEffect(() => {
+    provider
+      .rpc<MapFile>({ op: "map-file" })
+      .then(setMapFile)
+      .catch(() => {}); // Map shows a plain background without a readable file.
     provider
       .rpc<Settings>({ op: "settings" })
       .then((value) => {
@@ -2847,6 +2855,8 @@ export function ProbeApp({ provider }: { provider: Provider }) {
                       : undefined
                   }
                   onLayoutChange={(layout) => changeLayout("explore", layout)}
+                  mapFile={mapFile}
+                  readMapRange={provider.readMapRange}
                 />
                 <div className="graph-context">
                   <span className="live-dot" />
@@ -3358,6 +3368,13 @@ export function ProbeApp({ provider }: { provider: Provider }) {
                   changeStyle(label, style);
                 await flushSaves();
               }}
+            />
+          }
+          mapSettings={
+            <MapFileSettings
+              provider={provider}
+              file={mapFile}
+              onChange={setMapFile}
             />
           }
           settings={settings}
@@ -3931,6 +3948,7 @@ function ImportProjectDialog({
 /** Save application preferences explicitly, with native form bounds and inline feedback. */
 function SettingsDialog({
   graphStyles,
+  mapSettings,
   settings,
   projectName,
   onClose,
@@ -3940,6 +3958,7 @@ function SettingsDialog({
   onEtl,
 }: {
   graphStyles: React.ReactNode;
+  mapSettings: React.ReactNode;
   settings: Settings;
   projectName?: string;
   onClose: () => void;
@@ -4137,6 +4156,7 @@ function SettingsDialog({
         </div>
       </form>
       {graphStyles}
+      {mapSettings}
       <section className="settings-connections">
         <h3>Connections</h3>
         <button onClick={onEtl}>Bind connections…</button>
@@ -4642,6 +4662,13 @@ function TypeInspector({
             ))}
         </select>
         <DisplayLabels key={node.label} style={style} onChange={onChange} />
+        <MapColumns
+          key={`map:${node.label}`}
+          label={label}
+          style={style}
+          fields={table.fields}
+          onChange={onChange}
+        />
         <div className="save-row">
           <span role="status">{saveStatus || "Saved automatically"}</span>
           <button onClick={onReset}>Reset type</button>
@@ -4651,6 +4678,72 @@ function TypeInspector({
         </div>
       </details>
     </>
+  );
+}
+
+/** Latitude and longitude columns place a node type on the Map layout; they save as a pair. */
+function MapColumns({
+  label,
+  style,
+  fields,
+  onChange,
+}: {
+  label: string;
+  style: Appearance;
+  fields: Field[];
+  onChange: (style: Appearance) => void;
+}) {
+  const [draft, setDraft] = useState({
+    latitude: style.latitude ?? "",
+    longitude: style.longitude ?? "",
+  });
+  // A reset or an applied style changes the saved pair; a half-chosen pair is only a draft.
+  useEffect(
+    () =>
+      setDraft({
+        latitude: style.latitude ?? "",
+        longitude: style.longitude ?? "",
+      }),
+    [style.latitude, style.longitude],
+  );
+  const numeric = fields.filter(
+    (f) => !f.children.length && numericType(f.dataType),
+  );
+  function pick(next: typeof draft) {
+    setDraft(next);
+    if (!!next.latitude === !!next.longitude)
+      onChange({
+        ...style,
+        latitude: next.latitude || null,
+        longitude: next.longitude || null,
+      });
+  }
+  return (
+    <fieldset className="map-columns">
+      <legend className="field-label">Map location</legend>
+      {(["latitude", "longitude"] as const).map((axis) => (
+        <label key={axis}>
+          <span>{axis === "latitude" ? "Latitude" : "Longitude"}</span>
+          <select
+            aria-label={`${axis === "latitude" ? "Latitude" : "Longitude"} column`}
+            value={draft[axis]}
+            onChange={(e) => pick({ ...draft, [axis]: e.target.value })}
+          >
+            <option value="">None</option>
+            {numeric.map((f) => (
+              <option key={f.name}>{f.name}</option>
+            ))}
+          </select>
+        </label>
+      ))}
+      <p className="small muted">
+        {!numeric.length
+          ? `${label} has no numeric columns to place it on the Map layout.`
+          : !!draft.latitude !== !!draft.longitude
+            ? "Choose both columns to place this type on the Map layout."
+            : "WGS84 degrees. Records without valid values wait in the Not on map tray."}
+      </p>
+    </fieldset>
   );
 }
 

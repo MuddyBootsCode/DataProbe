@@ -15,6 +15,16 @@ export const nativeProvider: Provider = {
     invoke<T>("probe_rpc", { request }).catch((body) => {
       throw rpcError(body);
     }),
+  readMapRange: (offset, length, revision) =>
+    invoke<ArrayBuffer>("read_map_range", { offset, length, revision }),
+  chooseMapFile: async () => {
+    const path = await open({
+      multiple: false,
+      title: "Choose a map file",
+      filters: [{ name: "PMTiles map", extensions: ["pmtiles"] }],
+    });
+    return typeof path === "string" ? path : null;
+  },
   chooseSource: async () => {
     const path = await open({
       directory: true,

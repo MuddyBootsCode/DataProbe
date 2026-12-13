@@ -1,3 +1,8 @@
+/** Vite resolves `?url` imports to the emitted asset's same-origin URL. */
+declare module "*?url" {
+  const url: string;
+  export default url;
+}
 declare module "d3-force-3d" {
   /** Force already used by react-force-graph; radius follows the shared type style. */
   export function forceCollide<T>(radius: (node: T) => number): {

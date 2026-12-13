@@ -1,13 +1,13 @@
 {
   "version": 1,
-  "provenance": "Synthetic local interaction fixture. Names and vehicles are invented. Ages are example values, not ages inferred from real people.",
+  "provenance": "Synthetic local interaction fixture. Names and vehicles are invented. Ages are example values, not ages inferred from real people. Coordinates are points in each named city, not real addresses.",
   "people": [
-    {"id":1,"name":"Avery Chen","age":24,"city":"Seattle"},
-    {"id":2,"name":"Zoë Park","age":38,"city":"Seattle"},
-    {"id":3,"name":"Mina Rossi","age":62,"city":"Portland"},
-    {"id":4,"name":"Noah Reed","age":29,"city":"Portland"},
-    {"id":5,"name":"Isha Patel","age":45,"city":"Tacoma"},
-    {"id":6,"name":"Leo Silva","age":18,"city":"Tacoma"}
+    {"id":1,"name":"Avery Chen","age":24,"city":"Seattle","latitude":47.6205,"longitude":-122.3493},
+    {"id":2,"name":"Zoë Park","age":38,"city":"Seattle","latitude":47.6553,"longitude":-122.3035},
+    {"id":3,"name":"Mina Rossi","age":62,"city":"Portland","latitude":45.5231,"longitude":-122.6765},
+    {"id":4,"name":"Noah Reed","age":29,"city":"Portland","latitude":45.4871,"longitude":-122.6417},
+    {"id":5,"name":"Isha Patel","age":45,"city":"Tacoma","latitude":47.2529,"longitude":-122.4443},
+    {"id":6,"name":"Leo Silva","age":18,"city":"Tacoma","latitude":47.2245,"longitude":-122.4787}
   ],
   "vehicles": [
     {"id":101,"make":"Toyota","model":"Corolla","year":2020},

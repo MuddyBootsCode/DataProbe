@@ -132,6 +132,13 @@ export function linkCurvature({
   return (sameRow ? 0.12 : 0) + 0.3 * parallelIndex;
 }
 
+/** The curvature whose self-loop reaches `distance` from the node's centre. */
+export function loopCurvature(distance: number) {
+  // force-graph puts a loop's two control points 70 units per unit of curvature from the
+  // centre, at right angles, so its far point is 3/8 of that along each axis.
+  return distance / (70 * 0.375 * Math.SQRT2);
+}
+
 /** Follow the renderer's quadratic/cubic curve so relationship badges sit on the link. */
 export function linkMidpoint(
   a: { x: number; y: number },

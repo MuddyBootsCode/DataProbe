@@ -1,6 +1,6 @@
 use anyhow::Context;
 use dataprobe_core::{fixture, model::*, query, source, Service};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::collections::HashSet;
 
 /// The on-demand sample the canvas shows, through the session engine.
@@ -1831,5 +1831,74 @@ async fn record_pages_search_filter_and_sort_every_retained_row() -> anyhow::Res
         )
         .await
         .is_err());
+    Ok(())
+}
+
+/// A demo opened before the Map layout left a saved workspace without map columns, which wins
+/// over the regenerated defaults. Regeneration fills it once; a later "None" is kept.
+#[tokio::test]
+async fn an_older_demo_workspace_gains_map_columns_when_the_demo_is_regenerated(
+) -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().canonicalize()?;
+    let config = root.join(".config");
+    let demo = config.join("interaction-demo");
+    let service = Service::new(root.clone(), config.clone())?;
+    service.dispatch(json!({"op":"sources"})).await?;
+    let opened: Source =
+        serde_json::from_value(service.dispatch(json!({"op":"open","path":demo})).await?)?;
+
+    // Rewrite the demo, its saved workspace and a project to their state before the Map layout.
+    let without = |mut workspace: Value| {
+        for axis in ["latitude", "longitude"] {
+            workspace["appearance"]["Person"]
+                .as_object_mut()
+                .unwrap()
+                .remove(axis);
+        }
+        workspace["appearance"]["Person"]["color"] = json!("#123456");
+        workspace
+    };
+    let seed = demo.join("hdc-demo-workspace.json");
+    let old = without(serde_json::from_slice(&std::fs::read(&seed)?)?);
+    let mut older = old.clone();
+    older["revision"] = json!(3);
+    let saved = config.join(format!("{}.json", opened.source_id));
+    let id = "7a1d1c2e-58f1-4b43-9d0c-0c4b4f2f9a10";
+    let project = config.join(format!("projects/{id}.json"));
+    let downgrade = || -> anyhow::Result<()> {
+        std::fs::write(&seed, serde_json::to_vec(&old)?)?;
+        std::fs::write(&saved, serde_json::to_vec(&older)?)?;
+        std::fs::create_dir_all(config.join("projects"))?;
+        std::fs::write(
+            &project,
+            serde_json::to_vec(
+                &json!({"info":{"id":id,"name":"Demo","path":demo},"workspace":older}),
+            )?,
+        )?;
+        Ok(())
+    };
+
+    // Reopening the last source can come before the source list, so opening fills it too.
+    for request in [
+        json!({"op":"open","path":demo}),
+        json!({"op":"project-open","id":id}),
+    ] {
+        downgrade()?;
+        let opened: Source = serde_json::from_value(service.dispatch(request).await?)?;
+        let person = &opened.workspace.appearance["Person"];
+        assert_eq!(person.latitude.as_deref(), Some("latitude"));
+        assert_eq!(person.longitude.as_deref(), Some("longitude"));
+        assert_eq!(person.color, "#123456");
+        assert_eq!(opened.workspace.revision, 4);
+        assert!(opened.workspace.appearance["Vehicle"].latitude.is_none());
+    }
+
+    // The demo is current now, so a cleared pair is the user's choice.
+    std::fs::write(&saved, serde_json::to_vec(&older)?)?;
+    service.dispatch(json!({"op":"sources"})).await?;
+    let opened: Source =
+        serde_json::from_value(service.dispatch(json!({"op":"open","path":demo})).await?)?;
+    assert!(opened.workspace.appearance["Person"].latitude.is_none());
     Ok(())
 }

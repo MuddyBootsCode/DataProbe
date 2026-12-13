@@ -49,6 +49,9 @@ export interface Appearance {
   display: string | null;
   displayTemplate?: string | null;
   subtitleTemplate?: string | null;
+  /** Numeric WGS84 columns that place this node type on the Map layout. */
+  latitude?: string | null;
+  longitude?: string | null;
 }
 export interface Workspace {
   review?: {
@@ -162,6 +165,18 @@ export interface Settings {
   /** MiB of vectors the embedding viewer may hold in memory. */
   embeddingBudgetMib: number;
 }
+/** The basemap the Map layout draws: the bundled world map or a chosen local .pmtiles file. */
+export interface MapFile {
+  /** The chosen file's path; null means the bundled world map. */
+  path: string | null;
+  name: string;
+  bundled: boolean;
+  available: boolean;
+  size: number | null;
+  /** Milliseconds since the epoch; with size it tells a replaced file apart. */
+  modified: number | null;
+  error: string | null;
+}
 export interface Source {
   sessionId: string;
   sourceId: string;
@@ -229,6 +244,14 @@ export interface Provider {
   chooseSource?(): Promise<string | null>;
   chooseRegistryDirectory?(defaultPath?: string): Promise<string | null>;
   readJsonFile?(): Promise<string | null>;
+  /** Reads bytes of the bundled or chosen basemap file; hosts serve no other file this way. */
+  readMapRange?(
+    offset: number,
+    length: number,
+    revision: string,
+  ): Promise<ArrayBuffer>;
+  /** Desktop picks a .pmtiles file with the native dialog; the browser host takes a typed path. */
+  chooseMapFile?(): Promise<string | null>;
   saveJsonFile?(name: string, contents: string): Promise<boolean>;
   saveDocument?(name: string, contents: string): Promise<boolean>;
   /** Delivers "Open in Probe" links from Bind: launch-time ones first, then later ones. */

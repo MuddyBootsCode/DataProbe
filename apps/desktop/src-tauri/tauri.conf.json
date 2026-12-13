@@ -21,7 +21,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src ipc: http://ipc.localhost; font-src 'self'; object-src 'none'"
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src ipc: http://ipc.localhost; worker-src 'self' blob:; font-src 'self'; object-src 'none'"
     }
   },
   "bundle": {
@@ -34,7 +34,8 @@
     "targets": "all",
     "resources": {
       "../../../LICENSE": "LICENSE",
-      "../../../NOTICE.md": "NOTICE.md"
+      "../../../NOTICE.md": "NOTICE.md",
+      "../../../assets/basemap/world.pmtiles": "basemap/world.pmtiles"
     },
     "macOS": {
       "minimumSystemVersion": "11.0"

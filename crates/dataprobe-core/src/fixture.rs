@@ -37,6 +37,9 @@ fn integers(values: impl IntoIterator<Item = i64>) -> ArrayRef {
 fn strings(values: impl IntoIterator<Item = String>) -> ArrayRef {
     Arc::new(StringArray::from_iter_values(values))
 }
+fn floats(values: impl IntoIterator<Item = f64>) -> ArrayRef {
+    Arc::new(Float64Array::from_iter_values(values))
+}
 
 /// 16-float vectors that cluster by research area (row `i` is in area `i % 3`, like
 /// `affiliation`), so the embedding view shows three groups and sensible neighbours.
@@ -362,7 +365,10 @@ fn outdated_interaction_demo(path: &Path) -> Result<bool> {
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
-    Ok(crate::source::descriptor_path(path).is_none() || seed["mapping"].is_null())
+    // Demos made before the Map layout have no coordinates.
+    Ok(crate::source::descriptor_path(path).is_none()
+        || seed["mapping"].is_null()
+        || seed["appearance"]["Person"]["latitude"].is_null())
 }
 
 /// True when `path` is not empty and holds nothing but `entries`.
@@ -390,13 +396,13 @@ fn remove_entries(path: &Path, entries: &[&str]) -> Result<()> {
 }
 
 /// Independent, checked-in interaction example; repeated starts preserve its Lance files,
-/// except an outdated one, which is regenerated.
-pub async fn interaction_demo(path: &Path) -> Result<()> {
+/// except an outdated one, which is regenerated. True when this call wrote the demo.
+pub async fn interaction_demo(path: &Path) -> Result<bool> {
     if path.is_dir() && outdated_interaction_demo(path)? {
         remove_entries(path, &INTERACTION_ENTRIES)?;
     }
     if crate::source::descriptor_path(path).is_some() {
-        return Ok(());
+        return Ok(false);
     }
     ensure!(
         !path.exists() || std::fs::read_dir(path)?.next().is_none(),
@@ -428,6 +434,14 @@ pub async fn interaction_demo(path: &Path) -> Result<()> {
             (
                 "external_id",
                 integers((0..people.len()).map(|i| 9007199254740993 + i as i64)),
+            ),
+            (
+                "latitude",
+                floats(people.iter().map(|r| r["latitude"].as_f64().unwrap())),
+            ),
+            (
+                "longitude",
+                floats(people.iter().map(|r| r["longitude"].as_f64().unwrap())),
             ),
         ],
     )
@@ -472,7 +486,7 @@ pub async fn interaction_demo(path: &Path) -> Result<()> {
         serde_json::to_vec_pretty(&mapping)?,
     )?;
     let hdc: serde_json::Value = serde_json::from_str(include_str!("hdc-style.json"))?;
-    let workspace = serde_json::json!({"revision":0,"mapping":mapping,"appearance":{"Person":{"icon":"person","color":hdc["palette"][0],"size":12,"display":"name","subtitleTemplate":"{city} · {age}"},"Vehicle":{"icon":"car","color":hdc["palette"][1],"size":12,"display":"model","displayTemplate":"{make} {model}","subtitleTemplate":"{year}"}},"savedQueries":[
+    let workspace = serde_json::json!({"revision":0,"mapping":mapping,"appearance":{"Person":{"icon":"person","color":hdc["palette"][0],"size":12,"display":"name","subtitleTemplate":"{city} · {age}","latitude":"latitude","longitude":"longitude"},"Vehicle":{"icon":"car","color":hdc["palette"][1],"size":12,"display":"model","displayTemplate":"{make} {model}","subtitleTemplate":"{year}"}},"savedQueries":[
  {"id":"people-age","name":"People in an age range","query":"MATCH (a:Person) WHERE a.age >= $minAge AND a.age <= $maxAge RETURN a LIMIT 50","parameters":{"minAge":{"type":"integer","value":"18"},"maxAge":{"type":"integer","value":"65"}},"prompt":{"title":"Choose an age range","fields":{"minAge":{"title":"Minimum age","type":"integer","min":"0","max":"120"},"maxAge":{"title":"Maximum age","type":"integer","min":"0","max":"120"}}}},
  {"id":"selected-person","name":"This person's connections","nodeType":"Person","query":"MATCH (a:Person)-[r]-(b) WHERE a.id = $nodeKey RETURN a,r,b LIMIT 50","parameters":{},"prompt":{"title":"Connections from selected person","fields":{}}},
  {"id":"selected-vehicle","name":"Owners of this vehicle","nodeType":"Vehicle","query":"MATCH (a:Person)-[r:OWNS]->(v:Vehicle) WHERE v.id = $nodeKey RETURN a,r,v LIMIT 50","parameters":{},"prompt":{"title":"Vehicle owners","fields":{}}},
@@ -485,7 +499,7 @@ pub async fn interaction_demo(path: &Path) -> Result<()> {
         path.join("hdc-demo-workspace.json"),
         serde_json::to_vec_pretty(&workspace)?,
     )?;
-    Ok(())
+    Ok(true)
 }
 
 #[cfg(test)]

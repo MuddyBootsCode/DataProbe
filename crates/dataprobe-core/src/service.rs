@@ -5,7 +5,12 @@ use fs2::FileExt;
 use lance_csr::CypherEngine;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     sync::{Mutex, Notify, OnceCell},
@@ -66,6 +71,10 @@ pub struct Service {
     active: Mutex<HashMap<String, Arc<Notify>>>,
     /// Pending same-machine pairing secrets by Bind request id; never sent to the UI.
     pairing: Mutex<HashMap<String, (String, String)>>,
+    /// The world basemap this host ships, if this build has one.
+    bundled_map: std::sync::RwLock<Option<PathBuf>>,
+    /// Held while the interaction demo is refreshed, so opening it never reads a half-written one.
+    demo: Mutex<()>,
 }
 
 impl Service {
@@ -82,7 +91,45 @@ impl Service {
             session: Mutex::new(None),
             active: Mutex::new(HashMap::new()),
             pairing: Mutex::new(HashMap::new()),
+            bundled_map: std::sync::RwLock::new(None),
+            demo: Mutex::new(()),
         })
+    }
+
+    /// The host names the world map it ships; the chosen file, if any, still wins.
+    pub fn set_bundled_map(&self, path: Option<PathBuf>) {
+        *self.bundled_map.write().unwrap() = path;
+    }
+
+    fn map_choice(&self) -> Result<crate::basemap::MapChoice> {
+        let path = self.config.join("map-file.json");
+        Ok(if path.exists() {
+            serde_json::from_slice(&std::fs::read(path)?)?
+        } else {
+            Default::default()
+        })
+    }
+
+    /// The bundled or chosen basemap, as Settings and the Map layout see it.
+    pub fn map_file(&self) -> Result<crate::basemap::MapFile> {
+        Ok(match self.map_choice()?.path {
+            Some(path) => crate::basemap::describe(Some(&path), false),
+            None => crate::basemap::describe(self.bundled_map.read().unwrap().as_deref(), true),
+        })
+    }
+
+    /// The one file a host may serve map byte ranges from.
+    pub fn map_path(&self) -> Result<PathBuf> {
+        let path = match self.map_choice()?.path {
+            Some(path) => path,
+            None => self
+                .bundled_map
+                .read()
+                .unwrap()
+                .clone()
+                .context("This build has no bundled world map")?,
+        };
+        crate::basemap::check_pmtiles(&path)
     }
 
     /// Dispatch typed operations; every source-specific request carries its session ID.
@@ -657,8 +704,14 @@ impl Service {
             }
             "project-open" => {
                 let path = self.project_path(&request)?;
-                let project: Project = source::read_json(&path)
+                let mut project: Project = source::read_json(&path)
                     .context("Project is unavailable; refresh the project list")?;
+                if self
+                    .refresh_before_open(Path::new(&project.info.path))
+                    .await
+                {
+                    project = source::read_json(&path)?;
+                }
                 validate_preferences(&project.workspace)?;
                 let mut opened = source::open_with_workspace(
                     &self.root,
@@ -789,6 +842,20 @@ impl Service {
                 write_json(&path, &styles)?;
                 Ok(json!(style))
             }
+            "map-file" => {
+                // A path chooses that file; null returns to the bundled map; no path key only reads.
+                if let Some(path) = request.get("path") {
+                    let choice = match path {
+                        Value::Null => crate::basemap::MapChoice::default(),
+                        Value::String(path) => crate::basemap::MapChoice {
+                            path: Some(crate::basemap::check_pmtiles(&PathBuf::from(path))?),
+                        },
+                        _ => bail!("The map file path must be text"),
+                    };
+                    write_json(&self.config.join("map-file.json"), &choice)?;
+                }
+                Ok(json!(self.map_file()?))
+            }
             "settings" => {
                 if let Some(value) = request.get("settings") {
                     let settings: Settings = serde_json::from_value(value.clone())?;
@@ -816,7 +883,7 @@ impl Service {
                 if std::env::var_os("PROBE_ROOT").is_none()
                     && self.config.canonicalize()?.starts_with(&self.root)
                 {
-                    crate::fixture::interaction_demo(&interaction).await?;
+                    self.refresh_interaction_demo().await?;
                     entries.push(json!({"name":"Interaction demo · people and vehicles","path":interaction.canonicalize()?}));
                 }
                 for e in std::fs::read_dir(&self.root)? {
@@ -836,6 +903,7 @@ impl Service {
             "open" => {
                 self.cancel_all().await;
                 let path = request["path"].as_str().context("Missing source path")?;
+                self.refresh_before_open(Path::new(path)).await;
                 let opened = source::open(&self.root, &PathBuf::from(path), &self.config).await?;
                 *self.session.lock().await = Some(Session {
                     source: opened.clone(),
@@ -1072,6 +1140,10 @@ impl Service {
                                     "Unknown display property"
                                 );
                             }
+                            validate_coordinates(
+                                &style,
+                                session.source.tables.iter().find(|t| t.name == node.table),
+                            )?;
                             workspace.appearance.insert(label.into(), style);
                         }
                         let expected = request["revision"]
@@ -1451,6 +1523,25 @@ impl Service {
         Ok(settings)
     }
 
+    async fn refresh_interaction_demo(&self) -> Result<()> {
+        let _lock = self.demo.lock().await;
+        refresh_interaction_demo(&self.config.join("interaction-demo"), &self.config).await
+    }
+
+    /// The app reopens its last source while it lists sources, so opening this host's own
+    /// interaction demo refreshes it first. True when `path` is that demo.
+    async fn refresh_before_open(&self, path: &Path) -> bool {
+        let demo = self.config.join("interaction-demo").canonicalize().ok();
+        let own = demo.is_some() && demo == path.canonicalize().ok();
+        if own {
+            // The existing files may still open; the source list reports the failure.
+            if let Err(error) = self.refresh_interaction_demo().await {
+                eprintln!("DataProbe interaction demo was not refreshed: {error:#}");
+            }
+        }
+        own
+    }
+
     fn project_path(&self, request: &Value) -> Result<PathBuf> {
         let id = request["id"].as_str().context("Missing project ID")?;
         let id = uuid::Uuid::parse_str(id).context("Invalid project ID")?;
@@ -1498,6 +1589,70 @@ impl Service {
         }
         Ok(next)
     }
+}
+
+/// Write the interaction demo if it is missing or outdated. A workspace saved against an older
+/// demo takes priority over the new defaults, so it gets their map columns here, once: a pair
+/// cleared later stays cleared.
+pub async fn refresh_interaction_demo(demo: &Path, config: &Path) -> Result<()> {
+    if !crate::fixture::interaction_demo(demo).await? {
+        return Ok(());
+    }
+    let demo = demo.canonicalize()?;
+    let defaults: Workspace = source::read_json(&demo.join("hdc-demo-workspace.json"))?;
+    let saved = config.join(format!("{}.json", source::source_id(&demo)));
+    if saved.exists() {
+        let _lock = lock_file(&saved)?;
+        // Opening the demo reports an unreadable workspace; it does not stop the source list.
+        if let Ok(mut workspace) = source::read_json::<Workspace>(&saved) {
+            if adopt_map_columns(&mut workspace, &defaults) {
+                write_json(&saved, &workspace)?;
+            }
+        }
+    }
+    let Ok(projects) = std::fs::read_dir(config.join("projects")) else {
+        return Ok(());
+    };
+    for path in projects.filter_map(|entry| Some(entry.ok()?.path())) {
+        // The project list reports unreadable files; they do not stop the demo.
+        if path.extension().is_none_or(|e| e != "json")
+            || !source::read_json::<Project>(&path).is_ok_and(|p| Path::new(&p.info.path) == demo)
+        {
+            continue;
+        }
+        let _lock = lock_file(&path)?;
+        let mut project: Project = source::read_json(&path)?;
+        if adopt_map_columns(&mut project.workspace, &defaults) {
+            write_json(&path, &project)?;
+        }
+    }
+    Ok(())
+}
+
+/// Copy default map columns to saved types that have none and still read the same table.
+fn adopt_map_columns(workspace: &mut Workspace, defaults: &Workspace) -> bool {
+    let table = |workspace: &Workspace, label: &str| {
+        let nodes = &workspace.mapping.as_ref()?.nodes;
+        Some(nodes.iter().find(|n| n.label == label)?.table.clone())
+    };
+    let mut changed = false;
+    for (label, default) in &defaults.appearance {
+        if default.latitude.is_none() || table(workspace, label) != table(defaults, label) {
+            continue;
+        }
+        if let Some(style) = workspace.appearance.get_mut(label) {
+            if style.latitude.is_none() && style.longitude.is_none() {
+                style.latitude = default.latitude.clone();
+                style.longitude = default.longitude.clone();
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        // Another window holding the old workspace must reopen before it saves.
+        workspace.revision += 1;
+    }
+    changed
 }
 
 /// Keep a stable lock inode across atomic replacement and project deletion.
@@ -1576,7 +1731,7 @@ pub(crate) fn validate_preferences(workspace: &Workspace) -> Result<()> {
         ) && matches!(
             layout.as_str(),
             "force" | "tree" | "sequence" | "chord"
-        )),
+        ) || (view == "explore" && layout == "map")),
         "Unknown graph layout"
     );
     Ok(())
@@ -1631,8 +1786,31 @@ fn validate_appearance_for_source(workspace: &Workspace, source: &Source) -> Res
                 "Appearance refers to an unknown display property"
             );
         }
+        validate_coordinates(style, source.tables.iter().find(|t| t.name == node.table))?;
     }
     Ok(())
+}
+
+/// Map coordinates come in pairs of numeric columns of the node type's own table.
+fn validate_coordinates(style: &Appearance, table: Option<&Table>) -> Result<()> {
+    match (&style.latitude, &style.longitude) {
+        (None, None) => Ok(()),
+        (Some(latitude), Some(longitude)) => {
+            for column in [latitude, longitude] {
+                let field = table
+                    .and_then(|t| t.fields.iter().find(|f| &f.name == column))
+                    .with_context(|| format!("Unknown coordinate column {column}"))?;
+                ensure!(
+                    ["Int", "UInt", "Float", "Decimal"]
+                        .iter()
+                        .any(|prefix| field.data_type.starts_with(prefix)),
+                    "Coordinate column {column} is not numeric"
+                );
+            }
+            Ok(())
+        }
+        _ => bail!("Choose both a latitude and a longitude column, or neither"),
+    }
 }
 
 fn validate_appearance(style: &Appearance) -> Result<()> {
@@ -1680,4 +1858,65 @@ fn validate_color(color: &str) -> Result<()> {
         "Use a color in #RRGGBB form"
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod map_validation {
+    use super::*;
+
+    fn table() -> Table {
+        let field = |name: &str, data_type: &str| Field {
+            name: name.into(),
+            data_type: data_type.into(),
+            nullable: true,
+            children: vec![],
+        };
+        Table {
+            name: "people".into(),
+            path: "/people.lance".into(),
+            version: 1,
+            rows: None,
+            fields: vec![
+                field("lat", "Float64"),
+                field("lon", "Float32"),
+                field("id", "Int64"),
+                field("city", "Utf8"),
+            ],
+        }
+    }
+
+    fn style(latitude: Option<&str>, longitude: Option<&str>) -> Appearance {
+        Appearance {
+            icon: "person".into(),
+            color: "#123456".into(),
+            size: 10,
+            display: None,
+            display_template: None,
+            subtitle_template: None,
+            latitude: latitude.map(Into::into),
+            longitude: longitude.map(Into::into),
+        }
+    }
+
+    #[test]
+    fn coordinates_are_a_pair_of_numeric_columns() {
+        let t = table();
+        assert!(validate_coordinates(&style(None, None), Some(&t)).is_ok());
+        assert!(validate_coordinates(&style(Some("lat"), Some("lon")), Some(&t)).is_ok());
+        assert!(validate_coordinates(&style(Some("id"), Some("lat")), Some(&t)).is_ok());
+        assert!(validate_coordinates(&style(Some("lat"), None), Some(&t)).is_err());
+        assert!(validate_coordinates(&style(None, Some("lon")), Some(&t)).is_err());
+        assert!(validate_coordinates(&style(Some("city"), Some("lon")), Some(&t)).is_err());
+        assert!(validate_coordinates(&style(Some("missing"), Some("lon")), Some(&t)).is_err());
+        assert!(validate_coordinates(&style(Some("lat"), Some("lon")), None).is_err());
+    }
+
+    #[test]
+    fn map_layout_is_for_explore_only() {
+        let mut workspace = Workspace::default();
+        workspace.layouts.insert("explore".into(), "map".into());
+        assert!(validate_preferences(&workspace).is_ok());
+        workspace.layouts.insert("schema".into(), "map".into());
+        assert!(validate_preferences(&workspace).is_err());
+    }
 }

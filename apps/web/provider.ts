@@ -3,6 +3,27 @@ import { rpcError } from "../../packages/app/ErrorText";
 /** Same-origin requests use a per-process credential that never enters persisted UI state. */
 export function browserProvider(): Provider {
   let credential: Promise<string> | undefined;
+  const session = () =>
+    (credential ??= fetch("/api/session")
+      .then(async (r) => {
+        if (!r.ok)
+          throw new Error(
+            "The local graph service is unavailable. Run just start web.",
+          );
+        const session = (await r.json()) as {
+          token: string;
+          outdated?: boolean;
+        };
+        if (session.outdated)
+          throw new Error(
+            "DataProbe's local service is older than this window: it was rebuilt after it started. Run just start web to restart it.",
+          );
+        return session.token;
+      })
+      .catch((error) => {
+        credential = undefined;
+        throw error;
+      }));
   return {
     mode: "Chrome",
     onLink(handler) {
@@ -15,27 +36,7 @@ export function browserProvider(): Provider {
       handler(link);
     },
     async rpc<T>(request: Record<string, unknown>): Promise<T> {
-      credential ??= fetch("/api/session")
-        .then(async (r) => {
-          if (!r.ok)
-            throw new Error(
-              "The local graph service is unavailable. Run just start web.",
-            );
-          const session = (await r.json()) as {
-            token: string;
-            outdated?: boolean;
-          };
-          if (session.outdated)
-            throw new Error(
-              "DataProbe's local service is older than this window: it was rebuilt after it started. Run just start web to restart it.",
-            );
-          return session.token;
-        })
-        .catch((error) => {
-          credential = undefined;
-          throw error;
-        });
-      const token = await credential;
+      const token = await session();
       const response = await fetch("/api/rpc", {
         method: "POST",
         headers: {
@@ -48,6 +49,23 @@ export function browserProvider(): Provider {
       if (response.status === 403) credential = undefined;
       if (!response.ok) throw rpcError(value);
       return value as T;
+    },
+    async readMapRange(offset, length, revision) {
+      // The server reads only the bundled or chosen map file; the page never names a path.
+      const response = await fetch("/api/map-file", {
+        headers: {
+          Range: `bytes=${offset}-${offset + length - 1}`,
+          "If-Match": `"${revision}"`,
+          "X-Probe-Token": await session(),
+        },
+      });
+      if (response.status === 403) credential = undefined;
+      if (response.status !== 206)
+        throw new Error(
+          (await response.json().catch(() => null))?.error ??
+            `Map file read failed (${response.status})`,
+        );
+      return response.arrayBuffer();
     },
     readJsonFile: () =>
       new Promise<string | null>((resolve, reject) => {

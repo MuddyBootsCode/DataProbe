@@ -1,6 +1,9 @@
-import type { Graph, Source } from "./types";
-export type Layout = "force" | "tree" | "sequence" | "chord";
-export const layouts: Layout[] = ["force", "tree", "sequence", "chord"];
+import type { Entity, Graph, Source } from "./types";
+import { project, type Coordinate } from "./map";
+export type Layout = "force" | "tree" | "sequence" | "chord" | "map";
+export const layouts: Layout[] = ["force", "tree", "sequence", "chord", "map"];
+/** Map needs record coordinates, which schema types do not have. */
+export const schemaLayouts: Layout[] = layouts.filter((l) => l !== "map");
 
 /** Drag positions and legacy layout choices are isolated by project and dataset versions. */
 export function graphScope(source: Source, schema: boolean): string {
@@ -16,9 +19,18 @@ export function graphScope(source: Source, schema: boolean): string {
 export function layoutPositions(
   graph: Graph,
   layout: Layout,
+  coordinate: (node: Entity) => Coordinate | null = () => null,
 ): Record<string, { x: number; y: number }> {
   if (layout === "force") return {};
   const positions: Record<string, { x: number; y: number }> = {};
+  if (layout === "map") {
+    // Nodes without a valid coordinate get no position; the canvas lists them in its tray.
+    for (const node of graph.nodes) {
+      const place = coordinate(node);
+      if (place) positions[node.id] = project(place);
+    }
+    return positions;
+  }
   if (layout === "sequence") {
     graph.nodes.forEach((node, index) => {
       positions[node.id] = {

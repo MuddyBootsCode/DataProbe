@@ -329,6 +329,43 @@ Selection is additive; aggregated group connections select their original
 relationships. A normal click on the stage clears selection, closes the menu and
 collapses expanded groups. No action in this section deletes database data.
 
+## Map layout
+
+**Map** in the graph layout picker (Explore only) places nodes at their
+coordinates over a local basemap. Nothing is fetched from the network.
+
+1. In **Schema**, select a node type and open **Appearance → Map location**.
+2. Choose the **Latitude** and **Longitude** columns. Both must be numeric
+   columns of that type's table, in WGS84 degrees, and they are saved as a pair.
+3. In **Explore graph**, choose **Map** in the layout picker.
+
+Nodes with a valid coordinate (latitude −90 to 90, longitude −180 to 180) sit at
+their location, and relationships between them are straight lines. Nodes of
+types without coordinate columns, and records whose values are null, text or
+out of range, wait in the **Not on map** tray with a count. Click one there to
+select it. A collapsed group sits at the average position of its members that
+have coordinates. Pan, zoom, selection, the action ring, Hide and Undo work as
+on other layouts. Dragging a node moves it on screen only and never changes its
+coordinates. In the demo, people have coordinates in Seattle, Tacoma and
+Portland, and vehicles go in the tray.
+
+The bundled world map is low detail (zoom levels 0–5, about 15 MB) and has no
+place names. **Settings → Map file** chooses a more detailed local `.pmtiles`
+file (PMTiles version 3) or returns to the bundled one. The choice is saved with
+app preferences. Protomaps-style and OpenMapTiles-style vector files both draw.
+To cut a region from a Protomaps planet build with the
+[pmtiles CLI](https://docs.protomaps.com/pmtiles/cli) (a one-time download you
+run yourself):
+
+```bash
+pmtiles extract https://build.protomaps.com/20261208.pmtiles region.pmtiles --bbox=-125,45,-116,49.5 --maxzoom=12
+```
+
+Use `--dry-run` first to see the size. Each extra zoom level roughly doubles it.
+The map's attribution (© OpenStreetMap contributors for the bundled map, or the
+file's own attribution) shows in the corner of the canvas. A map in an exported
+document is not supported.
+
 ## View vector embeddings
 
 **Embeddings** in the sidebar shows a table's embedding column: a fixed-size

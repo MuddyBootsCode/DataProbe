@@ -1,38 +1,43 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { GraphCanvas } from "./GraphCanvas";
+import { linkMidpoint } from "./graph-data";
 import type { Entity, Graph, Source } from "./types";
 
+vi.mock("./MapBasemap", () => ({ MapBasemap: () => null }));
+
+/** The latest props given to the mocked ForceGraph, for calling its drawing callbacks. */
+const drawn = vi.hoisted(() => ({ props: {} as any }));
 // Keep the real canvas controller and action menu; replace only canvas rendering.
 vi.mock("react-force-graph-2d", () => ({
-  default: ({
-    graphData,
-    onNodeRightClick,
-    onNodeDragEnd,
-  }: {
+  default: (props: {
     graphData: Graph;
     onNodeRightClick: (node: Entity, event: MouseEvent) => void;
     onNodeDragEnd: (node: Entity & { x?: number; y?: number }) => void;
-  }) => (
-    <>
-      <button
-        onClick={() =>
-          onNodeRightClick(graphData.nodes[0], new MouseEvent("contextmenu"))
-        }
-      >
-        Open node menu
-      </button>
-      <button
-        onClick={() =>
-          onNodeDragEnd(Object.assign(graphData.nodes[0], { x: 120, y: 90 }))
-        }
-      >
-        Drag node
-      </button>
-    </>
-  ),
+  }) => {
+    const { graphData, onNodeRightClick, onNodeDragEnd } = props;
+    drawn.props = props;
+    return (
+      <>
+        <button
+          onClick={() =>
+            onNodeRightClick(graphData.nodes[0], new MouseEvent("contextmenu"))
+          }
+        >
+          Open node menu
+        </button>
+        <button
+          onClick={() =>
+            onNodeDragEnd(Object.assign(graphData.nodes[0], { x: 120, y: 90 }))
+          }
+        >
+          Drag node
+        </button>
+      </>
+    );
+  },
 }));
 const source: Source = {
   sessionId: "test",
@@ -86,7 +91,10 @@ afterEach(async () => {
   container.remove();
   vi.unstubAllGlobals();
 });
-async function openMenu(ids: string[]) {
+async function openMenu(
+  ids: string[],
+  overrides: Partial<ComponentProps<typeof GraphCanvas>> = {},
+) {
   const findPath = vi.fn();
   await act(async () =>
     root.render(
@@ -98,6 +106,7 @@ async function openMenu(ids: string[]) {
         onSelect={() => {}}
         theme="dark"
         onFindPath={findPath}
+        {...overrides}
       />,
     ),
   );
@@ -138,6 +147,177 @@ it.each([{ ids: ["a"] }, { ids: ["a", "b", "c"] }])(
       path!.dispatchEvent(new MouseEvent("click", { bubbles: true })),
     );
     expect(findPath).not.toHaveBeenCalled();
+  },
+);
+
+const mapProps = {
+  savedLayout: "map" as const,
+  graph: {
+    ...graph,
+    nodes: graph.nodes.map((node, i) => ({
+      ...node,
+      properties: { lat: 47 + i, lon: -122 },
+    })),
+  },
+  source: {
+    ...source,
+    workspace: {
+      ...source.workspace,
+      appearance: {
+        Person: {
+          icon: "person",
+          color: "#ff9900",
+          size: 12,
+          display: "name",
+          latitude: "lat",
+          longitude: "lon",
+        },
+      },
+    },
+  },
+};
+const edge = (id: string, source: string, target: string) => ({
+  ...graph.nodes[0],
+  id,
+  label: "KNOWS",
+  source,
+  target,
+});
+const hitContext = () => ({
+  beginPath: vi.fn(),
+  moveTo: vi.fn(),
+  lineTo: vi.fn(),
+  quadraticCurveTo: vi.fn(),
+  bezierCurveTo: vi.fn(),
+  arc: vi.fn(),
+  fill: vi.fn(),
+  stroke: vi.fn(),
+  lineWidth: 0,
+});
+it("draws self-relationships on Map as clickable loops of a fixed screen size", async () => {
+  await openMenu([], {
+    ...mapProps,
+    graph: {
+      ...mapProps.graph,
+      edges: [edge("loop", "a", "a"), edge("line", "a", "b")],
+    },
+  });
+  const {
+    graphData,
+    linkCurvature,
+    linkPointerAreaPaint,
+    nodePointerAreaPaint,
+    onZoom,
+  } = drawn.props;
+  const [loop, line] = graphData.links;
+  const at = Object.assign(graphData.nodes[0], { x: 80, y: 180 });
+  loop.source = loop.target = line.source = at;
+  line.target = graphData.nodes[1];
+  for (const scale of [4, 4096]) {
+    // Hit areas are painted after a zoom but before the frame it causes.
+    onZoom({ k: scale, x: 0, y: 0 });
+    const node = hitContext();
+    nodePointerAreaPaint(at, "#000002", node, scale);
+    expect(node.arc.mock.calls[0][2] * scale).toBeCloseTo(15);
+    expect(linkCurvature(line)).toBe(0);
+    // force-graph puts a loop's control points 70 graph units per unit of curvature away.
+    const reach = linkCurvature(loop) * 70;
+    const controls = [at.x, at.y - reach, at.x + reach, at.y];
+    const tip = linkMidpoint(at, at, controls);
+    // The type's size is 12, plus 20 pixels of clearance.
+    expect(Math.hypot(tip.x - at.x, tip.y - at.y) * scale).toBeCloseTo(32);
+    const ctx = hitContext();
+    linkPointerAreaPaint(
+      { ...loop, __controlPoints: controls },
+      "#000001",
+      ctx,
+      scale,
+    );
+    expect(ctx.bezierCurveTo).toHaveBeenCalledWith(...controls, at.x, at.y);
+    expect(ctx.lineWidth * scale).toBeCloseTo(8);
+    expect(ctx.stroke).toHaveBeenCalledOnce();
+  }
+});
+it("bends only the later relationships between two records on Map", async () => {
+  await openMenu([], {
+    ...mapProps,
+    graph: {
+      ...mapProps.graph,
+      edges: [edge("first", "a", "b"), edge("second", "a", "b")],
+    },
+  });
+  const { graphData, linkCurvature, linkPointerAreaPaint } = drawn.props;
+  const [a, b] = graphData.nodes;
+  for (const link of graphData.links)
+    Object.assign(link, { source: a, target: b });
+  const [first, second] = graphData.links;
+  expect(linkCurvature(first)).toBe(0);
+  expect(linkCurvature(second)).toBeGreaterThan(0);
+  const ctx = hitContext();
+  linkPointerAreaPaint(
+    { ...second, __controlPoints: [81, 179] },
+    "#000001",
+    ctx,
+    4,
+  );
+  expect(ctx.quadraticCurveTo).toHaveBeenCalledWith(81, 179, b.x, b.y);
+});
+it("gives every relationship within one coordinate its own loop on Map", async () => {
+  // Three records in one place, one drawn larger: two self-relationships and two between records.
+  const person = mapProps.source.workspace.appearance.Person;
+  await openMenu([], {
+    ...mapProps,
+    source: {
+      ...mapProps.source,
+      workspace: {
+        ...mapProps.source.workspace,
+        appearance: { Person: person, Site: { ...person, size: 24 } },
+      },
+    },
+    graph: {
+      ...mapProps.graph,
+      nodes: mapProps.graph.nodes.map((node) => ({
+        ...node,
+        label: node.id === "c" ? "Site" : "Person",
+        properties: { lat: 47, lon: -122 },
+      })),
+      edges: [
+        edge("1", "c", "c"),
+        edge("2", "a", "a"),
+        edge("3", "a", "b"),
+        edge("4", "b", "c"),
+      ],
+    },
+  });
+  const { graphData, linkCurvature, onZoom } = drawn.props;
+  onZoom({ k: 8, x: 0, y: 0 });
+  const byId = new Map(graphData.nodes.map((n: Entity) => [n.id, n]));
+  const reach = graphData.links.map((link: any) => {
+    link.source = byId.get(link.source);
+    link.target = byId.get(link.target);
+    const d = linkCurvature(link) * 70;
+    const at = link.target;
+    const tip = linkMidpoint(at, at, [at.x, at.y - d, at.x + d, at.y]);
+    return Math.round(Math.hypot(tip.x - at.x, tip.y - at.y) * 8);
+  });
+  expect(reach).toEqual([44, 56, 68, 80]);
+});
+it.each([{ ids: ["a"] }, { ids: ["a", "b"] }])(
+  "keeps map coordinates fixed for selection $ids",
+  async ({ ids }) => {
+    const onPositionsChange = vi.fn();
+    await openMenu(ids, { ...mapProps, onPositionsChange });
+    const pins = [...container.querySelectorAll('[role="menuitem"]')].filter(
+      (item) => /^(Unpin|Pin)/.test(item.getAttribute("aria-label") || ""),
+    );
+    expect(pins).toHaveLength(1);
+    for (const pin of pins) {
+      expect(pin.getAttribute("aria-disabled")).toBe("true");
+      await act(async () =>
+        pin.dispatchEvent(new MouseEvent("click", { bubbles: true })),
+      );
+    }
+    expect(onPositionsChange).not.toHaveBeenCalled();
   },
 );
 

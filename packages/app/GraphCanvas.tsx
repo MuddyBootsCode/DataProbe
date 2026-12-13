@@ -1,11 +1,20 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import ForceGraph from "react-force-graph-2d";
+import type { Map as MapLibreMap } from "maplibre-gl";
 import type {
   ForceGraphMethods,
   NodeObject,
   LinkObject,
 } from "react-force-graph-2d";
-import type { Entity, Graph, Source } from "./types";
+import type { Entity, Graph, MapFile, Source } from "./types";
 import { displayLabel, entityName, iconFor, typeStyle } from "./appearance";
 import { forceCollide, forceX, forceY } from "d3-force-3d";
 import {
@@ -13,10 +22,20 @@ import {
   linkMidpoint,
   linkArrow,
   linkCurvature,
+  loopCurvature,
   graphBounds,
   nodeBadgeCenter,
 } from "./graph-data";
-import { layouts, layoutPositions, graphScope } from "./layouts";
+import { layouts, schemaLayouts, layoutPositions, graphScope } from "./layouts";
+import {
+  entityCoordinate,
+  fitZoom,
+  mapCamera,
+  MAX_MAP_ZOOM,
+  WORLD_SIZE,
+  type Coordinate,
+  centroid,
+} from "./map";
 import type { Layout } from "./layouts";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { NodeActions, type CanvasAction } from "./NodeActions";
@@ -48,6 +67,11 @@ import {
   faLayerGroup,
   faCircleQuestion,
 } from "@fortawesome/free-solid-svg-icons";
+
+// MapLibre is large; only the Map layout loads it.
+const MapBasemap = lazy(() =>
+  import("./MapBasemap").then((m) => ({ default: m.MapBasemap })),
+);
 
 const GESTURES_SEEN = "probe:gestures-seen";
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
@@ -83,6 +107,10 @@ function GestureList() {
 }
 
 type Node = NodeObject & ViewEntity & { layoutAnchor?: Point };
+
+function nodeLabelsOf(graph: Graph) {
+  return [...new Set(graph.nodes.map((node) => node.label))].sort();
+}
 type Link = LinkObject<Node> & {
   entity: Entity;
   __controlPoints?: number[] | null;
@@ -137,6 +165,8 @@ function countBadge(
   ctx.restore();
 }
 /** Graph canvas with direction arrows, fit and persistent drag positions. */
+const TRAY_PAGE = 200;
+
 export function GraphCanvas({
   graph,
   source,
@@ -168,6 +198,8 @@ export function GraphCanvas({
   onToggleGroup,
   onSavedQuery,
   savedQueries = [],
+  mapFile = null,
+  readMapRange,
   onFindPath,
   route,
 }: {
@@ -200,6 +232,12 @@ export function GraphCanvas({
   onToggleGroup?: (id: string) => void;
   onSavedQuery?: (query: SavedQuery, entity?: Entity) => void;
   savedQueries?: SavedQuery[];
+  mapFile?: MapFile | null;
+  readMapRange?: (
+    offset: number,
+    length: number,
+    revision: string,
+  ) => Promise<ArrayBuffer>;
   /** Ring node first, then the other selected node. */
   onFindPath?: (ids: [string, string]) => void;
   /** Node and relationship IDs on a found route; everything else is dimmed. */
@@ -262,10 +300,59 @@ export function GraphCanvas({
       return "force";
     }
   });
-  const layout = savedLayout ?? localLayout;
+  const chosenLayout = savedLayout ?? localLayout;
+  // Schema types have no coordinates, so a Map choice there falls back to Force.
+  const layout = schema && chosenLayout === "map" ? "force" : chosenLayout;
+  const onMap = layout === "map";
+  // The tray lists records in pages so a long list stays quick to open.
+  const [trayShown, setTrayShown] = useState(TRAY_PAGE);
+  const coordinateSignature = nodeLabelsOf(graph)
+    .map((label) => {
+      const style = typeStyle(source, label);
+      return `${label}:${style.latitude ?? ""}:${style.longitude ?? ""}`;
+    })
+    .join("|");
+  /** On the Map layout, records without a valid coordinate wait in the tray instead of the canvas. */
+  const mapView = useMemo(() => {
+    if (!onMap) return { graph: projected, positions: {}, tray: [] };
+    const records = new Map(graph.nodes.map((n) => [n.id, n]));
+    const place = (node: Entity): Coordinate | null =>
+      entityCoordinate(node.properties, typeStyle(source, node.label));
+    const coordinate = (node: ViewEntity): Coordinate | null => {
+      if (!node.group) return place(node);
+      const points = node.group.members
+        .map((id) => records.get(id))
+        .map((member) => (member ? place(member) : null))
+        .filter((p): p is Coordinate => !!p);
+      return centroid(points);
+    };
+    // An expanded group's members sit at their own coordinates, so its ring is not drawn.
+    const nodes = (projected.nodes as ViewEntity[]).filter(
+      (n) => !n.group?.expanded,
+    );
+    const positions = layoutPositions(
+      { ...projected, nodes },
+      "map",
+      coordinate,
+    );
+    const placed = nodes.filter((n) => positions[n.id]);
+    const ids = new Set(placed.map((n) => n.id));
+    return {
+      graph: {
+        ...projected,
+        nodes: placed,
+        edges: projected.edges.filter(
+          (e) => ids.has(e.source!) && ids.has(e.target!),
+        ),
+      },
+      positions,
+      tray: nodes.filter((n) => !positions[n.id]),
+    };
+  }, [onMap, projected, graph, coordinateSignature]);
   const positionScope = `${scope}:${layout}`;
   useEffect(() => {
-    if (!restoredPositions) return;
+    // Map ignores pins from other layouts.
+    if (!restoredPositions || onMap) return;
     // Pins this canvas just reported come back as props; they are already applied.
     if (
       emittedPins.current?.pins === restoredPositions &&
@@ -319,10 +406,12 @@ export function GraphCanvas({
       }
     }
     const next = graphData(
-      projected,
+      mapView.graph,
       layout === "force"
         ? (positions.current[positionScope] ?? {})
-        : layoutPositions(projected, layout),
+        : onMap
+          ? mapView.positions
+          : layoutPositions(projected, layout),
       previous,
     );
     if (layout === "force") {
@@ -341,7 +430,8 @@ export function GraphCanvas({
       fullLayout.current = !kept;
     }
     for (const group of next.nodes as Node[]) {
-      if (!group.group) continue;
+      // On Map a collapsed group already sits at its members' average coordinate.
+      if (!group.group || onMap) continue;
       const members = group.group.members;
       const old = members.map((id) => previous[id]).filter(Boolean);
       // In the Force layout a pinned or settled group stays where it was fixed.
@@ -387,7 +477,7 @@ export function GraphCanvas({
     positionGroupMembers(next.nodes);
     priorData.current = { scope: positionScope, nodes: next.nodes };
     return next;
-  }, [projected, positionScope, layout, relayouts]);
+  }, [projected, mapView, positionScope, layout, relayouts]);
   // The same nodes in a new object restart ForceGraph's layout, warm-up included.
   const [reruns, setReruns] = useState(0);
   const shownData = useMemo(
@@ -398,18 +488,21 @@ export function GraphCanvas({
   const parallel = useMemo(() => {
     const index = new Map<string, number>(),
       seen = new Map<string, number>();
+    // On Map, records at one coordinate share their lines, so places are counted, not records.
+    const end = (id: string | null) => {
+      const places: Positions = mapView.positions;
+      const at = onMap ? places[id ?? ""] : undefined;
+      return at ? `${at.x},${at.y}` : String(id);
+    };
     for (const edge of projected.edges) {
-      const pair = [String(edge.source), String(edge.target)].sort().join("\n"),
+      const pair = [end(edge.source), end(edge.target)].sort().join("\n"),
         n = seen.get(pair) ?? 0;
       index.set(edge.id, n);
       seen.set(pair, n + 1);
     }
     return index;
-  }, [projected, schema]);
-  const nodeLabels = useMemo(
-    () => [...new Set(graph.nodes.map((node) => node.label))].sort(),
-    [graph],
-  );
+  }, [projected, schema, onMap, mapView]);
+  const nodeLabels = useMemo(() => nodeLabelsOf(graph), [graph]);
   const sizeSignature = nodeLabels
     .map((label) => `${label}:${typeStyle(source, label).size}`)
     .join("|");
@@ -452,12 +545,52 @@ export function GraphCanvas({
           link: "#706F7C",
           linkText: "#9C9BA8",
         };
+  /** The canvas zoom of the frame being drawn; Map draws nodes at a fixed screen size. */
+  const zoomScale = useRef(1);
+  const unit = () => (onMap ? 1 / zoomScale.current : 1);
   function nodeRadius(node: Node) {
-    return node.group?.expanded
-      ? groupRadius(node.group.members.length)
-      : typeStyle(styleRef.current, node.label).size;
+    return (
+      (node.group?.expanded
+        ? groupRadius(node.group.members.length)
+        : typeStyle(styleRef.current, node.label).size) * unit()
+    );
+  }
+  const basemap = useRef<MapLibreMap | null>(null);
+  /** The last zoom and centre force-graph reported; the map follows it. */
+  const view = useRef({ k: 1, x: 0, y: 0 });
+  function syncMap() {
+    basemap.current?.jumpTo(mapCamera(view.current));
+  }
+  function fitMap(duration: number) {
+    let left = Infinity,
+      right = -Infinity,
+      top = Infinity,
+      bottom = -Infinity;
+    for (const n of data.nodes) {
+      if (!Number.isFinite(n.x) || !Number.isFinite(n.y)) continue;
+      left = Math.min(left, n.x!);
+      right = Math.max(right, n.x!);
+      top = Math.min(top, n.y!);
+      bottom = Math.max(bottom, n.y!);
+    }
+    const empty = left === Infinity;
+    const bounds = empty
+      ? { left: 0, right: WORLD_SIZE, top: 0, bottom: WORLD_SIZE }
+      : { left, right, top, bottom };
+    api.current?.centerAt(
+      (bounds.left + bounds.right) / 2,
+      (bounds.top + bounds.bottom) / 2,
+      duration,
+    );
+    api.current?.zoom(
+      empty
+        ? Math.max(1, Math.min(size.width, size.height) / WORLD_SIZE)
+        : fitZoom(bounds, size.width, size.height),
+      duration,
+    );
   }
   function fitGraph(duration = 0) {
+    if (onMap) return fitMap(duration);
     const bounds = graphBounds(
       (data.nodes as Node[]).map((node) => ({
         x: node.x ?? NaN,
@@ -496,6 +629,10 @@ export function GraphCanvas({
     if (container.current) observer.observe(container.current);
     return () => observer.disconnect();
   }, []);
+  useEffect(() => {
+    basemap.current?.resize();
+    syncMap();
+  }, [size.width, size.height]);
   useEffect(() => {
     initiallyFitted.current = false;
     const frame = requestAnimationFrame(() => fitGraph());
@@ -790,6 +927,10 @@ export function GraphCanvas({
         },
         {
           id: "pin-all",
+          disabled: onMap,
+          hint: onMap
+            ? "Map positions come from latitude and longitude"
+            : undefined,
           label: `${allPinned ? "Unpin" : "Pin"} all · ${pinTargets.length}`,
           symbol: "⌖",
           run: () => pinAll(pinTargets, !allPinned),
@@ -945,13 +1086,35 @@ export function GraphCanvas({
         api.current?.resumeAnimation();
       }}
     >
+      {onMap && (
+        <Suspense fallback={null}>
+          <MapBasemap
+            file={mapFile}
+            theme={theme}
+            readRange={readMapRange}
+            onReady={(map) => {
+              basemap.current = map;
+              syncMap();
+            }}
+          />
+        </Suspense>
+      )}
       {size.width > 0 && size.height > 0 && (
         <ForceGraph<Node, Link>
           ref={api}
           width={size.width}
           height={size.height}
           graphData={shownData}
-          backgroundColor={colors.background}
+          backgroundColor={onMap ? "rgba(0,0,0,0)" : colors.background}
+          minZoom={onMap ? 1 : 0.01}
+          maxZoom={onMap ? 2 ** MAX_MAP_ZOOM : 1000}
+          enableNodeDrag={!onMap}
+          onZoom={(next) => {
+            view.current = next;
+            // force-graph paints hit areas before onRenderFramePre, so they need the new zoom now.
+            zoomScale.current = next.k;
+            syncMap();
+          }}
           nodeId="id"
           nodeRelSize={1}
           nodeLabel={(n) =>
@@ -986,13 +1149,26 @@ export function GraphCanvas({
           }
           linkCurvature={(l) => {
             const a = l.source as Node,
-              b = l.target as Node;
+              b = l.target as Node,
+              parallelIndex = parallel.get(l.entity.id) ?? 0;
+            // A relationship within one coordinate has no length, so it is a loop. Zooming the map
+            // never enlarges it: the first stands 20 pixels clear of the largest node, later ones
+            // further, so loops on nodes of different sizes never coincide.
+            if (onMap && a.x === b.x && a.y === b.y) {
+              const largest = Math.max(
+                ...nodeLabels.map((label) => typeStyle(source, label).size),
+              );
+              return loopCurvature(
+                (largest + 20 + 12 * parallelIndex) * unit(),
+              );
+            }
             return linkCurvature({
               selfLoop: l.entity.source === l.entity.target,
               schema,
-              parallelIndex: parallel.get(l.entity.id) ?? 0,
+              parallelIndex,
               sameRow:
                 layout !== "force" &&
+                !onMap &&
                 a.y !== undefined &&
                 b.y !== undefined &&
                 Math.abs(a.y - b.y) < 1,
@@ -1000,7 +1176,8 @@ export function GraphCanvas({
           }}
           warmupTicks={layout !== "force" ? 0 : reduced ? 80 : 40}
           cooldownTicks={layout !== "force" ? 0 : reduced ? 0 : 100}
-          onRenderFramePre={() => {
+          onRenderFramePre={(_, scale) => {
+            zoomScale.current = scale;
             labelCells.current.clear();
             edgeLabels.current = [];
           }}
@@ -1199,7 +1376,8 @@ export function GraphCanvas({
             ) {
               ctx.save();
               if (dim) ctx.globalAlpha = 0.2;
-              ctx.font = `${Math.max(3, 12 / scale)}px "Source Sans 3 Variable", system-ui`;
+              // The floor is in graph units; Map zooms far past it, so labels stay 12 screen pixels there.
+              ctx.font = `${Math.max(3 * unit(), 12 / scale)}px "Source Sans 3 Variable", system-ui`;
               ctx.textAlign = "center";
               ctx.fillStyle = selected === n.id ? colors.selected : colors.text;
               const { title: visible, subtitle } = labelLines(n);
@@ -1208,7 +1386,7 @@ export function GraphCanvas({
               const titleWidth = ctx.measureText(visible).width;
               ctx.font = `${10 / scale}px "Source Sans 3 Variable", system-ui`;
               const subtitleWidth = ctx.measureText(subtitle).width;
-              ctx.font = `${Math.max(3, 12 / scale)}px "Source Sans 3 Variable", system-ui`;
+              ctx.font = `${Math.max(3 * unit(), 12 / scale)}px "Source Sans 3 Variable", system-ui`;
               const halfWidth =
                 Math.max(titleWidth, subtitleWidth) / 2 + 3 / scale;
               // Reserve the subtitle line too, so the next label can't land on it.
@@ -1249,9 +1427,38 @@ export function GraphCanvas({
           nodePointerAreaPaint={(n, color, ctx) => {
             ctx.fillStyle = color;
             ctx.beginPath();
-            ctx.arc(n.x ?? 0, n.y ?? 0, nodeRadius(n) + 3, 0, 2 * Math.PI);
+            ctx.arc(
+              n.x ?? 0,
+              n.y ?? 0,
+              nodeRadius(n) + 3 * unit(),
+              0,
+              2 * Math.PI,
+            );
             ctx.fill();
           }}
+          // force-graph pads link hit strokes by 2 graph units, thousands of pixels at map zoom.
+          // On Map, the hit stroke follows the drawn line at a fixed screen width.
+          linkPointerAreaPaint={
+            onMap
+              ? (l, color, ctx, scale) => {
+                  const source = l.source as Node,
+                    target = l.target as Node;
+                  const x = target.x ?? 0,
+                    y = target.y ?? 0,
+                    bend = l.__controlPoints;
+                  ctx.strokeStyle = color;
+                  ctx.lineWidth = 8 / scale;
+                  ctx.beginPath();
+                  ctx.moveTo(source.x ?? 0, source.y ?? 0);
+                  if (bend?.length === 4)
+                    ctx.bezierCurveTo(bend[0], bend[1], bend[2], bend[3], x, y);
+                  else if (bend?.length === 2)
+                    ctx.quadraticCurveTo(bend[0], bend[1], x, y);
+                  else ctx.lineTo(x, y);
+                  ctx.stroke();
+                }
+              : undefined
+          }
           linkCanvasObjectMode={() => "after"}
           linkCanvasObject={(l, ctx, scale) => {
             const a = l.source as Node,
@@ -1270,8 +1477,8 @@ export function GraphCanvas({
               ctx.rotate(arrow.angle);
               ctx.beginPath();
               ctx.moveTo(0, 0);
-              ctx.lineTo(-5, -2);
-              ctx.lineTo(-5, 2);
+              ctx.lineTo(-5 * unit(), -2 * unit());
+              ctx.lineTo(-5 * unit(), 2 * unit());
               ctx.closePath();
               ctx.fillStyle = relationshipColor(l);
               ctx.fill();
@@ -1319,6 +1526,69 @@ export function GraphCanvas({
         </div>
       ) : (
         notice && <div className="canvas-notice">{notice}</div>
+      )}
+      {onMap && mapView.tray.length > 0 && (
+        <details className="map-tray" data-popup>
+          <summary>Not on map · {mapView.tray.length.toLocaleString()}</summary>
+          <p className="small muted">
+            No valid latitude and longitude. Choose the columns in Schema →
+            Appearance.
+          </p>
+          <ul>
+            {mapView.tray.slice(0, trayShown).map((n) => {
+              const members = n.group?.members;
+              const chosen = members
+                ? members.every((id) => selectedIds.includes(id))
+                : selected === n.id || selectedIds.includes(n.id);
+              return (
+                <li key={n.id}>
+                  <button
+                    aria-pressed={chosen}
+                    title={
+                      members
+                        ? "Click to select the group, double-click to list its records"
+                        : undefined
+                    }
+                    // As on the canvas, a double-click expands a group into its records.
+                    onDoubleClick={() => {
+                      if (n.group) onToggleGroup?.(n.group.id);
+                    }}
+                    onClick={(event) => {
+                      setMenu(null);
+                      if (members) onMultiSelect?.(members);
+                      else if (event.ctrlKey || event.metaKey || event.shiftKey)
+                        onMultiSelect?.(
+                          selectedIds.includes(n.id)
+                            ? selectedIds.filter((id) => id !== n.id)
+                            : [...selectedIds, n.id],
+                        );
+                      else {
+                        onMultiSelect?.([n.id]);
+                        onSelect(n);
+                      }
+                    }}
+                  >
+                    <span className="map-tray-type">{n.label}</span>
+                    {n.group ? String(n.key) : entityName(n, source)}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          {mapView.tray.length > trayShown && (
+            <button
+              className="map-tray-more"
+              onClick={() => setTrayShown((n) => n + TRAY_PAGE)}
+            >
+              Show{" "}
+              {Math.min(
+                TRAY_PAGE,
+                mapView.tray.length - trayShown,
+              ).toLocaleString()}{" "}
+              more ({(mapView.tray.length - trayShown).toLocaleString()} left)
+            </button>
+          )}
+        </details>
       )}
       {menu && (
         <NodeActions
@@ -1383,6 +1653,10 @@ export function GraphCanvas({
                   ...pathActions,
                   {
                     id: "pin",
+                    disabled: onMap,
+                    hint: onMap
+                      ? "Map positions come from latitude and longitude"
+                      : undefined,
                     label: positions.current[positionScope]?.[menu.node.id]
                       ? "Unpin"
                       : "Pin",
@@ -1457,7 +1731,7 @@ export function GraphCanvas({
             <FontAwesomeIcon icon={faObjectGroup} />
           </button>
         )}
-        {!schema && (
+        {!schema && !onMap && (
           <button
             title="Release all pinned positions"
             aria-label="Release all pins"
@@ -1504,7 +1778,7 @@ export function GraphCanvas({
           </summary>
           <div>
             <span className="sidebar-label">LAYOUT</span>
-            {layouts.map((option) => (
+            {(schema ? schemaLayouts : layouts).map((option) => (
               <button
                 key={option}
                 aria-label={`${option[0].toUpperCase() + option.slice(1)} layout`}
@@ -1528,7 +1802,9 @@ export function GraphCanvas({
                       ? "Arrange a spanning forest"
                       : option === "sequence"
                         ? "Arrange in result order"
-                        : "Arrange around a circle"}
+                        : option === "chord"
+                          ? "Arrange around a circle"
+                          : "Place records at their coordinates"}
                 </small>
               </button>
             ))}

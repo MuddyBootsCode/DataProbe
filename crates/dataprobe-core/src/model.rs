@@ -37,6 +37,11 @@ pub struct Appearance {
     pub display_template: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subtitle_template: Option<String>,
+    /// Numeric WGS84 columns that place this node type on the Map layout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latitude: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub longitude: Option<String>,
 }
 
 /// A named graph appearance preset shared between local hosts and source projects.
