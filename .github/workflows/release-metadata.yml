@@ -1,0 +1,63 @@
+name: Release Metadata
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - Cargo.toml
+      - Cargo.lock
+      - package.json
+      - package-lock.json
+      - apps/desktop/src-tauri/Cargo.toml
+      - apps/desktop/src-tauri/tauri.conf.json
+      - apps/desktop/src-tauri/icons/**
+      - scripts/desktop_release.py
+      - scripts/desktop_release_test.py
+      - README.md
+      - .github/workflows/release-metadata.yml
+  pull_request:
+    paths:
+      - Cargo.toml
+      - Cargo.lock
+      - package.json
+      - package-lock.json
+      - apps/desktop/src-tauri/Cargo.toml
+      - apps/desktop/src-tauri/tauri.conf.json
+      - apps/desktop/src-tauri/icons/**
+      - scripts/desktop_release.py
+      - scripts/desktop_release_test.py
+      - README.md
+      - .github/workflows/release-metadata.yml
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  metadata:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Require published lance-csr dependency
+        run: |
+          python - <<'PY'
+          import pathlib, tomllib
+          root = tomllib.loads(pathlib.Path('Cargo.toml').read_text())
+          engine = next(p for p in tomllib.loads(pathlib.Path('Cargo.lock').read_text())['package'] if p['name'] == 'lance-csr')
+          assert 'lance-csr' not in root.get('patch', {}).get('crates-io', {}), 'Waiting for lance-csr 0.10.0: remove the development Git patch after publication'
+          assert engine.get('source', '').startswith('registry+') and tuple(map(int, engine['version'].split('.')[:2])) >= (0, 10), 'Use the published lance-csr 0.10.0 API'
+          PY
+      - name: Check desktop release metadata
+        run: |
+          python scripts/desktop_release.py check
+          python scripts/desktop_release_test.py

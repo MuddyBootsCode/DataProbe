@@ -1,5 +1,5 @@
 # Native build/test/publish flow follows lance-csr's checked artifact pipeline.
-# Installers build on tags, by hand and weekly; ci.yml checks every change, so pull requests never build them.
+# Installers build on tags, by hand and weekly; fast path-filtered workflows check pull requests instead.
 name: Desktop Installers
 on:
   push:
@@ -57,21 +57,33 @@ jobs:
     env:
       BUILD_MODE: ${{ startsWith(github.ref, 'refs/tags/v') && 'release' || inputs.mode || 'dry_run' }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '22'
           cache: npm
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
       - uses: dtolnay/rust-toolchain@1.95.0
         with:
           targets: ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@v2
+      - name: Keep only the pinned Rust toolchain
+        # rust-cache hashes every installed toolchain into its key, and runner images ship their own
+        # stable Rust, which changes when GitHub updates the image. Without this the key changes too.
+        shell: bash
+        run: |
+          for tc in $(rustup toolchain list --quiet | tr -d '\r'); do
+            case "$tc" in
+              1.95.0-*) ;;
+              *) rustup toolchain uninstall "$tc" ;;
+            esac
+          done
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: desktop-${{ matrix.target }}
-          cache-on-failure: true
       - name: Linux prerequisites
         if: runner.os == 'Linux'
         run: |
@@ -90,7 +102,7 @@ jobs:
       - name: Install locked frontend and check metadata
         shell: bash
         run: |
-          npm ci --no-audit --no-fund
+          npm ci --prefer-offline --no-audit --no-fund
           npm test
           npm run build
           python scripts/desktop_release.py check

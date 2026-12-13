@@ -1,0 +1,41 @@
+name: Style Check
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - crates/**
+      - apps/desktop/src-tauri/**
+      - Cargo.toml
+      - Cargo.lock
+      - .github/workflows/style.yml
+  pull_request:
+    paths:
+      - crates/**
+      - apps/desktop/src-tauri/**
+      - Cargo.toml
+      - Cargo.lock
+      - .github/workflows/style.yml
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  format:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Formatting compiles nothing, so there is no Rust cache or protoc install here.
+      - uses: dtolnay/rust-toolchain@1.95.0
+        with:
+          components: rustfmt
+      - name: Check Rust formatting
+        run: cargo fmt --all -- --check

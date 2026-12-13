@@ -82,8 +82,9 @@ macOS `hdiutil` Resource busy eject race; validation failures still block public
 A clean DataProbe release compiles Lance/DataFusion; CI allows up to three hours
 per native target and reuses dependency caches for later builds.
 
-- Every pull request and push to `main` runs the fast **CI** workflow on Linux:
-  formatting, frontend tests and build, release metadata checks and the Rust tests.
+- Every pull request and push to `main` runs only the relevant fast Linux workflows
+  (**Frontend Tests**, **Rust Tests**, **Style Check**, **Release Metadata**, and
+  **Docs**) based on which files changed.
 - Pull requests never build the desktop app. Run the **Desktop Installers**
   workflow by hand with `mode=check` to compile and self-test it on every platform.
 - A weekly run (Mondays 03:00 UTC), when `main` changed outside the generated build

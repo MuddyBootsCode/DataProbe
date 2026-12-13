@@ -1,0 +1,80 @@
+# Builds and tests the core library and browser host; native desktop installers live in desktop-build.yml.
+name: Rust Tests
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - crates/**
+      - Cargo.toml
+      - Cargo.lock
+      - .cargo/**
+      - assets/basemap/**
+      - scripts/discovery-smoke.py
+      - .github/workflows/rust-test.yml
+  pull_request:
+    paths:
+      - crates/**
+      - Cargo.toml
+      - Cargo.lock
+      - .cargo/**
+      - assets/basemap/**
+      - scripts/discovery-smoke.py
+      - .github/workflows/rust-test.yml
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+  # Line tables keep backtraces readable while shrinking the target directory the cache stores.
+  RUSTFLAGS: '-C debuginfo=line-tables-only'
+  RUST_BACKTRACE: '1'
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.95.0
+      - name: Keep only the pinned Rust toolchain
+        # rust-cache hashes every installed toolchain into its key, and runner images ship their own
+        # stable Rust, which changes when GitHub updates the image. Without this the key changes too.
+        run: |
+          for tc in $(rustup toolchain list --quiet | tr -d '\r'); do
+            case "$tc" in
+              1.95.0-*) ;;
+              *) rustup toolchain uninstall "$tc" ;;
+            esac
+          done
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ci-linux
+          # Pull requests restore main's cache but don't save copies that crowd it out.
+          # No cache-on-failure: a cancelled run can save a half-built target that later exact-match hits never replace.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # The core library and browser host need only protoc; the desktop prerequisites live in desktop-build.yml.
+      - name: Install protoc
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y protobuf-compiler
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      # Default members are the core library and browser host; the desktop crate builds in desktop-build.yml.
+      - name: Build Rust tests
+        run: cargo test --locked --no-run
+      - name: Run Rust tests
+        run: cargo test --locked
+      # Reuse the server binary built above instead of recompiling via cargo run.
+      - name: Graph review and concurrent record inspection
+        run: python scripts/discovery-smoke.py target/debug/dataprobe-server
