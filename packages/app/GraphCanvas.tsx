@@ -73,6 +73,20 @@ const MapBasemap = lazy(() =>
   import("./MapBasemap").then((m) => ({ default: m.MapBasemap })),
 );
 
+/** Screen-pixel cells shared by markers, names and relationship labels. */
+function coveredCells(
+  left: number,
+  top: number,
+  right: number,
+  bottom: number,
+) {
+  const cells: string[] = [];
+  for (let x = Math.floor(left / 12); x <= Math.floor(right / 12); x++)
+    for (let y = Math.floor(top / 12); y <= Math.floor(bottom / 12); y++)
+      cells.push(`${x}:${y}`);
+  return cells;
+}
+
 const GESTURES_SEEN = "probe:gestures-seen";
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
@@ -548,11 +562,74 @@ export function GraphCanvas({
   /** The canvas zoom of the frame being drawn; Map draws nodes at a fixed screen size. */
   const zoomScale = useRef(1);
   const unit = () => (onMap ? 1 / zoomScale.current : 1);
-  function nodeRadius(node: Node) {
+  function nodeSize(node: Node) {
+    return node.group?.expanded
+      ? groupRadius(node.group.members.length)
+      : typeStyle(styleRef.current, node.label).size;
+  }
+  const nodeRadius = (node: Node) => nodeSize(node) * unit();
+  // Leave projected positions and relationship paths intact. Both hit testing
+  // and painting need the same offsets, even before the first frame after zoom.
+  const mapMarkers = useMemo(() => {
+    // A reopened sample can arrive in a different order.
+    const ordered = onMap
+      ? [...data.nodes].sort(
+          (a, b) => (a.x ?? 0) - (b.x ?? 0) || a.id.localeCompare(b.id),
+        )
+      : [];
+    const markers = new Map<string, Point>();
+    const occupied = new Set<string>();
+    let zoom = 0;
+    return (scale: number) => {
+      if (zoom !== scale) {
+        zoom = scale;
+        markers.clear();
+        occupied.clear();
+        for (const n of ordered) {
+          const x = (n.x ?? 0) * scale,
+            y = (n.y ?? 0) * scale;
+          const r = nodeSize(n) + 3;
+          // Prefer horizontal callouts with room for a name. Bound displacement
+          // in dense areas, leaving the original position as the last resort.
+          const w = Math.max(96, 2 * r + 12),
+            h = 2 * r + 48;
+          const home = coveredCells(x - r, y - r, x + r, y + r);
+          let cells = home;
+          if (home.some((key) => occupied.has(key))) {
+            for (const [dx, dy] of [
+              [w, 0],
+              [-w, 0],
+              [0, h],
+              [0, -h],
+              [w, h],
+              [-w, h],
+              [w, -h],
+              [-w, -h],
+            ]) {
+              const candidate = coveredCells(
+                x + dx - r,
+                y + dy - r,
+                x + dx + r,
+                y + dy + r,
+              );
+              if (candidate.some((key) => occupied.has(key))) continue;
+              cells = candidate;
+              markers.set(n.id, { x: (x + dx) / scale, y: (y + dy) / scale });
+              break;
+            }
+          }
+          cells.forEach((key) => occupied.add(key));
+        }
+      }
+      return { markers, occupied };
+    };
+  }, [onMap, data, sizeSignature]);
+  function marker(n: Node) {
     return (
-      (node.group?.expanded
-        ? groupRadius(node.group.members.length)
-        : typeStyle(styleRef.current, node.label).size) * unit()
+      (onMap && mapMarkers(zoomScale.current).markers.get(n.id)) || {
+        x: n.x ?? 0,
+        y: n.y ?? 0,
+      }
     );
   }
   const basemap = useRef<MapLibreMap | null>(null);
@@ -739,7 +816,7 @@ export function GraphCanvas({
       first = requestAnimationFrame(() => {
         const node =
           menu.node && data.nodes.find((n) => n.id === menu.node!.id);
-        if (node) api.current?.centerAt(node.x || 0, node.y || 0, 0);
+        if (node) centerMenu(node);
         second = requestAnimationFrame(() => api.current?.pauseAnimation());
       });
     } else api.current?.resumeAnimation();
@@ -804,6 +881,10 @@ export function GraphCanvas({
     setMenu(null);
     onClear?.();
   }
+  function centerMenu(node: Node) {
+    const { x, y } = marker(node);
+    api.current?.centerAt(x, y, 0);
+  }
   function openMenu(node: Node | undefined, event: MouseEvent) {
     event.preventDefault();
     if (schema) return;
@@ -813,7 +894,7 @@ export function GraphCanvas({
         contextSelection(node.group?.members || [node.id], selectedIds),
       );
       onContextSelect?.(node.group ? null : node);
-      api.current?.centerAt(node.x || 0, node.y || 0, 0);
+      centerMenu(node);
       setMenu({ node, x: size.width / 2, y: size.height / 2 });
     } else {
       const r = container.current!.getBoundingClientRect();
@@ -1026,7 +1107,8 @@ export function GraphCanvas({
       },
       ids = new Set(base);
     for (const n of data.nodes as Node[]) {
-      if (inRect(screen(n), rect))
+      const { x, y } = marker(n);
+      if (inRect(api.current!.graph2ScreenCoords(x, y), rect))
         (n.group?.members || [n.id]).forEach((id) => ids.add(id));
     }
     for (const l of data.links) {
@@ -1179,31 +1261,28 @@ export function GraphCanvas({
           onRenderFramePre={(_, scale) => {
             zoomScale.current = scale;
             labelCells.current.clear();
+            if (onMap)
+              mapMarkers(scale).occupied.forEach((key) =>
+                labelCells.current.add(key),
+              );
             edgeLabels.current = [];
           }}
           onRenderFramePost={(ctx, scale) => {
-            const cell = 12 / scale;
             ctx.save();
-            ctx.font = `${10 / scale}px "JetBrains Mono Variable", monospace`;
+            // Use screen pixels so WebKit never rounds tiny map fonts.
+            ctx.scale(1 / scale, 1 / scale);
+            ctx.font = '10px "JetBrains Mono Variable", monospace';
             ctx.textAlign = "center";
-            ctx.lineWidth = 3 / scale;
+            ctx.lineWidth = 3;
             ctx.lineJoin = "round";
             ctx.strokeStyle = colors.background;
             ctx.fillStyle = colors.linkText;
-            for (const { text, x, y } of edgeLabels.current) {
+            for (const label of edgeLabels.current) {
+              const { text } = label,
+                x = label.x * scale,
+                y = label.y * scale;
               const half = ctx.measureText(text).width / 2;
-              const cells: string[] = [];
-              for (
-                let cx = Math.floor((x - half) / cell);
-                cx <= Math.floor((x + half) / cell);
-                cx++
-              )
-                for (
-                  let cy = Math.floor((y - 10 / scale) / cell);
-                  cy <= Math.floor((y + 2 / scale) / cell);
-                  cy++
-                )
-                  cells.push(`${cx}:${cy}`);
+              const cells = coveredCells(x - half, y - 10, x + half, y + 2);
               if (cells.some((key) => labelCells.current.has(key))) continue;
               ctx.strokeText(text, x, y);
               ctx.fillText(text, x, y);
@@ -1320,12 +1399,23 @@ export function GraphCanvas({
           }}
           nodeCanvasObject={(n, ctx, scale) => {
             const style = typeStyle(styleRef.current, n.label);
-            const x = n.x ?? 0,
-              y = n.y ?? 0,
+            const { x, y } = marker(n),
               r = nodeRadius(n),
               dim = offRoute(n.id, n.group?.members);
             ctx.save();
             if (dim) ctx.globalAlpha = 0.2;
+            if (onMap && (x !== n.x || y !== n.y)) {
+              ctx.beginPath();
+              ctx.moveTo(n.x ?? 0, n.y ?? 0);
+              ctx.lineTo(x, y);
+              ctx.lineWidth = 1 / scale;
+              ctx.strokeStyle = style.color;
+              ctx.stroke();
+              ctx.beginPath();
+              ctx.arc(n.x ?? 0, n.y ?? 0, 2 / scale, 0, Math.PI * 2);
+              ctx.fillStyle = style.color;
+              ctx.fill();
+            }
             ctx.beginPath();
             ctx.arc(x, y, r, 0, Math.PI * 2);
             ctx.fillStyle = n.group?.expanded
@@ -1376,48 +1466,48 @@ export function GraphCanvas({
             ) {
               ctx.save();
               if (dim) ctx.globalAlpha = 0.2;
-              // The floor is in graph units; Map zooms far past it, so labels stay 12 screen pixels there.
-              ctx.font = `${Math.max(3 * unit(), 12 / scale)}px "Source Sans 3 Variable", system-ui`;
+              ctx.scale(1 / scale, 1 / scale);
+              const font = `${onMap ? 12 : Math.max(3 * scale, 12)}px "Source Sans 3 Variable", system-ui`;
+              const small = '10px "Source Sans 3 Variable", system-ui';
               ctx.textAlign = "center";
               ctx.fillStyle = selected === n.id ? colors.selected : colors.text;
               const { title: visible, subtitle } = labelLines(n);
-              const labelY = y + r + 13 / scale;
-              const cell = 12 / scale;
-              const titleWidth = ctx.measureText(visible).width;
-              ctx.font = `${10 / scale}px "Source Sans 3 Variable", system-ui`;
+              const labelX = x * scale;
+              ctx.font = small;
               const subtitleWidth = ctx.measureText(subtitle).width;
-              ctx.font = `${Math.max(3 * unit(), 12 / scale)}px "Source Sans 3 Variable", system-ui`;
+              ctx.font = font;
               const halfWidth =
-                Math.max(titleWidth, subtitleWidth) / 2 + 3 / scale;
-              // Reserve the subtitle line too, so the next label can't land on it.
-              const bottom = labelY + (subtitle ? 16 : 3) / scale;
-              const cells: string[] = [];
-              for (
-                let cx = Math.floor((x - halfWidth) / cell);
-                cx <= Math.floor((x + halfWidth) / cell);
-                cx++
-              )
-                for (
-                  let cy = Math.floor((labelY - 11 / scale) / cell);
-                  cy <= Math.floor(bottom / cell);
-                  cy++
+                Math.max(ctx.measureText(visible).width, subtitleWidth) / 2 + 3;
+              // Leave a full cell between the map hit area and the text.
+              // Try above when another marker blocks the space below.
+              const bottom = subtitle ? 16 : 3;
+              const baselines = onMap
+                ? [(y + r) * scale + 26, (y - r) * scale - 15 - bottom]
+                : [(y + r) * scale + 13];
+              for (const labelY of baselines) {
+                const cells = coveredCells(
+                  labelX - halfWidth,
+                  labelY - 11,
+                  labelX + halfWidth,
+                  labelY + bottom,
+                );
+                if (
+                  !schema &&
+                  (onMap || selected !== n.id) &&
+                  cells.some((key) => labelCells.current.has(key))
                 )
-                  cells.push(`${cx}:${cy}`);
-              if (
-                schema ||
-                selected === n.id ||
-                cells.every((key) => !labelCells.current.has(key))
-              ) {
-                ctx.lineWidth = 3 / scale;
+                  continue;
+                ctx.lineWidth = 3;
                 ctx.lineJoin = "round";
                 ctx.strokeStyle = colors.background;
-                ctx.strokeText(visible, x, labelY);
-                ctx.fillText(visible, x, labelY);
+                ctx.strokeText(visible, labelX, labelY);
+                ctx.fillText(visible, labelX, labelY);
                 if (subtitle) {
-                  ctx.font = `${10 / scale}px "Source Sans 3 Variable", system-ui`;
-                  ctx.fillText(subtitle, x, labelY + 13 / scale);
+                  ctx.font = small;
+                  ctx.fillText(subtitle, labelX, labelY + 13);
                 }
                 cells.forEach((key) => labelCells.current.add(key));
+                break;
               }
               ctx.restore();
             }
@@ -1427,13 +1517,8 @@ export function GraphCanvas({
           nodePointerAreaPaint={(n, color, ctx) => {
             ctx.fillStyle = color;
             ctx.beginPath();
-            ctx.arc(
-              n.x ?? 0,
-              n.y ?? 0,
-              nodeRadius(n) + 3 * unit(),
-              0,
-              2 * Math.PI,
-            );
+            const { x, y } = marker(n);
+            ctx.arc(x, y, nodeRadius(n) + 3 * unit(), 0, 2 * Math.PI);
             ctx.fill();
           }}
           // force-graph pads link hit strokes by 2 graph units, thousands of pixels at map zoom.

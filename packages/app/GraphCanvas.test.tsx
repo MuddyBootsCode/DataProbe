@@ -194,6 +194,113 @@ const hitContext = () => ({
   stroke: vi.fn(),
   lineWidth: 0,
 });
+it("separates overlapping map hit areas without changing the projected coordinates", async () => {
+  await openMenu([], mapProps);
+  const { graphData, onZoom, nodePointerAreaPaint } = drawn.props;
+  const [a, b, c] = graphData.nodes;
+  const original = graphData.nodes.map(({ x, y }: { x: number; y: number }) => [
+    x,
+    y,
+  ]);
+  const hit = (n: typeof a) => {
+    const ctx = hitContext();
+    nodePointerAreaPaint(n, "#000001", ctx);
+    return ctx.arc.mock.calls[0];
+  };
+  onZoom({ k: 4, x: 0, y: 0 });
+  const points = [hit(a), hit(b), hit(c)];
+  for (const [i, [x, y, r]] of points.entries())
+    for (const [u, v, s] of points.slice(i + 1))
+      expect(Math.hypot(x - u, y - v)).toBeGreaterThan(r + s);
+  expect(graphData.nodes.map(({ x, y }: typeof a) => [x, y])).toEqual(original);
+  onZoom({ k: 4096, x: 0, y: 0 });
+  expect([a, b, c].map((n) => hit(n).slice(0, 2))).toEqual(original);
+});
+it("box selects the displayed map callout even when two records share a coordinate", async () => {
+  const onMultiSelect = vi.fn();
+  await openMenu([], {
+    ...mapProps,
+    onMultiSelect,
+    graph: {
+      ...graph,
+      nodes: graph.nodes
+        .slice(0, 2)
+        .map((n) => ({ ...n, properties: { lat: 47, lon: -122 } })),
+      edges: [edge("knows", "a", "b")],
+    },
+  });
+  const { ref, graphData, onZoom, nodePointerAreaPaint } = drawn.props;
+  const [a, b] = graphData.nodes;
+  onZoom({ k: 4, x: 0, y: 0 });
+  const ctx = hitContext();
+  nodePointerAreaPaint(b, "#000001", ctx);
+  const [x, y] = ctx.arc.mock.calls[0];
+  expect(x).not.toBe(a.x);
+  ref.current = {
+    graph2ScreenCoords: (x: number, y: number) => ({ x: x * 4, y: y * 4 }),
+    pauseAnimation: vi.fn(),
+    resumeAnimation: vi.fn(),
+  };
+  const canvas = container.querySelector(".graph-canvas")!;
+  Object.assign(canvas, {
+    setPointerCapture: vi.fn(),
+    hasPointerCapture: () => false,
+  });
+  for (const type of ["pointerdown", "pointermove", "pointerup"]) {
+    const d = type === "pointerdown" ? -6 : 6;
+    await act(async () => {
+      canvas.dispatchEvent(
+        new MouseEvent(type, {
+          bubbles: true,
+          ctrlKey: true,
+          clientX: x * 4 + d,
+          clientY: y * 4 + d,
+        }),
+      );
+    });
+  }
+  expect(onMultiSelect).toHaveBeenLastCalledWith(["b"]);
+});
+const paintContext = () => ({
+  ...hitContext(),
+  save: vi.fn(),
+  restore: vi.fn(),
+  translate: vi.fn(),
+  rotate: vi.fn(),
+  closePath: vi.fn(),
+  scale: vi.fn(),
+  measureText: () => ({ width: 30 }),
+  strokeText: vi.fn(),
+  fillText: vi.fn(),
+});
+it("moves the name above a marker if the next marker blocks it below", async () => {
+  vi.stubGlobal("Path2D", class {});
+  await openMenu([], mapProps);
+  const { graphData, onRenderFramePre, nodeCanvasObject } = drawn.props;
+  const [a, b, c] = graphData.nodes;
+  // At this zoom the centres are 48 screen pixels apart.
+  const scale = 48 / (a.y - b.y);
+  const ctx = paintContext();
+  onRenderFramePre(ctx, scale);
+  nodeCanvasObject(c, ctx, scale);
+  expect(ctx.fillText).toHaveBeenCalledOnce();
+  expect(ctx.fillText.mock.calls[0][2]).toBeLessThan(c.y * scale);
+});
+it("keeps relationship labels off map markers", async () => {
+  await openMenu([], mapProps);
+  const { graphData, onRenderFramePre, linkCanvasObject, onRenderFramePost } =
+    drawn.props;
+  const [a, b] = graphData.nodes;
+  const ctx = paintContext();
+  onRenderFramePre(ctx, 4);
+  linkCanvasObject(
+    { source: a, target: b, entity: edge("knows", "a", "b") },
+    ctx,
+    4,
+  );
+  onRenderFramePost(ctx, 4);
+  expect(ctx.fillText).not.toHaveBeenCalled();
+});
 it("draws self-relationships on Map as clickable loops of a fixed screen size", async () => {
   await openMenu([], {
     ...mapProps,
