@@ -2,8 +2,7 @@
 
 Installable desktop builds are produced by **Desktop Installers** in this repository's
 GitHub Actions. The [latest build record](../README.md#desktop-installers) links to
-its per-platform downloads. Releases are independent of Bind; the other
-repository is not needed to build or install DataProbe.
+its per-platform downloads.
 
 ## Download and install
 
@@ -44,19 +43,18 @@ On Windows, compare `Get-FileHash .\<download>.exe -Algorithm SHA256` with the
 matching entry in `SHA256SUMS.txt`. **Checksums detect changed downloads; they do
 not establish a verified publisher.**
 
-DataProbe needs no Docker, Python, Rust, Node, Bind application or sibling
+DataProbe needs no Docker, Python, Rust, Node or sibling
 checkout at runtime. Select an existing local Lance source or create the included
-synthetic demo. Bind discovery/linking remains optional. The Windows installer can
+synthetic demo. The Windows installer can
 download Microsoft's WebView2 runtime if missing; Linux needs the distribution's
 GTK/WebKit runtime libraries.
 
 ## Compatibility identifiers
 
-The application names are **Bind** and **DataProbe**. Storage directories, bundle
-and keychain identifiers, environment variables and wire formats are
+Storage directories, bundle identifiers, environment variables and wire formats are
 implementation interfaces: changing them without a migration can lose access to
-projects, credentials or installation discovery. Configure DataProbe with the
-documented `PROBE_*` settings and Bind with `BIND_*`.
+saved projects or workspace preferences. Configure DataProbe with the documented
+`PROBE_*` settings.
 
 ## Workspace and updates
 
@@ -66,8 +64,8 @@ DataProbe stores settings, projects and its demo outside the application:
 - Windows: `%LOCALAPPDATA%\HDC Labs\DataProbe\`.
 - `PROBE_CONFIG` explicitly overrides this directory in either host.
 
-Updates replace the installed application and preserve its workspace settings,
-projects and Bind links. The local Lance sources remain at their selected locations.
+Updates replace the installed application and preserve its workspace settings and
+projects. The local Lance sources remain at their selected locations.
 Keep only one running copy of the app during an update. A Desktop alias must point at the installed app;
 a development shortcut into a checkout's `target/debug` is not a release install.
 

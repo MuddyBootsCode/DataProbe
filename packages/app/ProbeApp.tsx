@@ -101,7 +101,6 @@ import {
 } from "./saved-query-forms";
 import { SavedQueries } from "./SavedQueries";
 import { AdvancedExpand } from "./AdvancedExpand";
-import { EtlConnections } from "./EtlConnections";
 import { filterGraph, mergeGraph, neighbourhoodView } from "./graph-data";
 import { schemaGraph, schemaNodeId } from "./schema-graph";
 import { SchemaTables } from "./SchemaTables";
@@ -127,8 +126,6 @@ import {
 } from "./ErrorText";
 import { InfoTip } from "./InfoTip";
 import { usePopupDismissal } from "./popups";
-import { graphConfigSnippet } from "./graph-config";
-import { parseBindLink } from "./bind-link";
 import { isCapitalised, sortByCase } from "./sidebar-lists";
 
 const APP_VERSION = "0.1.0";
@@ -239,12 +236,9 @@ export function ProbeApp({ provider }: { provider: Provider }) {
     [openDialog, setOpenDialog] = useState(false),
     [mappingDialog, setMappingDialog] = useState(false),
     [reviewDraft, setReviewDraft] = useState<ReviewDraft | null>(null),
-    [reviewRequestId, setReviewRequestId] = useState<string | null>(null),
-    [etlFocus, setEtlFocus] = useState<string>(),
-    [newerPublication, setNewerPublication] = useState<string | null>(null);
+    [reviewRequestId, setReviewRequestId] = useState<string | null>(null);
   const [recent, setRecent] = useState(readRecent),
     [notice, setNotice] = useState(""),
-    [etlOpen, setEtlOpen] = useState(false),
     [savedQueriesOpen, setSavedQueriesOpen] = useState(false),
     [savedQueriesDraft, setSavedQueriesDraft] = useState<SavedQuery[]>([]),
     [advancedExpandOpen, setAdvancedExpandOpen] = useState(false),
@@ -439,7 +433,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
     setReviewStatus(null);
     setReviewDraft(null);
     setReviewRequestId(null);
-    if (!source || source.workspace.etlLink?.follow) return;
+    if (!source) return;
     let cancelled = false;
     const requestId = crypto.randomUUID();
     const rpc = <T,>(op: string, extra: Record<string, unknown> = {}) =>
@@ -499,18 +493,6 @@ export function ProbeApp({ provider }: { provider: Provider }) {
       void rpc("cancel", { requestId });
     };
   }, [source?.sessionId]);
-  const openLink = source?.workspace.etlLink;
-  useEffect(() => {
-    setNewerPublication(null);
-    if (!openLink?.follow) return;
-    provider
-      .rpc<any[]>({
-        op: "etl-projects",
-        installationId: openLink.installationId,
-      })
-      .then(noteCatalog)
-      .catch(() => {}); // Bind may be offline; the cached publication still opens.
-  }, [openLink?.installationId, openLink?.publicationId]);
   useEffect(() => {
     provider
       .rpc<MapFile>({ op: "map-file" })
@@ -523,9 +505,6 @@ export function ProbeApp({ provider }: { provider: Provider }) {
         defaultSettings.current = value;
         setSettingsReady(true);
         void reopenLast();
-        provider.onLink?.((url) => {
-          openBindLink(url).catch((e) => setError(String(e)));
-        });
       })
       .catch((e) => setError(String(e)));
     provider
@@ -673,45 +652,6 @@ export function ProbeApp({ provider }: { provider: Provider }) {
     autoExplore.current = !value.workspace.query && !!value.mapping;
   }
   /** Reopen the last dataset or project silently; a moved or deleted one leaves the empty state. */
-  /** "Open in Probe" from Bind: reuse the linked project, link a new one, or offer Connect. */
-  async function openBindLink(url: string) {
-    const link = parseBindLink(url);
-    if (!link) return;
-    const discovery = await provider.rpc<{
-      installations: {
-        installation: { installationId: string };
-        paired: boolean;
-      }[];
-    }>({ op: "etl-discover" });
-    const paired = discovery.installations.some(
-      (v) => v.installation.installationId === link.installationId && v.paired,
-    );
-    if (!paired) {
-      setEtlFocus(link.installationId);
-      setEtlOpen(true);
-      return;
-    }
-    const projects = await provider.rpc<ProjectInfo[]>({ op: "projects" });
-    const existing = projects.find(
-      (p) =>
-        p.etlInstallationId === link.installationId &&
-        p.etlProjectId === link.projectId,
-    );
-    await (existing
-      ? projectAction("project-open", { id: existing.id })
-      : projectAction("etl-link", { ...link }));
-  }
-  /** Compare the open link with Bind's catalog so a newer publication can be offered. */
-  function noteCatalog(projects: any[]) {
-    const link = sourceRef.current?.workspace.etlLink;
-    const latest = link?.follow
-      ? projects.find((p) => p.id === link.projectId)?.publication
-          ?.publicationId
-      : undefined;
-    setNewerPublication(
-      latest && latest !== link?.publicationId ? latest : null,
-    );
-  }
   async function reopenLast() {
     let last: { project?: string; path?: string } | null = null;
     try {
@@ -805,17 +745,9 @@ export function ProbeApp({ provider }: { provider: Provider }) {
             }
           : {}),
       });
-      if (
-        [
-          "project-open",
-          "project-create",
-          "etl-link",
-          "etl-refresh",
-          "etl-unlink",
-        ].includes(op)
-      ) {
+      if (["project-open", "project-create"].includes(op)) {
         generation.current++;
-        if (op === "project-create" || op === "etl-unlink") {
+        if (op === "project-create") {
           const next = value as Source;
           sourceRef.current = next;
           setSource(next);
@@ -831,7 +763,6 @@ export function ProbeApp({ provider }: { provider: Provider }) {
           acceptSource(value as Source);
         }
         setOpenDialog(false);
-        setEtlOpen(false);
       } else if (op === "project-import") {
         generation.current++;
         acceptSource(value as Source);
@@ -1599,9 +1530,9 @@ export function ProbeApp({ provider }: { provider: Provider }) {
     if (sourceRef.current?.project)
       scheduleSave("layouts", "preferences", { layouts });
   }
-  /** Graph work and the schema views share one rule: a validated or Bind-published mapping. */
+  /** Graph work and the schema views share one rule: a validated mapping. */
   function validated(value: Source | null) {
-    return !!value?.workspace.etlLink || reviewStatus?.validated === true;
+    return !!value && reviewStatus?.validated === true;
   }
   async function sample() {
     if (sourceRef.current && !validated(sourceRef.current)) {
@@ -1928,29 +1859,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
           <span>
             {source?.project?.name ?? source?.name ?? "No dataset open"}
           </span>
-          {openLink?.follow && (
-            <span
-              className="bind-crumb"
-              title={`Bind publication ${openLink.publicationId}`}
-            >
-              · Bind {openLink.publicationId.slice(0, 8)}
-            </span>
-          )}
           {source && <span className="read-only">Read only</span>}
-          {openLink?.follow && newerPublication && (
-            <button
-              className="bind-refresh"
-              disabled={!!busy || !!running}
-              title={`Open Bind publication ${newerPublication.slice(0, 8)}`}
-              onClick={() =>
-                projectAction("etl-refresh", {}).catch((e) =>
-                  setError(String(e)),
-                )
-              }
-            >
-              Refresh publication
-            </button>
-          )}
         </div>
         <button
           className="icon theme-toggle"
@@ -2461,29 +2370,23 @@ export function ProbeApp({ provider }: { provider: Provider }) {
                       New tables found · {reviewStatus.newTables.length}
                     </span>
                   )}
-                  {!source.workspace.etlLink && (
-                    <button
-                      disabled={!!busy || !!running}
-                      onClick={() =>
-                        source.project
-                          ? void projectAction("project-open", {
-                              id: source.project.id,
-                            })
-                          : void openSource(source.path)
-                      }
-                    >
-                      Refresh source
-                    </button>
-                  )}
+                  <button
+                    disabled={!!busy || !!running}
+                    onClick={() =>
+                      source.project
+                        ? void projectAction("project-open", {
+                            id: source.project.id,
+                          })
+                        : void openSource(source.path)
+                    }
+                  >
+                    Refresh source
+                  </button>
                 </>
               )}
               {source && view === "schema" && (
                 <button
-                  title={
-                    source.workspace.etlLink?.follow
-                      ? "View the mapping from Bind"
-                      : "Edit graph mapping"
-                  }
+                  title="Edit graph mapping"
                   onClick={() => setMappingDialog(true)}
                 >
                   <FontAwesomeIcon icon={faSliders} />{" "}
@@ -2560,24 +2463,6 @@ export function ProbeApp({ provider }: { provider: Provider }) {
                         "Output documents",
                         "Build a report from saved queries",
                       ],
-                      ...(source.workspace.etlLink?.follow
-                        ? [
-                            [
-                              "handoff",
-                              "Prepare local edit",
-                              "Ask Bind to review a record change",
-                            ],
-                          ]
-                        : []),
-                      ...(source.workspace.etlLink?.follow
-                        ? [
-                            [
-                              "changes",
-                              "Review publication changes",
-                              "Compare with Bind's latest publication",
-                            ],
-                          ]
-                        : []),
                     ].map(([mode, label, description]) => (
                       <button
                         key={mode}
@@ -3276,9 +3161,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
         <span
           role="status"
           title={
-            source?.mapping &&
-            !source.sampleScope &&
-            !source.workspace.etlLink?.follow
+            source?.mapping && !source.sampleScope
               ? "Mapping valid · queries join the mapped tables in this session"
               : undefined
           }
@@ -3289,9 +3172,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
               ? source.mapping
                 ? source.sampleScope
                   ? "Sample scope · queries cover sampled data only"
-                  : source.workspace.etlLink?.follow
-                    ? `Bind publication ${source.workspace.etlLink.publicationId.slice(0, 8)}`
-                    : "Mapping OK"
+                  : "Mapping OK"
                 : "Schema only"
               : "Ready to open a dataset")}
         </span>
@@ -3311,11 +3192,9 @@ export function ProbeApp({ provider }: { provider: Provider }) {
               {
                 visual: "Grouping & virtual properties",
                 readiness: "Data access check",
-                changes: "Publication change review",
                 queries: "Query sessions",
                 views: "Saved explorations",
                 sheets: "Local output documents",
-                handoff: "Local editing handoff",
               } as any
             )[localPanel]
           }
@@ -3345,13 +3224,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
               graph={visibleGraph}
               onQuery={setQueryDefinition}
               onView={restoreView}
-              onRefresh={async (expectedPublicationId) => {
-                await projectAction("etl-refresh", { expectedPublicationId });
-              }}
               viewSnapshot={keepView}
-              selectedEntity={
-                selection?.kind === "entity" ? selection.entity : null
-              }
             />
           )}
         </Modal>
@@ -3381,10 +3254,6 @@ export function ProbeApp({ provider }: { provider: Provider }) {
           projectName={source?.project?.name}
           onExport={exportProject}
           onImport={beginImport}
-          onEtl={() => {
-            setSettingsOpen(false);
-            setEtlOpen(true);
-          }}
           onClose={() => setSettingsOpen(false)}
           onSave={saveSettings}
         />
@@ -3403,23 +3272,6 @@ export function ProbeApp({ provider }: { provider: Provider }) {
             });
           }}
         />
-      )}
-      {etlOpen && (
-        <Modal
-          title="Bind connections"
-          onClose={() => {
-            setEtlOpen(false);
-            setEtlFocus(undefined);
-          }}
-        >
-          <EtlConnections
-            provider={provider}
-            source={source}
-            onAction={projectAction}
-            initialInstallation={etlFocus}
-            onCatalog={noteCatalog}
-          />
-        </Modal>
       )}
       {pathEnds && source?.mapping && (
         <Modal title="Find path" onClose={() => setPathEnds(null)}>
@@ -3560,64 +3412,32 @@ export function ProbeApp({ provider }: { provider: Provider }) {
             source={source}
             onAction={projectAction}
             onImport={beginImport}
-            onEtl={() => {
-              setOpenDialog(false);
-              setEtlOpen(true);
-            }}
           />
         </Modal>
       )}
-      {mappingDialog &&
-        !reviewRequestId &&
-        source &&
-        !source.workspace.etlLink?.follow && (
-          <Modal
-            title={
-              reviewStatus?.newTables.length
-                ? "Review new tables"
-                : reviewStatus?.validated
-                  ? "Edit mapping"
-                  : "Review graph"
-            }
-            className="graph-review-modal"
-            onClose={() => setMappingDialog(false)}
-          >
-            <GraphReview
-              source={source}
-              rpc={request}
-              validated={reviewStatus?.validated}
-              initial={reviewDraft}
-              onClose={() => setMappingDialog(false)}
-              onAccepted={(value) => {
-                acceptSource(value);
-                setMappingDialog(false);
-              }}
-            />
-          </Modal>
-        )}
-      {mappingDialog && source && source.workspace.etlLink?.follow && (
+      {mappingDialog && !reviewRequestId && source && (
         <Modal
-          title="Bind graph mapping"
+          title={
+            reviewStatus?.newTables.length
+              ? "Review new tables"
+              : reviewStatus?.validated
+                ? "Edit mapping"
+                : "Review graph"
+          }
+          className="graph-review-modal"
           onClose={() => setMappingDialog(false)}
         >
-          <p>
-            This mapping follows its Bind publication. Edit it in Bind, then
-            refresh the publication here.
-          </p>
-          <details open>
-            <summary>Mapping JSON</summary>
-            <textarea
-              aria-label="Graph mapping JSON"
-              readOnly
-              value={JSON.stringify(source.mapping, null, 2)}
-            />
-          </details>
-          <details>
-            <summary>Use this graph in lance-csr</summary>
-            <pre className="mapping-snippet">
-              {graphConfigSnippet(source.mapping)}
-            </pre>
-          </details>
+          <GraphReview
+            source={source}
+            rpc={request}
+            validated={reviewStatus?.validated}
+            initial={reviewDraft}
+            onClose={() => setMappingDialog(false)}
+            onAccepted={(value) => {
+              acceptSource(value);
+              setMappingDialog(false);
+            }}
+          />
         </Modal>
       )}
     </div>
@@ -3632,13 +3452,11 @@ function ProjectsSection({
   source,
   onAction,
   onImport,
-  onEtl,
 }: {
   provider: Provider;
   source: Source | null;
   onAction: (op: string, extra: Record<string, unknown>) => Promise<void>;
   onImport: () => Promise<void>;
-  onEtl: () => void;
 }) {
   const [projects, setProjects] = useState<ProjectInfo[]>([]),
     [name, setName] = useState(""),
@@ -3679,7 +3497,6 @@ function ProjectsSection({
         A project saves a dataset with its appearance, query, layouts, and
         display settings. Changes save automatically.
       </p>
-      <button onClick={onEtl}>Link Bind project…</button>
       <button
         disabled={busy}
         onClick={() => onImport().catch((failure) => setError(String(failure)))}
@@ -3955,7 +3772,6 @@ function SettingsDialog({
   onSave,
   onExport,
   onImport,
-  onEtl,
 }: {
   graphStyles: React.ReactNode;
   mapSettings: React.ReactNode;
@@ -3965,7 +3781,6 @@ function SettingsDialog({
   onSave: (settings: Settings) => Promise<Settings>;
   onExport: () => Promise<void>;
   onImport: () => Promise<void>;
-  onEtl: () => void;
 }) {
   const [theme, setTheme] = useState(settings.theme),
     [limit, setLimit] = useState(String(settings.nodeLimit)),
@@ -4157,10 +3972,6 @@ function SettingsDialog({
       </form>
       {graphStyles}
       {mapSettings}
-      <section className="settings-connections">
-        <h3>Connections</h3>
-        <button onClick={onEtl}>Bind connections…</button>
-      </section>
       <section className="settings-about">
         <h3>About DataProbe</h3>
         <p className="small muted">
@@ -4173,7 +3984,7 @@ function SettingsDialog({
           >
             lance-csr
           </a>
-          . Ingest and publish data with Bind, then open it here.
+          .
         </p>
         <p className="small muted">
           <a
@@ -4315,10 +4126,7 @@ function Schema({
       <div className="schema-raw">
         <div className="section-heading">
           <h2>Source tables</h2>
-          <button
-            disabled={source.workspace.etlLink?.follow}
-            onClick={onMapping}
-          >
+          <button onClick={onMapping}>
             Load graph mapping
           </button>
         </div>

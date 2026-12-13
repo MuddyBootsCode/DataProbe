@@ -1,0 +1,99 @@
+/* DataProbe / HDC Labs brand palette (near-black #0A0A0D, warm paper #FAF9F6, copper #CD6F3E, peach #F2B088). */
+[data-md-color-scheme="default"] {
+  --md-primary-fg-color: #292929;
+  --md-primary-fg-color--light: #595959;
+  --md-primary-fg-color--dark: #0a0a0d;
+  --md-accent-fg-color: #a45128;
+  --md-typeset-a-color: #a45128;
+  --md-mermaid-node-bg-color: #cd6f3e1a;
+}
+
+[data-md-color-scheme="slate"] {
+  --md-primary-fg-color: #f1f0ec;
+  --md-primary-fg-color--light: #ffffff;
+  --md-primary-fg-color--dark: #c5c2bc;
+  --md-accent-fg-color: #f2b088;
+  --md-typeset-a-color: #f2b088;
+  --md-default-bg-color: #141418;
+  --md-mermaid-node-bg-color: #cd6f3e24;
+}
+
+/* The theme hides #only-dark images only inside page content; the header logo needs it too. */
+[data-md-color-scheme="default"] img[src$="#only-dark"] {
+  display: none;
+}
+
+[data-md-color-scheme="slate"] img[src$="#only-light"] {
+  display: none;
+}
+
+/* Keep the brand emblem visible beside the menu button on mobile and size it cleanly. */
+.md-header__button.md-logo {
+  display: block;
+}
+
+.md-header__button.md-logo img {
+  height: 1.75rem;
+  width: 1.75rem;
+  border-radius: 0.35rem;
+}
+
+/* Centre diagrams. The theme draws them in a closed shadow root, which inherits text-align. */
+.md-typeset .mermaid {
+  text-align: center;
+}
+
+/* Home page brand header lockup. */
+.dp-hero {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  margin: 0.5rem 0 1.25rem;
+}
+
+.dp-hero img {
+  width: 56px;
+  height: 56px;
+  border-radius: 12px;
+  margin: 0;
+}
+
+.dp-hero__wordmark {
+  font-size: 2rem;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.1;
+}
+
+.dp-hero__tagline {
+  font-size: 0.95rem;
+  opacity: 0.72;
+  margin-top: 0.15rem;
+}
+
+/* Subtle frame around UI screenshots so light screenshots sit cleanly on both light and dark pages. */
+.md-typeset img.dp-shot,
+.md-typeset figure.dp-shot img {
+  border: 1px solid rgba(128, 128, 128, 0.25);
+  border-radius: 10px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.08);
+  display: block;
+  margin: 0 auto;
+}
+
+.md-typeset figure.dp-shot {
+  margin: 1.25rem 0 1.75rem;
+  text-align: center;
+}
+
+.md-typeset figure.dp-shot figcaption {
+  margin-top: 0.6rem;
+  font-size: 0.85em;
+  opacity: 0.78;
+}
+
+/* Names in a table's first column break only at spaces, not mid-word. */
+.md-typeset td:first-child code {
+  overflow-wrap: normal;
+  word-break: normal;
+}

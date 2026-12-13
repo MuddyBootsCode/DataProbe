@@ -5,3 +5,5 @@ target/
 .runtime/
 __pycache__/
 apps/desktop/src-tauri/gen/
+site/
+docs/.venv/

@@ -1,5 +1,5 @@
 //! Session lifecycle and durable appearance settings are identical in both hosts.
-use crate::{etl, expand, inspection, model::*, query, source};
+use crate::{expand, inspection, model::*, query, source};
 use anyhow::{bail, ensure, Context, Result};
 use fs2::FileExt;
 use lance_csr::CypherEngine;
@@ -69,8 +69,6 @@ pub struct Service {
     config: PathBuf,
     session: Mutex<Option<Session>>,
     active: Mutex<HashMap<String, Arc<Notify>>>,
-    /// Pending same-machine pairing secrets by Bind request id; never sent to the UI.
-    pairing: Mutex<HashMap<String, (String, String)>>,
     /// The world basemap this host ships, if this build has one.
     bundled_map: std::sync::RwLock<Option<PathBuf>>,
     /// Held while the interaction demo is refreshed, so opening it never reads a half-written one.
@@ -90,7 +88,6 @@ impl Service {
             config,
             session: Mutex::new(None),
             active: Mutex::new(HashMap::new()),
-            pairing: Mutex::new(HashMap::new()),
             bundled_map: std::sync::RwLock::new(None),
             demo: Mutex::new(()),
         })
@@ -142,9 +139,10 @@ impl Service {
     /// Warm the pinned engine and its in-memory CSR off the async runtime, without a query deadline.
     async fn warm(&self) {
         let mut guard = self.session.lock().await;
-        let Some(session) = guard.as_mut().filter(|s| {
-            s.source.mapping.is_some() && (s.review_ready || s.source.workspace.etl_link.is_some())
-        }) else {
+        let Some(session) = guard
+            .as_mut()
+            .filter(|s| s.source.mapping.is_some() && s.review_ready)
+        else {
             return;
         };
         if session.engine.0 == session.source.session_id {
@@ -191,22 +189,9 @@ impl Service {
                     receipt.warnings.is_empty() || request["acknowledgeWarnings"] == true,
                     "Review and acknowledge the incomplete relationship warnings before opening"
                 );
-                ensure!(
-                    !session
-                        .source
-                        .workspace
-                        .etl_link
-                        .as_ref()
-                        .is_some_and(|l| l.follow),
-                    "Edit linked mappings in Bind"
-                );
-                let tables = if session.source.workspace.etl_link.is_some() {
-                    session.source.tables.clone()
-                } else {
-                    source::describe(std::path::Path::new(&session.source.path))
-                        .await?
-                        .0
-                };
+                let tables = source::describe(std::path::Path::new(&session.source.path))
+                    .await?
+                    .0;
                 ensure!(
                     crate::discovery::inventory(&tables).await? == receipt.inventory,
                     "Source tables changed; refresh and validate again"
@@ -257,310 +242,6 @@ impl Service {
                 };
                 inspection::inspect(&source).await
             }
-            "etl-change-review" => {
-                let old = {
-                    let guard = self.session.lock().await;
-                    let session = guard.as_ref().context("Open a linked project")?;
-                    ensure!(
-                        request["sessionId"].as_str() == Some(&session.source.session_id),
-                        "Source session changed"
-                    );
-                    session.source.clone()
-                };
-                inspection::publication_review(&self.config, &old).await
-            }
-            "etl-discover" => etl::discover(&self.config).await,
-            "etl-registry-directory" => {
-                let value = request
-                    .get("directory")
-                    .context("Choose a registry directory or reset to default")?;
-                ensure!(
-                    value.is_null() || value.is_string(),
-                    "Invalid registry directory"
-                );
-                etl::set_registry_directory(&self.config, value.as_str())?;
-                etl::discover(&self.config).await
-            }
-            "etl-register" => {
-                let installation: etl::Installation =
-                    serde_json::from_value(request["installation"].clone())?;
-                etl::save_connection(&self.config, &installation)?;
-                Ok(json!({"installationId":installation.installation_id}))
-            }
-            "etl-manual" => {
-                let url = request["url"].as_str().context("Enter the backend URL")?;
-                etl::local_url(url)?;
-                let response = reqwest::Client::builder()
-                    .redirect(reqwest::redirect::Policy::none())
-                    .timeout(Duration::from_secs(3))
-                    .build()?
-                    .get(format!("{}/api/v1/health", url.trim_end_matches('/')))
-                    .send()
-                    .await?
-                    .error_for_status()?;
-                let bytes = etl::response_bytes(response, 65536).await?;
-                let health: Value = serde_json::from_slice(&bytes)?;
-                ensure!(
-                    health["version"] == 1 && health["status"] == "ready",
-                    "Unsupported Bind service"
-                );
-                let root = PathBuf::from(
-                    request["dataRoot"]
-                        .as_str()
-                        .context("Choose the Bind data directory")?,
-                )
-                .canonicalize()?;
-                let installation = etl::Installation {
-                    version: 1,
-                    installation_id: health["installationId"]
-                        .as_str()
-                        .context("Missing installation identity")?
-                        .into(),
-                    name: request["name"].as_str().unwrap_or("Manual Bind").into(),
-                    api_url: Some(url.trim_end_matches('/').into()),
-                    temporal_ui_url: None,
-                    data_root: root.to_string_lossy().into(),
-                };
-                etl::save_connection(&self.config, &installation)?;
-                Ok(json!(installation))
-            }
-            "etl-test" => {
-                let id = request["installationId"]
-                    .as_str()
-                    .context("Choose an installation")?;
-                etl::health(&etl::installation(&self.config, id)?).await
-            }
-            "etl-pair" => {
-                etl::pair(
-                    &self.config,
-                    request["installationId"]
-                        .as_str()
-                        .context("Choose an installation")?,
-                    request["token"]
-                        .as_str()
-                        .context("Enter the read-only pairing credential")?,
-                )
-                .await?;
-                Ok(json!({"paired":true}))
-            }
-            "etl-connect-start" => {
-                let id = request["installationId"]
-                    .as_str()
-                    .context("Choose an installation")?;
-                let (value, secret) = etl::connect_start(&self.config, id).await?;
-                let mut pairing = self.pairing.lock().await;
-                // shortcut: abandoned requests stay until restart; Bind expires them after 5 minutes.
-                pairing.insert(
-                    value["id"].as_str().unwrap_or_default().into(),
-                    (id.into(), secret),
-                );
-                Ok(value)
-            }
-            "etl-connect-poll" => {
-                let id = request["installationId"]
-                    .as_str()
-                    .context("Choose an installation")?;
-                let request_id = request["id"].as_str().context("Missing pairing request")?;
-                let secret = match self.pairing.lock().await.get(request_id) {
-                    Some((installation, secret)) if installation == id => secret.clone(),
-                    _ => bail!("This pairing request is no longer active; choose Connect again"),
-                };
-                let claim = etl::connect_claim(&self.config, id, request_id, &secret).await;
-                if !matches!(claim, Ok(etl::Claim::Pending)) {
-                    self.pairing.lock().await.remove(request_id);
-                }
-                Ok(match claim? {
-                    etl::Claim::Approved(token) => {
-                        etl::pair(&self.config, id, &token).await?;
-                        json!({"status":"paired"})
-                    }
-                    etl::Claim::Pending => json!({"status":"pending"}),
-                    etl::Claim::Denied => json!({"status":"denied"}),
-                    etl::Claim::Expired => json!({"status":"expired"}),
-                })
-            }
-            "etl-disconnect" => {
-                etl::disconnect(
-                    &self.config,
-                    request["installationId"]
-                        .as_str()
-                        .context("Choose an installation")?,
-                )?;
-                Ok(json!({"paired":false}))
-            }
-            "etl-projects" => {
-                etl::get(
-                    &self.config,
-                    request["installationId"]
-                        .as_str()
-                        .context("Choose an installation")?,
-                    "/api/v1/projects",
-                )
-                .await
-            }
-            "etl-link" => {
-                let id = request["installationId"]
-                    .as_str()
-                    .context("Choose an installation")?;
-                let connection = if request.get("manifest").is_some() {
-                    let root =
-                        std::path::PathBuf::from(request["dataRoot"].as_str().context(
-                            "Choose the managed data root for this offline publication",
-                        )?)
-                        .canonicalize()?;
-                    let value = etl::Installation {
-                        version: 1,
-                        installation_id: id.into(),
-                        name: "Offline publication".into(),
-                        api_url: None,
-                        temporal_ui_url: None,
-                        data_root: root.to_string_lossy().into(),
-                    };
-                    value.validate()?;
-                    value
-                } else {
-                    etl::installation(&self.config, id)?
-                };
-                let manifest: etl::PublishedProject =
-                    if let Some(document) = request.get("manifest") {
-                        serde_json::from_value(document.clone())?
-                    } else {
-                        let project = uuid::Uuid::parse_str(
-                            request["projectId"]
-                                .as_str()
-                                .context("Choose a Bind project")?,
-                        )?;
-                        serde_json::from_value(
-                            etl::get(
-                                &self.config,
-                                id,
-                                &format!("/api/v1/projects/{project}/publications/latest"),
-                            )
-                            .await?,
-                        )
-                        .context("The Bind project has no published data")?
-                    };
-                let link = etl::cache(&self.config, &connection, &manifest)?;
-                let existing = request
-                    .get("existingProjectId")
-                    .and_then(Value::as_str)
-                    .map(|id| self.project_path(&json!({"id":id})))
-                    .transpose()?;
-                let (mut workspace, mut info) = if let Some(path) = &existing {
-                    let project: Project = source::read_json(path)?;
-                    ensure!(
-                        request["revision"].as_u64() == Some(project.workspace.revision),
-                        "Project changed; reload before linking"
-                    );
-                    (project.workspace, project.info)
-                } else {
-                    (
-                        Workspace::default(),
-                        ProjectInfo {
-                            id: uuid::Uuid::new_v4().to_string(),
-                            name: manifest.name.clone(),
-                            path: String::new(),
-                        },
-                    )
-                };
-                workspace.etl_link = Some(link);
-                workspace.mapping = manifest.mapping;
-                workspace.revision += 1;
-                let mut opened = etl::open_linked(&self.config, workspace.clone()).await?;
-                info.path = opened.path.clone();
-                opened.project = Some(info.clone());
-                let path = existing.unwrap_or_else(|| {
-                    self.config
-                        .join("projects")
-                        .join(format!("{}.json", info.id))
-                });
-                std::fs::create_dir_all(path.parent().context("Invalid project path")?)?;
-                let _lock = lock_file(&path)?;
-                if path.exists() {
-                    let current: Project = source::read_json(&path)?;
-                    ensure!(
-                        current.workspace.revision + 1 == workspace.revision,
-                        "Project changed while linking; reload and retry"
-                    );
-                }
-                write_json(&path, &Project { info, workspace })?;
-                self.cancel_all().await;
-                *self.session.lock().await = Some(Session {
-                    source: opened.clone(),
-                    engine: Default::default(),
-                    result: None,
-                    validation: None,
-                    review_ready: false,
-                    embedding: None,
-                });
-                Ok(json!(opened))
-            }
-            "etl-refresh" => {
-                let old = {
-                    let guard = self.session.lock().await;
-                    let session = guard.as_ref().context("Open a linked project")?;
-                    ensure!(
-                        request["sessionId"].as_str() == Some(&session.source.session_id),
-                        "Source session changed"
-                    );
-                    session.source.clone()
-                };
-                let link = old
-                    .workspace
-                    .etl_link
-                    .as_ref()
-                    .context("Project is not Bind-linked")?;
-                ensure!(
-                    link.follow,
-                    "This project is an independent pinned snapshot"
-                );
-                let connection = etl::installation(&self.config, &link.installation_id)?;
-                let manifest: etl::PublishedProject = serde_json::from_value(
-                    etl::get(
-                        &self.config,
-                        &link.installation_id,
-                        &format!(
-                            "/api/v1/projects/{}/publications/latest",
-                            uuid::Uuid::parse_str(&link.project_id)?
-                        ),
-                    )
-                    .await?,
-                )?;
-                if let Some(expected) = request["expectedPublicationId"].as_str() {
-                    ensure!(
-                        expected == manifest.publication_id,
-                        "Available publication changed; review it again before refreshing"
-                    );
-                }
-                let mut workspace = old.workspace.clone();
-                workspace.etl_link = Some(etl::cache(&self.config, &connection, &manifest)?);
-                workspace.mapping = manifest.mapping;
-                workspace.revision += 1;
-                let mut opened = etl::open_linked(&self.config, workspace.clone()).await?;
-                opened.project = old.project.clone();
-                let info = old
-                    .project
-                    .context("Save this source as a project before refreshing")?;
-                let path = self.project_path(&json!({"id":info.id}))?;
-                let _lock = lock_file(&path)?;
-                let mut saved: Project = source::read_json(&path)?;
-                ensure!(
-                    saved.workspace.revision + 1 == workspace.revision,
-                    "Project changed; reload before refreshing"
-                );
-                saved.workspace = workspace;
-                write_json(&path, &saved)?;
-                self.cancel_all().await;
-                *self.session.lock().await = Some(Session {
-                    source: opened.clone(),
-                    engine: Default::default(),
-                    result: None,
-                    validation: None,
-                    review_ready: false,
-                    embedding: None,
-                });
-                Ok(json!(opened))
-            }
             "projects" => {
                 let directory = self.config.join("projects");
                 let mut projects = vec![];
@@ -569,13 +250,7 @@ impl Service {
                         let path = entry?.path();
                         if path.extension().is_some_and(|ext| ext == "json") {
                             let project: Project = source::read_json(&path)?;
-                            let mut info = json!(project.info);
-                            // Lets a Bind "Open in Probe" link find the project already linked to it.
-                            if let Some(link) = project.workspace.etl_link.filter(|l| l.follow) {
-                                info["etlInstallationId"] = json!(link.installation_id);
-                                info["etlProjectId"] = json!(link.project_id);
-                            }
-                            projects.push(info);
+                            projects.push(json!(project.info));
                         }
                     }
                 }
@@ -628,7 +303,6 @@ impl Service {
                         .all(|key| matches!(
                             key.as_str(),
                             "mapping"
-                                | "etlLink"
                                 | "appearance"
                                 | "settings"
                                 | "query"
@@ -990,31 +664,6 @@ impl Service {
                     "Source session changed; reopen this view"
                 );
                 match op {
-                    "etl-unlink" => {
-                        let mut workspace = session.source.workspace.clone();
-                        let link = workspace
-                            .etl_link
-                            .as_mut()
-                            .context("Project is not linked")?;
-                        link.follow = false;
-                        let info = session
-                            .source
-                            .project
-                            .as_ref()
-                            .context("Save a named project first")?;
-                        let path = self.project_path(&json!({"id":info.id}))?;
-                        let _lock = lock_file(&path)?;
-                        let mut saved: Project = source::read_json(&path)?;
-                        ensure!(
-                            saved.workspace.revision == workspace.revision,
-                            "Project changed; reload before unlinking"
-                        );
-                        workspace.revision += 1;
-                        saved.workspace = workspace.clone();
-                        write_json(&path, &saved)?;
-                        session.source.workspace = workspace;
-                        Ok(json!(session.source))
-                    }
                     "project-create" => {
                         let mut workspace = session.source.workspace.clone();
                         workspace.revision = 0;

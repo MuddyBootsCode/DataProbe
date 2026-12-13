@@ -1,17 +1,16 @@
 # DataProbe
 
-DataProbe is a desktop app for exploring Lance datasets as graphs. It runs read-only Cypher on [lance-csr](https://lance-csr.hdclabs.ai/), the same engine you use from Python and Rust, so queries you build in DataProbe carry over to your code. Use it on its own with Lance tables you already have, or with [Bind](https://github.com/hyperdimensionalcomputingai/tauri-etl-ui), which ingests and publishes data for DataProbe.
+DataProbe is a desktop app for exploring Lance datasets as graphs. It runs read-only Cypher on [lance-csr](https://lance-csr.hdclabs.ai/), the same engine you use from Python and Rust, so queries you build in DataProbe carry over to your code.
 
 Run `just start` to prepare dependencies and open the Tauri app. Run `just start web` to open the same React app in Chrome at [http://127.0.0.1:3917](http://127.0.0.1:3917). Running `just start web` again rebuilds the service and restarts it if the running copy is older than the build.
 
 ## DataProbe and lance-csr
 
-A DataProbe workspace graph mapping describes the same graph as a lance-csr `GraphConfig`: each node type is a `node_table(label, primary_key)` and each relationship is a `rel_table(type, from, to, src, dst)`. A complete, validated mapping opens directly; **Edit mapping** lets you revise ambiguous table roles and optional record keys. Mappings live in DataProbe’s workspace; descriptor JSON is an explicit import. In linked Bind projects, Bind's **Tables → Copy as lance-csr GraphConfig** gives the same snippet with the published dataset paths and versions.
+A DataProbe workspace graph mapping describes the same graph as a lance-csr `GraphConfig`: each node type is a `node_table(label, primary_key)` and each relationship is a `rel_table(type, from, to, src, dst)`. A complete, validated mapping opens directly; **Edit mapping** lets you revise ambiguous table roles and optional record keys. Mappings live in DataProbe’s workspace; descriptor JSON is an explicit import.
 
 DataProbe browses local Lance schemas, visualizes bounded connected graphs, runs read-only Cypher through Rust `lance-csr`, and inspects node/relationship properties. The **Schema** view is also an interactive graph: types are nodes and declared relationships are directed edges. Customize node-type icons, colors, sizes and display names in **Schema → select a type → Appearance**. Changes preview immediately and save automatically. Named projects keep separate configurations, even when they use the same source.
 
-Read the [usage guide](USAGE.md) for sources, mappings, projects, Cypher, Query Builder
-and Bind linking. The [local tools walkthrough](USAGE.md#local-query-and-exploration-tools) covers query sessions, saved explorations, local output documents and explicit editing handoffs.
+Read the [usage guide](USAGE.md) for sources, mappings, projects, Cypher and Query Builder. The [local tools walkthrough](USAGE.md#local-query-and-exploration-tools) covers query sessions, saved explorations and local output documents.
 
 ## Desktop installers
 
@@ -32,61 +31,6 @@ The icon source is `apps/desktop/app-icon.svg`; regenerate with `npx tauri icon 
 and copy the desktop assets into `apps/desktop/src-tauri/icons/`.
 
 ## Startup and validation
-
-### Optional Bind integration
-
-**Projects → Link Bind project** discovers Bind installations from the logged-in
-user's platform application-data directory. This works when Bind is installed
-after DataProbe, including while DataProbe stays open: open connections or press
-**Discover / Refresh**. Discovery does not start Docker, pair automatically or
-change existing projects.
-
-| Platform | Shared installation descriptors |
-|---|---|
-| macOS | `~/Library/Application Support/HDC Labs/Ingest/instances/` |
-| Linux | `${XDG_DATA_HOME:-~/.local/share}/hdclabs/ingest/instances/` |
-| Windows | `%LOCALAPPDATA%\HDC Labs\Ingest\instances\` |
-
-The dialog shows the resolved default registry directory. Use **Choose registry
-directory…** on desktop, or enter an absolute host path and select **Use directory**
-in either host. DataProbe remembers the selection in its application configuration;
-**Reset to default** restores platform discovery. A missing selected directory is
-allowed so Bind can be installed later; DataProbe does not create it. **Discover /
-Refresh** rereads registrations, and saved UUID connections resolve their current
-URLs from the selected directory on each integration request. Bind Settings
-provides **Copy registry directory**. Registry selection is separate from source
-selection and leaves existing datasets, projects and appearance settings intact.
-
-Select an installation and choose **Connect**: DataProbe shows a four-digit code,
-and you approve the same code in Bind, which hands DataProbe a read-only credential.
-**Pair with a credential instead** accepts one created in Bind Settings.
-After a run, Bind's **Open in Probe** opens the publication here (`probe://` links
-on desktop, a `127.0.0.1:3917` link in a browser session). Linked projects show
-their publication in the title bar, with **Refresh publication** when Bind has a
-newer one.
-Credentials are stored in the OS credential store, separately
-from non-secret registry files. **Choose registry / publication JSON** and
-**Enter URL** provide manual fallbacks. Offline publication import asks for its
-managed host data root and needs no registered/running Bind installation.
-
-The project catalog shows stable IDs and publication times. Link into a new
-DataProbe project or preserve the current project's appearance and query settings.
-Connections follow installation UUIDs across port changes. Linked projects cache
-an immutable manifest and open its exact Lance table versions, including when
-Bind is offline. Refreshing publications is explicit; missing metadata is an
-error, never a fallback to unpublished table heads. **Unlink project** retains
-the pinned data and presentation settings and makes graph mappings editable.
-
-Full schemas/counts remain visible for large publications. Their bounded,
-endpoint-valid samples carry a query-scope label. Existing query budgets remain.
-Standalone sources inspect Lance tables through lance-csr, without a Bind service;
-schema browsing does not require graph mappings. Existing unlinked projects load
-without migration. Linux/Windows desktop paths have not yet been exercised on
-physical hosts; the integration is qualified primarily on macOS Apple Silicon.
-
-Project exports with Bind links reference a machine-local publication cache. For
-another workstation, import the Bind publication manifest with its local managed
-data root rather than copying a cache path from another machine.
 
 Host prerequisites: macOS Apple Silicon, Xcode Command Line Tools, Rust 1.95 or later, Node 22 or later with npm, Python 3, `protoc`, and `just`. Tauri's [platform prerequisites](https://v2.tauri.app/start/prerequisites/) apply. Install Rust with rustup and the other command-line tools with your package manager. Startup detects an installed stable Rust toolchain even when a shell login file has omitted it from PATH.
 
@@ -150,7 +94,7 @@ See [named styles](USAGE.md#named-graph-styles).
 The updated **Explore demo** uses checked-in synthetic people/vehicle records:
 14 nodes, 16 relationships, a Toyota group, an age-bin virtual property and five
 scoped/global saved queries. Startup generates real local Lance tables; it needs
-no external dataset or Bind service. The original research demo remains
+no external dataset or service. The original research demo remains
 available through Open dataset….
 
 ## Supported sources and mapping
@@ -177,7 +121,7 @@ Version-1 `probe.json` descriptors are supported as initial mappings. A saved wo
 }
 ```
 
-Every node type names a key column. Relationship `key` is optional: omit it to group records by relationship type and ordered source/destination identities. The canvas shows one logical relationship per triple; its inspector's **Records** selector and pages retain all original rows and their individual properties. Raw Cypher rows and counts are not deduplicated. A supplied relationship key preserves separate parallel relationships, as in existing Bind publications. Avoid borrowing a repeating endpoint as a record key.
+Every node type names a key column. Relationship `key` is optional: omit it to group records by relationship type and ordered source/destination identities. The canvas shows one logical relationship per triple; its inspector's **Records** selector and pages retain all original rows and their individual properties. Raw Cypher rows and counts are not deduplicated. A supplied relationship key preserves separate parallel relationships. Avoid borrowing a repeating endpoint as a record key.
 
 Endpoint columns must have the same Arrow types as the referenced node keys. The review workflow supports integer and text identities, including UUID strings, without rounding integers through JavaScript. Unsigned identity values above the signed 64-bit range must be represented as text. Binary UUID identities are explicitly unsupported in this workflow; binary properties remain browsable. Nested properties retain their Arrow types. The first version uses one graph role/type per table and single-column node identities. Empty tables or ambiguous references require a manual choice. Discovery has a 10-second deadline and 32 MiB sample budget; incomplete suggestions remain editable and require full validation.
 
@@ -197,7 +141,7 @@ Projects live in the [platform workspace directory](docs/installation.md#workspa
 
 Use **Saved queries** beside the Cypher editor to name and save the current query, edit or rename it, load it into the editor, run it, or delete it. Each project owns its library. Without a project, the panel lists the dataset's own saved queries to load or run; create a project to add, edit or delete them. Queries generated by Query Builder retain their bound filter values when saved.
 
-The sun/moon button in the top bar switches **Light** and **Dark** mode. Use the **Settings** cog at the bottom of the left panel to save the theme, the maximum displayed node count (**500 by default**, adjustable from **1 to 5,000**), and Force-layout node distance (**30 by default**, adjustable from **30 to 300** graph units). Distance is the gap between linked nodes' borders, and DataProbe widens it by 0.1 units per displayed node, so a 500-node sample spreads out while a handful of nodes stays close. Distance applies in Explore and Schema; fixed layouts keep their own spacing. With a project open, these settings belong to that project; otherwise they update the app defaults. Preferences survive restarts in both hosts. A lower node limit immediately trims the displayed Explore graph; after raising it, re-sample or rerun your query to fetch more nodes. Schema always shows every mapped type. **Settings → About DataProbe** shows the version and links to lance-csr, Bind and this repository.
+The sun/moon button in the top bar switches **Light** and **Dark** mode. Use the **Settings** cog at the bottom of the left panel to save the theme, the maximum displayed node count (**500 by default**, adjustable from **1 to 5,000**), and Force-layout node distance (**30 by default**, adjustable from **30 to 300** graph units). Distance is the gap between linked nodes' borders, and DataProbe widens it by 0.1 units per displayed node, so a 500-node sample spreads out while a handful of nodes stays close. Distance applies in Explore and Schema; fixed layouts keep their own spacing. With a project open, these settings belong to that project; otherwise they update the app defaults. Preferences survive restarts in both hosts. A lower node limit immediately trims the displayed Explore graph; after raising it, re-sample or rerun your query to fetch more nodes. Schema always shows every mapped type. **Settings → About DataProbe** shows the version and links to lance-csr and this repository.
 
 The first **Explore graph** visit loads a bounded graph sample, including disconnected components and isolated nodes, without an untyped query expanding across all label/type combinations. Returning from Table or Schema keeps the graph and query. **Open graph** still offers a randomly seeded breadth-first sample, filling from additional components and isolated nodes until the selected limit. Pan, zoom, fit, drag, select nodes/relationships, and reveal type filters as needed. **Explore as table** and the query result Nodes/Relationships tabs provide keyboard-accessible selection; **Back to graph** restores the graph. Records show path names/relationship types directly and compact previews of nested values. Click a row number once to read all returned fields in the inspector; nested objects are shown as labeled paths and simple lists stay inline. Large values use a single load-more action instead of nested disclosure controls. Node/relationship tables also show property previews. Selecting an entity highlights its source table and opens the property inspector. Close the inspector or collapse/resize the query dock to reclaim space.
 
@@ -231,7 +175,7 @@ Nodes, relationships, named paths and relationship lists retain their graph iden
 ## Limits
 
 - Graph opening: at most 64 discovered tables. There is no cap on table size: Lance tables are read on demand, so only what is displayed is loaded.
-- Graph acceleration: integer endpoint keys use an in-memory CSR; other relationships use joins. DataProbe neither loads nor writes persistent CSR files. Bind can still prebuild those files for other engine clients; lance-csr's load-only mode would let DataProbe read them, which it doesn't yet.
+- Graph acceleration: integer endpoint keys use an in-memory CSR; other relationships use joins. DataProbe neither loads nor writes persistent CSR files.
 - Samples and query graphs: at most the configured node limit (default 500, maximum 5,000) and twice as many edges. These are display bounds, not measured capacity claims. Partial displays are labeled.
 - Query results: 5,000 retained rows, 100 rows per page, and a conservative 5 MiB row budget. Paging reads retained results rather than rerunning the query.
 - One active query per host session; queries have no time limit, and Cancel stops the query. Queries run in the host on the open graph's engine, which is built once in the background when the graph opens and keeps its in-memory CSR, so only a query sent before it is ready waits for it. An engine panic fails only that query, but there is **no per-query memory limit**: a runaway query uses the host's memory. Rich paths can materialize their bounded source inventory, and blocking operators can use additional memory.

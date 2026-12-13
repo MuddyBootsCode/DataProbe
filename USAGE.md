@@ -3,12 +3,12 @@
 DataProbe browses local Lance tables, displays mapped graphs and runs read-only
 Cypher queries. It saves projects, graph mappings and presentation settings outside
 your source data. Queries run on [lance-csr](https://lance-csr.hdclabs.ai/), the
-same engine you use from Python and Rust. Bind integration is optional.
+same engine you use from Python and Rust.
 
 ## Start the application
 
-Open the installed **DataProbe** desktop app. It does not require Docker,
-Bind or development tools. See the [installation guide](docs/installation.md)
+Open the installed **DataProbe** desktop app. It does not require Docker or
+development tools. See the [installation guide](docs/installation.md)
 for installers, operating-system requirements and updates. Quit and reopen the
 desktop app after replacing its build.
 
@@ -60,11 +60,10 @@ PROBE_ROOT=/absolute/path/to/data just start web
 Paths must remain within the host's configured root, including symlink resolution.
 In browser mode, enter/select a path on the machine running the Rust host; the
 browser does not upload or directly open native Lance files. Remote object stores
-are not standalone DataProbe sources. Bind can read S3 inputs and publish local
-Lance data for DataProbe.
+are not standalone DataProbe sources.
 
 Without a graph mapping, tables, row counts, versions, Arrow types, nullability
-and nested fields are still available. No Bind service is needed for this mode.
+and nested fields are still available.
 
 DataProbe reopens the last dataset or project when it starts. It doesn't rerun the
 query; press **Run query** when you're ready.
@@ -128,9 +127,7 @@ Mappings that would invalidate saved virtual properties are rejected before
 saving; update those definitions first. **Tools → Check data access** remains
 available for an explicit complete data check.
 
-Standalone sessions pin opened table versions; reopen to refresh. Linked Bind
-projects follow their publication's mapping and exact versions. Unlinking keeps
-those versions while allowing local mapping edits. Portable project imports keep
+Standalone sessions pin opened table versions; reopen to refresh. Portable project imports keep
 mapping/exclusion choices but revalidate against the destination's data.
 
 ## Write `probe.json` with an agent
@@ -172,7 +169,7 @@ JSON examples below remain available for advanced import and existing integratio
 
 ## View the schema
 
-**Schema** shows the validated mapping two ways; switch with **Graph | Tables** in its toolbar. Both appear only once the mapping has passed review (or comes from a Bind publication). Until then Schema says the mapping needs checking and offers **Review mapping**.
+**Schema** shows the validated mapping two ways; switch with **Graph | Tables** in its toolbar. Both appear only once the mapping has passed review. Until then Schema says the mapping needs checking and offers **Review mapping**.
 
 - **Graph** draws node types as nodes and relationship types as edges, with row counts.
 - **Tables** is an entity-relationship diagram. Each mapped table lists its columns and types (`?` marks nullable). ⚿ marks a node key or relationship record key, and → marks an endpoint column. Lines run from each relationship table's endpoint columns to the key of the node table they reference. A dashed line means you acknowledged a null or missing-endpoint warning for that column; hover it for the finding. Tables with more than 12 columns keep their key and endpoint rows and collapse the rest behind **+N columns**. Drag tables to arrange them; positions are kept in this browser for this dataset version, and the unlock button resets them. **Show unmapped tables** adds the tables the mapping excludes, greyed and unconnected.
@@ -196,7 +193,7 @@ In **Schema**, select a type and open **Appearance** to change its icon, color,
 radius and display-name property. Changes preview immediately and save for that
 project. The sun/moon button in the top bar switches Light and Dark. **Settings**
 holds Appearance, Limits (displayed node limit and Force layout distance), Graph
-styles, Connections and **About DataProbe** (version and links). The layout control offers Force, Tree, Sequence and Chord in
+styles and **About DataProbe** (version and links). The layout control offers Force, Tree, Sequence and Chord in
 Schema and Explore. Sequence layout follows result order, not time.
 
 ## Named graph styles
@@ -291,7 +288,7 @@ the editor or saved with their bound filter values.
 Counts distinguish full source metadata from displayed samples. The default graph
 limit is 500 nodes, configurable from 1 to 5,000; graph views allow at most twice
 as many edges. Graph size itself is not capped: tables are read on demand. Queries retain at most 5,000 rows, page 100 rows at a time,
-and run until they finish or you cancel them; the editor shows the elapsed time. Partial graphs and Bind samples are labeled;
+and run until they finish or you cancel them; the editor shows the elapsed time. Partial graphs are labeled;
 these display/query limits are not a hard process-memory quota. See the
 [full limits](README.md#limits) before opening larger datasets.
 
@@ -530,75 +527,12 @@ The editor must have focus. **Mod** means Command on macOS and Ctrl elsewhere.
 | Alt+drag                                   | Rectangular editor selection                                     |
 | Escape                                     | Close an open graph action menu                                  |
 
-## Discover and link a Bind project
-
-First publish a project in Bind. Then, in DataProbe:
-
-1. Open **Projects → Link Bind project…** and choose **Discover / Refresh**.
-2. Select the installation and choose **Connect**. DataProbe shows a four-digit
-   code; Bind asks whether to allow DataProbe and shows the same code. Approve it
-   in Bind only if the codes match. DataProbe stores the read-only credential in the
-   OS credential store; no copying is needed.
-3. Select a published project. Create a DataProbe project or link the current one
-   while preserving its appearance and query settings.
-
-**Pair with a credential instead** remains available for custom registries,
-manual URLs or older Bind versions: create a read-only pairing credential in
-Bind **Settings** and paste it there.
-
-After a successful publication, Bind's **Open in Probe** opens the linked DataProbe
-project, or links a new one. On desktop it uses `probe://` links; a browser
-session uses `http://127.0.0.1:3917/?bindInstallation=…&bindProject=…`. When
-DataProbe isn't connected to that installation yet, it opens Bind connections with
-the installation selected so you can choose **Connect**. On macOS the `probe://`
-link works once the installed DataProbe app has been opened at least once.
-
-A linked project shows its publication in the title bar (`· Bind 5579ac60`).
-When Bind has a newer publication, **Refresh publication** appears beside it.
-The graph mapping of a linked project is read-only in DataProbe; change it in
-Bind's Schema tab and publish again.
-
-Default registry locations are:
-
-| Platform | Directory                                                    |
-| -------- | ------------------------------------------------------------ |
-| macOS    | `~/Library/Application Support/HDC Labs/Ingest/instances/`   |
-| Linux    | `${XDG_DATA_HOME:-~/.local/share}/hdclabs/ingest/instances/` |
-| Windows  | `%LOCALAPPDATA%\HDC Labs\Ingest\instances\`                  |
-
-For a custom location, copy the directory from Bind Settings. On desktop choose
-**Choose registry directory…**; either host also accepts an absolute host path
-through **Use directory**. **Reset to default** restores platform discovery.
-Registry selection is separate from the source data root. A missing registry
-directory is allowed so Bind can be installed later.
-
-DataProbe rereads registrations when the connection dialog opens or you refresh;
-UUID connections resolve current ports on integration requests. Installing or
-updating Bind does not require restarting DataProbe. Multiple installations are
-listed separately; stopped backends are offline. Discovery does not pair or link
-anything automatically. Pairing credentials are stored separately in the OS
-credential store. Manual descriptor/URL entry remains available; manual URLs may
-need updating after a port change.
-
-Linked schemas are read-only. Publication refresh is explicit and opens the exact
-published table versions. The cached publication remains usable with Bind
-stopped if its local data remains accessible. Missing metadata produces an error
-rather than opening unpublished heads. **Unlink project** retains the pinned
-snapshot and presentation while allowing mapping edits.
-
-For offline linking, select a published project manifest through **Choose registry /
-publication JSON** and supply its managed host data root. Transfer the actual data
-as well when moving machines. Large publications can expose full schema/counts
-with an endpoint-valid bounded query sample; read its scope label before interpreting
-query totals.
-
 ## Export, move and troubleshoot
 
 **Settings → Export project JSON** saves configuration without source rows,
 credentials or query results. **Import project JSON** in Projects or Settings
 previews the file and creates a separately named project; reconnect the source if
-its path changed. Bind links include a machine-local manifest-cache path: on a new
-workstation, import the publication manifest with its local data root instead.
+its path changed.
 
 Back up source data separately from the workspace. See
 [workspace locations](docs/installation.md#workspace-and-updates) for settings and
@@ -609,11 +543,10 @@ hosts at the same directory to share projects and preferences.
 | ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | Source path rejected                | Select an existing supported source under the configured host data root.                                               |
 | Tables appear but no graph          | Import/edit and validate a graph mapping in Schema.                                                                    |
-| Source is too large                 | Use a prepared smaller dataset or a linked Bind publication with a bounded sample.                                     |
+| Source is too large                 | Use a prepared smaller dataset or lower the displayed node limit.                                                      |
 | Query fails or times out            | Inspect the visible error, add filters/limits and check supported query shapes. Multiple UNWIND clauses are rejected.  |
 | Graph has fewer nodes than expected | Check the sample/scope label and node limit; re-sample or rerun after raising the limit.                               |
-| Bind is absent or offline           | Check its backend and registry directory, then Discover / Refresh. A cached linked publication can still open offline. |
-| New data is not visible             | Reopen a standalone source or explicitly refresh a linked publication.                                                 |
+| New data is not visible             | Reopen or click **Refresh source** on the Schema page.                                                                 |
 | Old UI remains after an update      | Quit completely and reopen the intended installed app or development shortcut.                                         |
 
 Source data stays read-only throughout these actions. Platform and qualification
@@ -630,18 +563,12 @@ count: null keys, rows that repeat another row's key, null endpoints and endpoin
 values with no matching node, such as "`knows.dst`: 12 of 4000 values are not in
 `people.id`". These scans read whole columns, so the check runs only when you
 press the button, never when a source opens or a mapping is saved. Graph mapping is a separate
-interpretation layer; linked mappings come from the Bind publication and remain
-read-only. No mapping still permits table/schema browsing. **Review publication
-changes** fetches the latest linked manifest, compares schemas/mappings/versions/
-counts and checks candidate tables without switching the open session. **Open
-reviewed publication** is explicit and refuses an intervening publication change.
-Offline cached publications remain readable. Comparison is limited to 256 changed
-fields; it is not a full record diff.
+interpretation layer. No mapping still permits table/schema browsing.
 
 **Tools → Query sessions** keeps up to 20 named editor tabs and the last 100
 bounded execution definitions/diagnostics. Loading a tab/history entry does not
 run it. **Format** changes query layout while preserving literals and comments.
-History records the submitted query/typed parameters, source/publication identity,
+History records the submitted query/typed parameters, source identity,
 status, elapsed time, retained counts and failures; it retains no result rows.
 History yields space to user-authored definitions within the 1 MiB workbench limit.
 The current engine does not expose execution plans/operator timings. Existing
@@ -659,9 +586,9 @@ property condition through the existing read-only query compiler. Preview first,
 then explicitly add returned neighbors under the existing graph budget.
 
 **Tools → Saved explorations** saves a named view with query/typed parameters,
-filters, positions, selection, layout, appearance, node limit and exact source/
-publication identity. Restore does not execute the query or open a different
-publication. Missing loaded selections are reported. Up to 50 view definitions are
+filters, positions, selection, layout, appearance, node limit and exact source
+identity. Restore does not execute the query or open a different source.
+Missing loaded selections are reported. Up to 50 view definitions are
 retained in a named project. Save a named project before closing to retain query
 tabs, history, views and output definitions; optional `workbench.version:1` leaves
 older projects unchanged. Project JSON import/export includes definitions, not
@@ -686,25 +613,13 @@ source data or query result rows.
    These are explicit local exports with potentially sensitive record values.
 
 Output previews show at most 100 rows/query and endpoint-valid illustrations of
-at most 100 nodes; category bars show at most 30 categories. Aggregate counts may
-cover the query's pinned input, which can itself be a Bind sample. HTML records
-scope, query definitions, actual typed parameters, execution times/IDs, table
-versions/counts and publication identity. Graph SVG uses a deterministic layout,
-not a pixel capture of the interactive canvas. Exported HTML is self-contained,
-escapes source text and permits no scripts or remote resources. CSV protects
-formula-like cells. No server publishing, report scheduling or hosted sharing is
-provided. Document definitions are limited to 20 documents/12 elements each and
-the project workbench's total 1 MiB; results are transient until explicitly exported.
-PDF behavior depends on the platform print service and needs platform qualification.
-
-## Ask Bind to make a reviewed change
-
-On a linked, following publication, **Tools → Prepare local edit** exports an
-`hdc-local-edit` version 1 JSON file for mapping edits or a selected record's scalar
-correction. The file includes exact installation/project/publication UUIDs and
-string keys; it has no credentials and does not grant write authority. Import it
-in the matching Bind project's Settings. Bind refuses stale or mismatched
-requests, then opens its mapping/correction editor for explicit review. Nothing is
-written by DataProbe. Bind can retain versioned correction rules before validation
-and atomic publication, so a reviewed correction survives later ingestion. Refresh
-the DataProbe publication explicitly after that run succeeds.
+at most 100 nodes; category bars show at most 30 categories. Aggregate counts cover
+the query's pinned input. HTML records scope, query definitions, actual typed
+parameters, execution times/IDs, and table versions/counts. Graph SVG uses a
+deterministic layout, not a pixel capture of the interactive canvas. Exported HTML
+is self-contained, escapes source text and permits no scripts or remote resources.
+CSV protects formula-like cells. No server publishing, report scheduling or hosted
+sharing is provided. Document definitions are limited to 20 documents/12 elements
+each and the project workbench's total 1 MiB; results are transient until explicitly
+exported. PDF behavior depends on the platform print service and needs platform
+qualification.

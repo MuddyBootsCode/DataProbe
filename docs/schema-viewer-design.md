@@ -46,12 +46,10 @@ Validation came in with #18 (data checks) and #20 (discovery and review), and
 4. Null or duplicate keys block acceptance. Null or missing endpoints are
    warnings: the user must acknowledge them (`acknowledgeWarnings`), and they
    are kept in `AcceptedReview.warnings`.
-5. Bind-linked sources (`workspace.etlLink`) skip the local review. Their
-   mapping comes from the Bind publication.
 
 The frontend already gates graph work on this. `sample()` and `run()` both
-refuse unless `source.workspace.etlLink || reviewStatus?.validated`, and the
-core's `warm()` uses the same rule (`review_ready || etl_link`).
+refuse unless `reviewStatus?.validated`, and the core's `warm()` uses the same
+rule (`review_ready`).
 
 ### Schema page
 
@@ -76,7 +74,7 @@ core's `warm()` uses the same rule (`review_ready || etl_link`).
 | Columns: name, Arrow type, nullable, nested children                                    | `(source.publishedTables ?? source.tables)[].fields` |
 | Row counts at the pinned version                                                        | `Table.rows`, counted when the source opens          |
 | Acknowledged endpoint warnings                                                          | `source.workspace.review.warnings` (`DataFinding`)   |
-| Gate                                                                                    | `reviewStatus.validated`, or `workspace.etlLink`     |
+| Gate                                                                                    | `reviewStatus.validated`                             |
 | Type colours and icons                                                                  | `typeStyle(source, label)` in `appearance.ts`        |
 
 ## Design
@@ -188,7 +186,7 @@ header moves it, and the position is saved (see Decisions).
 | Table name, and the graph label when it differs              | Yes                                                                        | The ERD is about tables, but users query by label.                                                                                                                                   |
 | Role (node or relationship) as the header icon and colour    | Yes                                                                        | Node tables use their type's colour and icon from `typeStyle`, matching the graph view. Relationship tables use a neutral header with the arrow icon, as in `RelationshipInspector`. |
 | `sourceType → targetType` under a relationship table's name  | Yes                                                                        | It reads like the graph edge, and it is the user's own mapping.                                                                                                                      |
-| Row count                                                    | Yes, when `Table.rows` is known                                            | It is already counted at the pinned version, so it costs nothing. Bind publications may lack it; then it is omitted, not shown as 0.                                                 |
+| Row count                                                    | Yes, when `Table.rows` is known                                            | It is already counted at the pinned version, so it costs nothing. If unavailable, it is omitted rather than shown as 0.                                                              |
 | Columns: name, short Arrow type, `?` when nullable           | Yes                                                                        | Type mismatches between an endpoint and a key are the usual mapping mistake.                                                                                                         |
 | Key badge on the node key and on a relationship's record key | Yes                                                                        | Validation guarantees these are non-null and unique, because null or duplicate keys block acceptance. So the badge is true.                                                          |
 | "Grouped by endpoints" note on keyless relationship tables   | Yes                                                                        | It matches the inspector's wording from #20, and explains why no key badge appears.                                                                                                  |
@@ -217,9 +215,7 @@ Introduce one helper and use it in `sample()`, `run()` and the Schema page, so
 the three cannot drift apart:
 
 ```ts
-const graphReady =
-  !!source?.mapping &&
-  (!!source.workspace.etlLink || reviewStatus?.validated === true);
+const graphReady = !!source?.mapping && reviewStatus?.validated === true;
 ```
 
 | State                                                                    | Schema page shows                                                                                                                                                                               |
@@ -230,11 +226,8 @@ const graphReady =
 | Review in progress (dialog open)                                         | Same as not validated, behind the dialog.                                                                                                                                                       |
 | `review-status` or `review-prepare` failed                               | The error, through the existing `ShownError`, plus **Review mapping**.                                                                                                                          |
 | Validated with acknowledged warnings                                     | Both views, with warnings marked as described above.                                                                                                                                            |
-| Validated, or Bind-linked                                                | Both views.                                                                                                                                                                                     |
+| Validated                                                                | Both views.                                                                                                                                                                                     |
 | Mapping with zero relationship types                                     | Both views: just boxes or circles. The context bar says "0 relationship types".                                                                                                                 |
-
-Bind-linked sources count as validated, as they do for `sample()` and `run()`
-today. Their mapping is checked at publication and cannot be edited locally.
 
 ### Tests
 
@@ -276,11 +269,9 @@ There are no changes to `crates/` or `apps/`.
    draws them greyed, with no lines and no key or endpoint badges. It is off by
    default.
 6. **Wide tables:** collapse beyond 12 columns, keeping key and endpoint rows.
-7. **Bind-linked projects** still need checking against a live Bind
-   publication, which was not available here.
 
 ## Not checked
 
 The Neo4j/yFiles and dbdiagram.io reference pages were not re-read for this
 draft; the design follows their well-known conventions. The Tables and Graph
-views were checked in the web host on the demo data; Bind-linked projects were not.
+views were checked in the web host on the demo data.

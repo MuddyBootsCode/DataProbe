@@ -76,8 +76,6 @@ pub struct Workspace {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visual: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub etl_link: Option<crate::etl::EtlLink>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review: Option<crate::discovery::AcceptedReview>,
 }
 

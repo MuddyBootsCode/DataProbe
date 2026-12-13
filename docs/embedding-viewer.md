@@ -4,29 +4,21 @@
 
 DataProbe gets a view that places a table's vector embeddings on their first principal components, in 2D
 or 3D. Selecting a point lists its K nearest neighbours by cosine similarity, with K adjustable. Points
-are coloured by a chosen column, every value with a colour. The design follows Flow's
-embedding viewer (`~/dev/hdc-platform`, `src/flow/embeddings.py` and `web/src/Embeddings.tsx`) and
-reuses its method. Its data comes from DataProbe's own sources, not from a descriptor file.
+are coloured by a chosen column, every value with a colour. Its data comes from DataProbe's own sources,
+not from a descriptor file.
 
-## What Flow does, and what changes
+## Design summary
 
-| | Flow | DataProbe |
-|---|---|---|
-| Finding vectors | `embeddings.json` beside the graph names each table, label, key and vector column | Detected from the schema; no descriptor (see Detection) |
-| Projection | Randomized SVD in NumPy, fixed seed, 3 components, sign-fixed; explained variance reported | Same algorithm, ported to Rust, applied to the unit-length vectors so the plot agrees with cosine neighbours |
-| Memory cap | `MAX_VALUES` = 50 M values (~200 MB float32); reads the **first** rows only | Byte budget set in Settings (default 512 MiB); **evenly spaced** sample across the table, not the first rows |
-| Cache | `@cache` per process, never freed | One space per session, freed on close, on opening another source or on choosing another table |
-| Nearest | Fixed `NEAREST = 8`, cosine of full vectors | **K adjustable** (1–100, default 10), cosine of full vectors |
-| Colour | Ontology `category` properties; 6 commonest values each get a colour, the rest share one | Any scalar column; **every value coloured**, cycling through 8 colours; the legend lists the 12 commonest |
-| Rendering | `react-force-graph-2d` / `-3d` with every node pinned at its projection | Same: 2D is already a dependency; 3D adds `react-force-graph-3d`, loaded lazily |
-| Inspector | Entity, vector stats, nearest list | Same. For a mapped node table it reuses DataProbe's own `inspect` and Properties |
-
-Reused directly: the projection algorithm, the pinned-node rendering trick, the vector statistics (norm,
-positive share, first values, projected coordinates), the "selection in the accent colour, neighbours
-coloured, everything else faded" scheme, and the layout of a plot with an inspector beside it.
-
-New: detection, sampling, the session-scoped in-memory space, adjustable K, colouring every value, and the
-draw cap.
+| Area | DataProbe implementation |
+|---|---|
+| Finding vectors | Detected from the schema; no descriptor (see Detection) |
+| Projection | Randomized SVD in Rust, fixed seed, 3 components, sign-fixed, applied to unit-length vectors so the plot agrees with cosine neighbours; explained variance reported |
+| Memory cap | Byte budget set in Settings (default 512 MiB); **evenly spaced** sample across the table, not the first rows |
+| Cache | One space per session, freed on close, on opening another source or on choosing another table |
+| Nearest | **K adjustable** (1–100, default 10), exact cosine of full vectors |
+| Colour | Any scalar column; **every value coloured**, cycling through 8 colours; the legend lists the 12 commonest |
+| Rendering | `react-force-graph-2d` / `-3d` with every node pinned at its projection (3D loaded lazily) |
+| Inspector | Entity, vector stats (norm, positive share, first values, projected coordinates), nearest list; for a mapped node table it reuses DataProbe's own `inspect` and Properties |
 
 ## Detection
 
@@ -76,8 +68,8 @@ It runs in `crates/dataprobe-core`, in a new module `embedding.rs`, for these re
    the first string column).
 4. **Normalise.** Scale every row to unit length, keeping its norm. Cosine similarity then becomes a dot
    product.
-5. **Project.** Use randomized SVD, ported from Flow's `project`: centre the vectors, sketch with a
-   seeded Gaussian of width k + 10, run 3 power iterations with QR, then SVD the small matrix. The result
+5. **Project.** Use randomized SVD: centre the vectors, sketch with a seeded Gaussian of width k + 10, run
+   3 power iterations with QR, then SVD the small matrix. The result
    has 3 components with signs fixed and the share of variance each explains. The QR and the small SVD
    use `nalgebra`, which `lance-index` already brings in. It becomes a direct dependency pinned to the
    same version, so no new crate is compiled. The loops over the vectors use `rayon`, also already in
@@ -140,8 +132,8 @@ There are two caps, and the view always says which one applied.
 
 ## TopK search (`embedding-nearest`)
 
-The request is `{ sessionId, row, k }`. The response is the selected row's vector statistics (as in
-Flow), its entity if the table is a mapped node table, and `k` neighbours `{ row, key, name, similarity }`,
+The request is `{ sessionId, row, k }`. The response is the selected row's vector statistics,
+its entity if the table is a mapped node table, and `k` neighbours `{ row, key, name, similarity }`,
 most similar first.
 
 - The search is exact and brute force over the loaded unit vectors: one pass of dot products, then
@@ -149,14 +141,13 @@ most similar first.
   milliseconds. No index is built or needed.
 - `k` is clamped to 1–100. The control is a number stepper in the inspector, next to the "Nearest" heading.
   Changing it re-requests the search; nothing is reprojected.
-- Similarity is always computed on the **full** vectors, never on the projection, as in Flow.
-- Clicking a neighbour selects it, as in Flow. If a neighbour is outside the drawn stride, it is added to
+- Similarity is always computed on the **full** vectors, never on the projection.
+- Clicking a neighbour selects it. If a neighbour is outside the drawn stride, it is added to
   the drawn points.
 
 ## Cluster (colour) controls (`embedding-groups`)
 
-Flow colours by a category property and gives its 6 commonest values a colour each. DataProbe lets you pick
-the column and colours every value of it:
+DataProbe lets you pick any scalar column and colours every value of it:
 
 - **Colour by:** a select listing the table's scalar columns (string, boolean, integer, date) plus
   **None**. For a mapped node table the default is its first non-key string column. Otherwise the default
@@ -182,7 +173,7 @@ the column and colours every value of it:
 - **Nav:** a new item, **Embeddings**, after Schema in the sidebar nav (`ProbeApp.tsx` around line 1802).
   It appears whenever a source is open, and its badge shows the number of embedding columns
   `embeddingColumns` finds, if any.
-- **View:** `view` gains `"embeddings"`, rendered by a new `EmbeddingView.tsx`. The layout matches Flow:
+- **View:** `view` gains `"embeddings"`, rendered by a new `EmbeddingView.tsx`:
   the plot on the left and an inspector on the right.
 - **Plot controls:** **Column** picker (greyed out with a single embedding column), Fit, 2D/3D, Colour by,
   then the status line.
@@ -218,7 +209,7 @@ embedding change there is a few lines, and whichever merges second rebases.
 
 ## Decisions (30 November 2026)
 
-- Clusters mean colour-by-column, as in Flow. No k-means.
+- Clusters mean colour-by-column. No k-means.
 - The memory budget defaults to 512 MiB and is set in Settings.
 - TopK searches the loaded rows only.
 - Variable-length `List<Float>` columns are not detected; view choices are not saved; PCA only; force-graph
@@ -226,6 +217,4 @@ embedding change there is a few lines, and whichever merges second rebases.
 
 ## Later
 
-- A vector table keyed to a node table but stored apart from it (Flow's `company_hypervectors` beside
-  `Company`) is coloured only by its own columns. Joining on the key would let it colour by the node's
-  properties.
+- A vector table keyed to a node table but stored apart from it is coloured only by its own columns. Joining on the key would let it colour by the node's properties.

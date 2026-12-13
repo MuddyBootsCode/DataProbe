@@ -448,9 +448,9 @@ fn dot(a: &[f32], b: &[f32]) -> f32 {
 }
 
 /// The rows' scores on their first three principal components and the share of variance each explains.
-/// Flow's randomized SVD (hdc-platform `src/flow/embeddings.py`): a seeded sketch, three power
-/// iterations, then the eigenvectors of a small Gram matrix. The vectors are centred implicitly, so no
-/// matrix larger than n × 13 or d × 13 is made besides the vectors themselves.
+/// Uses randomized SVD: a seeded sketch, three power iterations, then the eigenvectors of a small
+/// Gram matrix. The vectors are centred implicitly, so no matrix larger than n × 13 or d × 13 is
+/// made besides the vectors themselves.
 fn project(x: &[f32], d: usize) -> (Vec<[f32; 3]>, [f64; 3]) {
     let n = x.len() / d;
     let width = 13.min(n).min(d);

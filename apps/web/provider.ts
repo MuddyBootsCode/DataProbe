@@ -26,15 +26,6 @@ export function browserProvider(): Provider {
       }));
   return {
     mode: "Chrome",
-    onLink(handler) {
-      const url = new URL(window.location.href);
-      if (!url.searchParams.has("bindInstallation")) return;
-      const link = url.toString();
-      url.searchParams.delete("bindInstallation");
-      url.searchParams.delete("bindProject");
-      history.replaceState(null, "", url);
-      handler(link);
-    },
     async rpc<T>(request: Record<string, unknown>): Promise<T> {
       const token = await session();
       const response = await fetch("/api/rpc", {

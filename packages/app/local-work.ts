@@ -344,8 +344,7 @@ export function sourceScope(source: Source): string {
     source.sampleScope || "Pinned local tables; result and graph limits apply"
   );
 }
-export const publicationId = (source: Source) =>
-  source.workspace.etlLink?.publicationId || null;
+export const publicationId = (_source: Source): string | null => null;
 export function escapeText(value: unknown): string {
   return String(value ?? "").replace(
     /[&<>"']/g,
@@ -473,34 +472,4 @@ export function downloadLocal(
   a.download = name.replace(/[\\/:*?"<>|]/g, "_");
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-/** Stable UUIDs and exact keys form a file handoff; authority remains in the receiving app. */
-export function editHandoff(
-  source: Source,
-  entity: import("./types").Entity | null,
-  intent: "mapping" | "record",
-) {
-  const link = source.workspace.etlLink;
-  if (!link?.follow)
-    throw new Error("Open a linked publication before preparing an edit");
-  const table = entity?.table || source.mapping?.nodes[0]?.table;
-  if (!table || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(table))
-    throw new Error("Select a mapped table");
-  if (intent === "record" && !entity) throw new Error("Select a record");
-  const document = {
-    format: "hdc-local-edit",
-    version: 1,
-    intent,
-    installationId: link.installationId,
-    projectId: link.projectId,
-    publicationId: link.publicationId,
-    table,
-    ...(intent === "record" && entity
-      ? { record: { key: String(entity.key), properties: entity.properties } }
-      : {}),
-  };
-  if (JSON.stringify(document).length > 131072)
-    throw new Error("Selected record exceeds the 128 KiB handoff limit");
-  return document;
 }

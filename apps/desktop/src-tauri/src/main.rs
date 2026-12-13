@@ -4,18 +4,8 @@
 )]
 //! Native host supplies only transport and source selection to the shared app.
 use dataprobe_core::Service;
-use std::{io::Write, path::PathBuf, sync::Mutex};
-use tauri::{Emitter, Manager};
-use tauri_plugin_deep_link::DeepLinkExt;
-
-/// probe:// links from Bind, held until the window drains them so a link that launched the app is not lost.
-#[derive(Default)]
-struct Links(Mutex<Vec<String>>);
-
-#[tauri::command]
-fn take_links(links: tauri::State<Links>) -> Vec<String> {
-    std::mem::take(&mut *links.0.lock().unwrap())
-}
+use std::{io::Write, path::PathBuf};
+use tauri::Manager;
 
 #[tauri::command]
 fn read_project_json_file(path: String) -> Result<String, String> {
@@ -122,7 +112,6 @@ fn desktop_self_test() -> Result<(), Box<dyn std::error::Error>> {
     for directory in [
         dataprobe_core::default_data_root()?,
         dataprobe_core::default_config_directory()?,
-        dataprobe_core::etl::discovery_directory()?,
     ] {
         if !directory.is_absolute() {
             return Err("Packaged platform paths must be absolute".into());
@@ -212,9 +201,7 @@ fn main() {
         });
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_deep_link::init())
         .manage(Service::new(root, config).expect("initialize graph workspace"))
-        .manage(Links::default())
         .setup(|app| {
             // Installers ship the world map as a bundle resource beside the app.
             let bundled = app
@@ -235,29 +222,11 @@ fn main() {
                         .filter(|path| path.is_file())
                 });
             app.state::<Service>().set_bundled_map(bundled);
-            let queue = |app: &tauri::AppHandle, urls: Vec<String>| {
-                if urls.is_empty() {
-                    return;
-                }
-                app.state::<Links>().0.lock().unwrap().extend(urls);
-                let _ = app.emit("probe-link", ());
-            };
-            if let Ok(Some(urls)) = app.deep_link().get_current() {
-                queue(app.handle(), urls.iter().map(|u| u.to_string()).collect());
-            }
-            let handle = app.handle().clone();
-            app.deep_link().on_open_url(move |event| {
-                queue(
-                    &handle,
-                    event.urls().iter().map(|u| u.to_string()).collect(),
-                );
-            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             probe_rpc,
             read_map_range,
-            take_links,
             read_project_json_file,
             write_project_json_file,
             write_local_document

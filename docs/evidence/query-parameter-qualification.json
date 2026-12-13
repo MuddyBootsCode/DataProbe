@@ -81,8 +81,8 @@
     "scope": "local in-memory representative check; no comparative performance claim"
   },
   "app": {
-    "desktopShortcut": "/Users/<user>/Desktop/HDC Graph Explorer.app",
-    "target": "/Users/<user>/dev/tauri-graph-ui/target/debug/bundle/macos/HDC Graph Explorer.app/Contents/MacOS/graph-explorer-desktop",
+    "desktopShortcut": "~/Desktop/DataProbe.app",
+    "target": "target/debug/bundle/macos/DataProbe.app/Contents/MacOS/dataprobe-desktop",
     "sha256": "b14df3a42b774de4f64cfdda379efc6badbcd9f2a63fa34ce66df834863f5351"
   },
   "boundaries": [

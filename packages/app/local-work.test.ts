@@ -98,39 +98,6 @@ it("formats issue 24 cases into one clean clause per line", () => {
   );
 });
 
-import { readFileSync } from "node:fs";
-import { editHandoff } from "./local-work";
-it("exports the independent shared handoff fixture with exact keys", () => {
-  const f = JSON.parse(
-    readFileSync(
-      new URL(
-        "../../examples/contracts/hdc-local-edit-v1.json",
-        import.meta.url,
-      ),
-      "utf8",
-    ),
-  );
-  const source: any = {
-    workspace: {
-      etlLink: {
-        follow: true,
-        installationId: f.installationId,
-        projectId: f.projectId,
-        publicationId: f.publicationId,
-      },
-    },
-  };
-  const entity: any = {
-    table: f.table,
-    key: f.record.key,
-    properties: f.record.properties,
-  };
-  expect(editHandoff(source, entity, "record")).toEqual(f);
-  expect(() =>
-    editHandoff({ workspace: {} } as any, entity, "record"),
-  ).toThrow();
-});
-
 it("retains exact JSON parameters in portable query tabs", () => {
   const work = emptyLocalWork();
   const ids = "[9007199254740993]";

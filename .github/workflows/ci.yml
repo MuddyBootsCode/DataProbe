@@ -8,6 +8,8 @@ on:
       - '**'
       - '!**.md'
       - '!docs/**'
+      - '!zensical.toml'
+      - '!.github/workflows/docs.yml'
       - '!.github/ISSUE_TEMPLATE/**'
       - 'README.md'
   pull_request:
@@ -16,6 +18,8 @@ on:
       - '**'
       - '!**.md'
       - '!docs/**'
+      - '!zensical.toml'
+      - '!.github/workflows/docs.yml'
       - '!.github/ISSUE_TEMPLATE/**'
       - 'README.md'
   workflow_dispatch:

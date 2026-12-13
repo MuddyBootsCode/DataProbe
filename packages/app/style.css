@@ -2293,69 +2293,6 @@ th .column-filter {
   width: 100%;
   white-space: normal;
 }
-.etl-connections {
-  display: flex;
-  flex-direction: column;
-  gap: 15px;
-}
-.etl-installation,
-.etl-project {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 15px;
-  padding: 13px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-}
-.etl-installation {
-  text-align: left;
-  width: 100%;
-}
-.etl-installation.selected {
-  border-color: var(--accent);
-}
-.etl-installation > span:first-child,
-.etl-project > span {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-}
-.etl-installation small,
-.etl-project small {
-  font-size: 11px;
-  color: var(--muted);
-}
-.etl-installation > span:last-child {
-  font-size: 11px;
-}
-.etl-manual,
-.etl-pair {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 15px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-}
-.etl-connections .field-label input {
-  width: 100%;
-}
-.etl-current {
-  padding: 15px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 6px;
-}
-.etl-current p {
-  overflow-wrap: anywhere;
-}
-.etl-projects {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
 .local-tool-menu {
   position: relative;
 }
@@ -2907,15 +2844,6 @@ button.primary,
 .sidebar-bottom {
   padding: 0;
 }
-.settings-connections {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 9px;
-  padding: 0 0 18px;
-  margin-bottom: 18px;
-  border-bottom: 1px solid var(--line);
-}
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -3076,39 +3004,8 @@ button.primary,
 .gesture-coach button {
   margin-top: 10px;
 }
-.etl-connect {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 15px;
-  border: 1px solid var(--accent);
-  border-radius: 8px;
-  background: var(--selected-bg);
-}
-.etl-connect p {
-  margin: 0;
-}
-.pair-code {
-  font-family: var(--font-code);
-  font-size: 18px;
-  letter-spacing: 0.2em;
+.settings-about a {
   color: var(--accent);
-}
-.bind-crumb {
-  color: var(--muted);
-  white-space: nowrap;
-}
-.bind-refresh {
-  padding: 5px 10px;
-  font-size: 11px;
-  white-space: nowrap;
-}
-.settings-about a,
-.etl-connect a {
-  color: var(--accent);
-}
-.etl-connect button {
-  align-self: flex-start;
 }
 .settings-about p {
   margin: 6px 0;

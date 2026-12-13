@@ -1,16 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import type { Provider } from "../../packages/app/types";
 import { rpcError } from "../../packages/app/ErrorText";
 export const nativeProvider: Provider = {
   mode: "Desktop",
-  onLink(handler) {
-    // Rust queues probe:// URLs (including the one that launched the app); drain on start and on each notice.
-    const drain = () =>
-      invoke<string[]>("take_links").then((urls) => urls.forEach(handler));
-    void listen("probe-link", drain).then(drain);
-  },
   rpc: <T>(request: Record<string, unknown>) =>
     invoke<T>("probe_rpc", { request }).catch((body) => {
       throw rpcError(body);
@@ -30,15 +23,6 @@ export const nativeProvider: Provider = {
       directory: true,
       multiple: false,
       title: "Open a Lance source inside the configured data root",
-    });
-    return typeof path === "string" ? path : null;
-  },
-  chooseRegistryDirectory: async (defaultPath) => {
-    const path = await open({
-      directory: true,
-      multiple: false,
-      defaultPath,
-      title: "Choose the Bind registry directory",
     });
     return typeof path === "string" ? path : null;
   },

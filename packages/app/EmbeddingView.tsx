@@ -1,6 +1,6 @@
 // The embedding viewer: one table's vectors placed on their first three principal components, in 2D or
 // 3D, coloured by a column. Selecting a point lists its nearest rows by cosine of the full vectors.
-// The core holds the projection in memory only (docs/embedding-viewer.md); modelled on Flow's viewer.
+// The core holds the projection in memory only (docs/embedding-viewer.md).
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import ForceGraph2D from "react-force-graph-2d";
 import { ErrorText, shownError, type ShownError } from "./ErrorText";

@@ -70,16 +70,6 @@ export interface Workspace {
   queryParameters?: QueryParameters;
   savedQueries?: SavedQuery[];
   layouts?: Partial<Record<"schema" | "explore", import("./layouts").Layout>>;
-  etlLink?: {
-    version?: number;
-    installationId: string;
-    projectId: string;
-    publicationId: string;
-    publishedAt?: string;
-    dataRoot: string;
-    manifestPath: string;
-    follow: boolean;
-  };
 }
 export interface QueryParameter {
   type: "integer" | "number" | "string" | "boolean" | "null" | "json";
@@ -154,9 +144,6 @@ export interface ProjectInfo {
   id: string;
   name: string;
   path: string;
-  /** Present in the project list for projects that follow a Bind publication. */
-  etlInstallationId?: string;
-  etlProjectId?: string;
 }
 export interface Settings {
   theme: "light" | "dark";
@@ -242,7 +229,6 @@ export interface Provider {
   mode: "Chrome" | "Desktop";
   rpc<T>(request: Record<string, unknown>): Promise<T>;
   chooseSource?(): Promise<string | null>;
-  chooseRegistryDirectory?(defaultPath?: string): Promise<string | null>;
   readJsonFile?(): Promise<string | null>;
   /** Reads bytes of the bundled or chosen basemap file; hosts serve no other file this way. */
   readMapRange?(
@@ -254,6 +240,4 @@ export interface Provider {
   chooseMapFile?(): Promise<string | null>;
   saveJsonFile?(name: string, contents: string): Promise<boolean>;
   saveDocument?(name: string, contents: string): Promise<boolean>;
-  /** Delivers "Open in Probe" links from Bind: launch-time ones first, then later ones. */
-  onLink?(handler: (url: string) => void): void;
 }

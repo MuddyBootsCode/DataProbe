@@ -119,16 +119,6 @@ def main():
             assert "virtual properties" in rejected.get("error", ""), rejected
             assert "error" not in rpc("project-open", id=project["project"]["id"])
 
-            manifest = {"format":"hdc-ingest-project","version":1,"installationId":str(uuid.uuid4()),"projectId":str(uuid.uuid4()),"publicationId":str(uuid.uuid4()),"name":"Offline publication","schemaRevision":1,"publishedAt":"2026-11-13T00:00:00Z","tables":[{k:v for k,v in {**t,"path":str(Path(t["path"]).relative_to(root.resolve()))}.items() if k in ("name","path","version","rows","fields")} for t in opened["tables"]],"mapping":mapping,"sample":None}
-            linked = rpc("etl-link", installationId=manifest["installationId"], manifest=manifest, dataRoot=str(root))
-            assert "error" not in linked, linked
-            detached = rpc("etl-unlink", sessionId=linked["sessionId"])
-            assert not detached["workspace"]["etlLink"]["follow"]
-            checked = rpc("review-validate", sessionId=detached["sessionId"], requestId="detached", mapping=mapping)
-            detached = rpc("review-accept", sessionId=detached["sessionId"], validationId=checked["validationId"])
-            assert "error" not in detached, detached
-            assert [t["version"] for t in detached["tables"]] == [t["version"] for t in linked["tables"]]
-
             reopened = rpc("open", path=str(demo))
             session = reopened["sessionId"]
             warning_mapping = copy.deepcopy(mapping)
@@ -164,7 +154,7 @@ def main():
             assert rpc("review-status", sessionId=reopened["sessionId"])["newTables"] == []
             assert rpc("review-accept", sessionId=session, validationId=checked["validationId"]).get("error")
             assert not descriptor.exists()
-            print("Graph review HTTP smoke passed: discovery, validation, acceptance, keyless queries, records, reopen, new tables, exclusions, stale receipts, concurrent records, project result retention, portable review, rename protection, detached publications and explicit warnings.")
+            print("Graph review HTTP smoke passed: discovery, validation, acceptance, keyless queries, records, reopen, new tables, exclusions, stale receipts, concurrent records, project result retention, portable review, rename protection and explicit warnings.")
         finally:
             if os.name != "nt":
                 os.killpg(process.pid, signal.SIGTERM)

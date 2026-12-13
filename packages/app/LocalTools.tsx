@@ -9,7 +9,6 @@ import type {
 } from "./types";
 import {
   csvRows,
-  editHandoff,
   downloadLocal,
   formatQuery,
   graphSvg,
@@ -70,9 +69,7 @@ export function LocalTools({
   graph,
   onQuery,
   onView,
-  onRefresh,
   viewSnapshot,
-  selectedEntity,
 }: {
   mode: string;
   source: Source;
@@ -84,9 +81,7 @@ export function LocalTools({
   graph: Graph;
   onQuery: (q: string, p: QueryParameters) => void;
   onView: (v: StoredView) => void;
-  onRefresh: (publication: string) => Promise<void>;
   viewSnapshot: () => Omit<StoredView, "id" | "name">;
-  selectedEntity?: import("./types").Entity | null;
 }) {
   const [result, setResult] = useState<any>(null),
     [error, setError] = useState(""),
@@ -121,7 +116,7 @@ export function LocalTools({
     try {
       setResult(
         await provider.rpc({
-          op: mode === "readiness" ? "source-readiness" : "etl-change-review",
+          op: "source-readiness",
           sessionId: source.sessionId,
         }),
       );
@@ -132,7 +127,7 @@ export function LocalTools({
     }
   }
   useEffect(() => {
-    if (["readiness", "changes"].includes(mode)) void inspect();
+    if (mode === "readiness") void inspect();
   }, [mode]);
   function update(next: LocalWork) {
     if (busy) return;
@@ -170,42 +165,6 @@ export function LocalTools({
           Create a named project to retain definitions after this window closes.
         </p>
       )}
-      {mode === "handoff" && source.workspace.etlLink && (
-        <>
-          <p>
-            This file asks Bind to open a mapping or record correction. It
-            carries no credentials and grants no write access. Import it in the
-            matching Bind project's Settings, then review and confirm there.
-          </p>
-          {["mapping", ...(selectedEntity ? ["record"] : [])].map((intent) => (
-            <button
-              key={intent}
-              onClick={() => {
-                let document;
-                try {
-                  document = editHandoff(
-                    source,
-                    selectedEntity || null,
-                    intent as "mapping" | "record",
-                  );
-                } catch (e) {
-                  setError(String(e));
-                  return;
-                }
-                void exportText(
-                  "hdc-local-edit.json",
-                  JSON.stringify(document, null, 2),
-                  "application/json",
-                );
-              }}
-            >
-              Prepare{" "}
-              {intent === "mapping" ? "mapping edit" : "record correction"}{" "}
-              handoff
-            </button>
-          ))}
-        </>
-      )}
       {mode === "readiness" && (
         <>
           <button disabled={busy} onClick={inspect}>
@@ -242,77 +201,6 @@ export function LocalTools({
                   ))}
                 </tbody>
               </table>
-            </>
-          )}
-        </>
-      )}
-      {mode === "changes" && (
-        <>
-          <p>
-            The current publication stays open until you explicitly accept an
-            available publication.
-          </p>
-          <button disabled={busy} onClick={inspect}>
-            Check available publication
-          </button>
-          {result && (
-            <>
-              <p>
-                Current: {result.before.publicationId} · available:{" "}
-                {result.after.publicationId}
-              </p>
-              <p>{result.scope}</p>
-              <div className="table-scroll">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Location</th>
-                      <th>Before</th>
-                      <th>After</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {compareDocuments(
-                      {
-                        tables: result.before.tables,
-                        mapping: result.before.mapping,
-                      },
-                      {
-                        tables: result.after.tables,
-                        mapping: result.after.mapping,
-                      },
-                    ).map((d: any, i: number) => (
-                      <tr key={i}>
-                        <td>{d.path}</td>
-                        <td>{d.before}</td>
-                        <td>{d.after}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              <p>
-                Review saved queries that reference renamed labels or fields. At
-                most 256 differences are shown.
-              </p>
-              <button
-                disabled={
-                  busy ||
-                  result.before.publicationId === result.after.publicationId
-                }
-                onClick={async () => {
-                  setBusy(true);
-                  try {
-                    await onRefresh(result.after.publicationId);
-                  } catch (e) {
-                    setError(String(e));
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
-              >
-                Open reviewed publication
-              </button>
             </>
           )}
         </>

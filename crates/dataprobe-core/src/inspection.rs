@@ -1,5 +1,5 @@
-//! Local readiness and publication review do not modify source data or switch sessions.
-use crate::{etl, model::*, source};
+//! Local readiness checks do not modify source data or switch sessions.
+use crate::{model::*, source};
 use anyhow::{ensure, Context, Result};
 use serde_json::{json, Value};
 use std::path::Path;
@@ -13,7 +13,7 @@ pub async fn readiness(root: &Path, config: &Path, path: &str) -> Result<Value> 
     }
 }
 
-/// Read the exact opened versions; an offline Bind link is still a usable local publication.
+/// Read the exact opened versions from the local Lance dataset.
 pub async fn inspect(source: &Source) -> Result<Value> {
     let mut steps = vec![json!({"name":"Source configuration","status":"ready"})];
     let mut tables = vec![];
@@ -53,39 +53,7 @@ pub async fn inspect(source: &Source) -> Result<Value> {
         }
     }
     Ok(
-        json!({"version":1,"ready":true,"steps":steps,"tables":tables,"mappingOrigin":if source.workspace.etl_link.as_ref().is_some_and(|l|l.follow){"Bind publication"}else{"Local interpretation metadata"},"diagnostic":source.diagnostic,"scope":source.sample_scope.as_deref().unwrap_or("Pinned local table versions; graph-query budgets apply separately"),"publicationId":source.workspace.etl_link.as_ref().map(|l|&l.publication_id)}),
-    )
-}
-
-pub async fn publication_review(config: &Path, old: &Source) -> Result<Value> {
-    let link = old
-        .workspace
-        .etl_link
-        .as_ref()
-        .context("Open a linked project")?;
-    let connection = etl::installation(config, &link.installation_id)?;
-    let manifest: etl::PublishedProject = serde_json::from_value(
-        etl::get(
-            config,
-            &link.installation_id,
-            &format!(
-                "/api/v1/projects/{}/publications/latest",
-                uuid::Uuid::parse_str(&link.project_id)?
-            ),
-        )
-        .await?,
-    )?;
-    let before: etl::PublishedProject = source::read_json(Path::new(&link.manifest_path))?;
-    ensure!(
-        manifest.installation_id == link.installation_id && manifest.project_id == link.project_id,
-        "Publication identity mismatch"
-    );
-    let mut workspace = old.workspace.clone();
-    workspace.etl_link = Some(etl::cache(config, &connection, &manifest)?);
-    workspace.mapping = manifest.mapping.clone();
-    let candidate = etl::open_linked(config, workspace).await?;
-    Ok(
-        json!({"version":1,"before":before,"after":manifest,"candidateTables":candidate.published_tables.unwrap_or(candidate.tables),"scope":"Schema, mapping, counts and versions; record-level comparisons require explicit bounded queries. Refresh is a separate action."}),
+        json!({"version":1,"ready":true,"steps":steps,"tables":tables,"mappingOrigin":"Local interpretation metadata","diagnostic":source.diagnostic,"scope":source.sample_scope.as_deref().unwrap_or("Pinned local table versions; graph-query budgets apply separately")}),
     )
 }
 
