@@ -34,26 +34,54 @@ export function embeddingColumns(source: Source): EmbeddingColumn[] {
   );
 }
 
-/** Eight categorical hues in fixed order, checked for colour-blind separation on each theme's canvas. */
+/** Eight categorical hues in fixed order, tuned for luminous clarity and colour-blind separation
+ *  on each theme's canvas (jewel-bright on dark obsidian, rich satin on light parchment). */
 export const groupPalette = {
   light: [
-    "#2a78d6",
-    "#eb6834",
-    "#1baf7a",
-    "#eda100",
-    "#e87ba4",
-    "#008300",
-    "#6250d6",
-    "#e34948",
+    "#2474d6",
+    "#e05b2b",
+    "#139e6d",
+    "#d99200",
+    "#7254d8",
+    "#d94c84",
+    "#0c8a96",
+    "#c93e3e",
   ],
   dark: [
-    "#3987e5",
-    "#d95926",
-    "#199e70",
-    "#c98500",
-    "#d55181",
-    "#0ca30c",
-    "#9085e9",
-    "#e66767",
+    "#58c4f6",
+    "#f47a8f",
+    "#f5ca52",
+    "#4ade94",
+    "#a292f8",
+    "#f49d52",
+    "#3fd0c9",
+    "#e585d8",
   ],
 };
+
+/** Parse a CSS hex colour (`#rgb` or `#rrggbb`) into normalized RGB floats in [0, 1]. */
+export function hexToRgb(hex: string): [number, number, number] {
+  const raw = hex.trim().replace(/^#/, "");
+  if (/^[0-9a-fA-F]{3}$/.test(raw)) {
+    return [
+      parseInt(raw[0] + raw[0], 16) / 255,
+      parseInt(raw[1] + raw[1], 16) / 255,
+      parseInt(raw[2] + raw[2], 16) / 255,
+    ];
+  }
+  if (/^[0-9a-fA-F]{6}$/.test(raw)) {
+    return [
+      parseInt(raw.slice(0, 2), 16) / 255,
+      parseInt(raw.slice(2, 4), 16) / 255,
+      parseInt(raw.slice(4, 6), 16) / 255,
+    ];
+  }
+  return [0.5, 0.5, 0.5];
+}
+
+/** Adaptive base orb size for the 3D PCA viewer: jewel-like spheres for small tables (24–200 rows),
+ *  finer luminous points for dense hypervector clouds (2,000–25,000 rows). */
+export function pointScaleForCount(count: number): number {
+  const clamped = Math.max(count, 16);
+  return Math.max(0.42, Math.min(1.45, Math.pow(75 / clamped, 0.25)));
+}

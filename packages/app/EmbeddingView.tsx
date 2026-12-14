@@ -4,10 +4,16 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import ForceGraph2D from "react-force-graph-2d";
 import { ErrorText, shownError, type ShownError } from "./ErrorText";
-import { embeddingColumns, groupPalette } from "./embeddings";
+import type { EmbeddingPlot3DHandle, Plot3DNode } from "./EmbeddingPlot3D";
+import {
+  embeddingColumns,
+  groupPalette,
+  hexToRgb,
+  pointScaleForCount,
+} from "./embeddings";
 import type { Entity, Source } from "./types";
 
-const ForceGraph3D = lazy(() => import("react-force-graph-3d")); // three.js is large; load it only for 3D
+const EmbeddingPlot3D = lazy(() => import("./EmbeddingPlot3D")); // three.js is large; load it only for 3D
 
 type PointData = {
   i: number[];
@@ -66,6 +72,19 @@ const EXTENT = 100; // drawn coordinates are scaled so the farthest point sits t
 const LABEL_ZOOM = 2.5; // in 2D, every point is named once zoomed in this far; the selection always is
 const number = (n: number) => n.toLocaleString();
 
+const rgba = ([r, g, b]: [number, number, number], a: number) =>
+  `rgba(${Math.round(r * 255)}, ${Math.round(g * 255)}, ${Math.round(b * 255)}, ${a})`;
+
+const mixRgb = (
+  a: [number, number, number],
+  b: [number, number, number],
+  t: number,
+): [number, number, number] => [
+  a[0] + (b[0] - a[0]) * t,
+  a[1] + (b[1] - a[1]) * t,
+  a[2] + (b[2] - a[2]) * t,
+];
+
 export function EmbeddingView({
   source,
   theme,
@@ -97,6 +116,8 @@ export function EmbeddingView({
   const [rowError, setRowError] = useState<ShownError>();
   const box = useRef<HTMLDivElement>(null);
   const view = useRef<any>(null);
+  const view3d = useRef<EmbeddingPlot3DHandle>(null);
+  const hovered2d = useRef<number | null>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [tokens, setTokens] = useState({
     accent: "#f2b088",
@@ -163,20 +184,30 @@ export function EmbeddingView({
   useEffect(() => {
     const element = box.current;
     if (!element) return;
-    const css = getComputedStyle(element);
-    const token = (name: string) => css.getPropertyValue(name).trim();
-    setTokens({
-      accent: token("--accent"),
-      line: token("--line"),
-      muted: token("--muted"),
-      text: token("--text"),
-      canvas: token("--canvas"),
-    });
+    const readTokens = () => {
+      const css = getComputedStyle(element);
+      const token = (name: string) => css.getPropertyValue(name).trim();
+      setTokens({
+        accent:
+          token("--accent") || (theme === "light" ? "#a45128" : "#f2b088"),
+        line: token("--line") || (theme === "light" ? "#e2dfd8" : "#272730"),
+        muted: token("--muted") || (theme === "light" ? "#5a5864" : "#9c9ba8"),
+        text: token("--text") || (theme === "light" ? "#15141a" : "#f1f0ec"),
+        canvas:
+          token("--canvas") || (theme === "light" ? "#faf9f6" : "#0a0a0d"),
+      });
+    };
+    // Read after the parent's theme effect updates :root[data-theme].
+    readTokens();
+    const raf = requestAnimationFrame(readTokens);
     const observer = new ResizeObserver(() =>
       setSize({ width: element.clientWidth, height: element.clientHeight }),
     );
     observer.observe(element);
-    return () => observer.disconnect();
+    return () => {
+      cancelAnimationFrame(raf);
+      observer.disconnect();
+    };
   }, [theme, data]);
 
   const near = useMemo(
@@ -220,6 +251,24 @@ export function EmbeddingView({
     return { nodes, links: [] as object[] };
   }, [data, groups, row]);
 
+  const nodes3d = useMemo<Plot3DNode[]>(
+    () =>
+      graph.nodes.map((n) => ({
+        id: n.id,
+        name: n.name,
+        x: n.x,
+        // 2D canvas flips Y downward; Three.js Y points up so positive PCA-2 stays on top in both views.
+        y: -n.y,
+        z: n.z,
+        color: !colourBy
+          ? palette[0]
+          : n.rank != null
+            ? palette[n.rank % palette.length]
+            : tokens.muted,
+      })),
+    [graph.nodes, colourBy, palette, tokens.muted],
+  );
+
   if (!columns.length)
     return (
       <div className="empty-state">
@@ -253,7 +302,22 @@ export function EmbeddingView({
     // TODO: past 8 values, vary each hue's tone (lighter/darker steps) per cycle instead of repeating it exactly.
     return n.rank != null ? palette[n.rank % palette.length] : tokens.muted;
   };
-  const fit = () => view.current?.zoomToFit(400, 30);
+  const baseHue = (n: { rank?: number | null }) =>
+    !colourBy
+      ? palette[0]
+      : n.rank != null
+        ? palette[n.rank % palette.length]
+        : tokens.muted;
+  const radius2d = (id: number) => {
+    const base = 2.45 * pointScaleForCount(graph.nodes.length);
+    if (selected !== undefined && id === selected) return base * 1.62;
+    if (hovered2d.current === id) return base * 1.32;
+    if (selected !== undefined && near.has(id)) return base * 1.18;
+    if (selected !== undefined) return base * 0.72;
+    return base;
+  };
+  const fit = () =>
+    mode === "3d" ? view3d.current?.fit() : view.current?.zoomToFit(400, 36);
   const shared = {
     ref: view,
     graphData: graph,
@@ -266,7 +330,6 @@ export function EmbeddingView({
     nodeRelSize: 2,
     enableNodeDrag: false,
     cooldownTicks: 1,
-    // The 3D camera is not ready when its engine first stops, so fit on the next frame.
     onEngineStop: () => requestAnimationFrame(fit),
     onNodeClick: (n: { id?: string | number }) => setSelected(n.id as number),
     onBackgroundClick: () => setSelected(undefined),
@@ -309,13 +372,22 @@ export function EmbeddingView({
           <button type="button" onClick={fit} disabled={!data}>
             Fit
           </button>
-          <button
-            type="button"
-            onClick={() => setMode(mode === "2d" ? "3d" : "2d")}
-            aria-label={`Show in ${mode === "2d" ? "3D" : "2D"}`}
+          <span
+            className="button-group embedding-mode"
+            role="group"
+            aria-label="Projection dimensions"
           >
-            {mode === "2d" ? "3D" : "2D"}
-          </button>
+            {(["2d", "3d"] as const).map((option) => (
+              <button
+                key={option}
+                type="button"
+                aria-pressed={mode === option}
+                onClick={() => setMode(option)}
+              >
+                {option.toUpperCase()}
+              </button>
+            ))}
+          </span>
           {data && (
             <label>
               Colour by{" "}
@@ -389,20 +461,288 @@ export function EmbeddingView({
             </div>
           ) : data && size.width > 0 ? (
             mode === "2d" ? (
-              <ForceGraph2D
-                {...shared}
-                backgroundColor={tokens.canvas}
-                nodeCanvasObjectMode={() => "after"}
-                nodeCanvasObject={(n: any, context, scale) => {
-                  const named = n.id === selected || near.has(n.id);
-                  if (!named && scale < LABEL_ZOOM) return;
-                  context.font = `${(named ? 12 : 10) / scale}px system-ui, sans-serif`;
-                  context.textAlign = "center";
-                  context.textBaseline = "top";
-                  context.fillStyle = named ? tokens.text : tokens.muted;
-                  context.fillText(n.name, n.x, n.y + 4 / scale);
-                }}
-              />
+              <div className={`embedding-2d-stage embedding-stage-${theme}`}>
+                <ForceGraph2D
+                  {...shared}
+                  backgroundColor="rgba(0, 0, 0, 0)"
+                  onNodeHover={(n: { id?: string | number } | null) => {
+                    hovered2d.current = n ? (n.id as number) : null;
+                  }}
+                  onRenderFramePre={(ctx, scale) => {
+                    // Subtle polar dotted reference rings around the PCA origin, echoing the 3D floor.
+                    const isLight = theme === "light";
+                    const dotColor = isLight
+                      ? "122, 115, 104"
+                      : "157, 184, 224";
+                    const dotR = Math.max(
+                      0.85 / Math.sqrt(Math.max(scale, 0.3)),
+                      0.45,
+                    );
+                    for (let ring = 1; ring <= 4; ring++) {
+                      const rad = (EXTENT * 1.18 * ring) / 4;
+                      const steps = 40 + ring * 20;
+                      const alpha =
+                        (isLight ? 0.22 : 0.2) * (1 - (ring / 4) * 0.55);
+                      ctx.fillStyle = `rgba(${dotColor}, ${alpha.toFixed(3)})`;
+                      for (let k = 0; k < steps; k++) {
+                        const a = (k / steps) * Math.PI * 2;
+                        ctx.beginPath();
+                        ctx.arc(
+                          Math.cos(a) * rad,
+                          Math.sin(a) * rad,
+                          dotR,
+                          0,
+                          Math.PI * 2,
+                        );
+                        ctx.fill();
+                      }
+                    }
+                  }}
+                  nodeCanvasObjectMode={() => "replace"}
+                  nodeCanvasObject={(n: any, ctx, scale) => {
+                    const id = n.id as number;
+                    const isSelected =
+                      selected !== undefined && id === selected;
+                    const isHovered = hovered2d.current === id;
+                    const isNear = selected !== undefined && near.has(id);
+                    const isReceded =
+                      selected !== undefined && !isSelected && !isNear;
+                    const r = radius2d(id);
+                    const rgb = hexToRgb(baseHue(n));
+                    const accentRgb = hexToRgb(tokens.accent);
+                    const white: [number, number, number] = [1, 0.995, 0.98];
+                    const dense = graph.nodes.length > 4000;
+
+                    if (theme === "dark") {
+                      // DARK MODE: luminous jewel orbs with soft radial glow halo & hot center.
+                      const orbRgb = isSelected
+                        ? mixRgb(white, accentRgb, 0.16)
+                        : rgb;
+                      const haloR =
+                        r *
+                        (isSelected
+                          ? 3.8
+                          : isHovered
+                            ? 3.2
+                            : isNear
+                              ? 3.0
+                              : 2.6);
+                      const haloAlpha = isSelected
+                        ? 0.52
+                        : isHovered
+                          ? 0.42
+                          : isNear
+                            ? 0.34
+                            : isReceded
+                              ? 0.08
+                              : 0.24;
+                      if (!dense || !isReceded) {
+                        const halo = ctx.createRadialGradient(
+                          n.x,
+                          n.y,
+                          r * 0.15,
+                          n.x,
+                          n.y,
+                          haloR,
+                        );
+                        halo.addColorStop(
+                          0,
+                          rgba(
+                            mixRgb(orbRgb, white, isSelected ? 0.65 : 0.25),
+                            haloAlpha,
+                          ),
+                        );
+                        halo.addColorStop(0.45, rgba(orbRgb, haloAlpha * 0.42));
+                        halo.addColorStop(1, rgba(orbRgb, 0));
+                        ctx.fillStyle = halo;
+                        ctx.beginPath();
+                        ctx.arc(n.x, n.y, haloR, 0, Math.PI * 2);
+                        ctx.fill();
+                      }
+
+                      const body = ctx.createRadialGradient(
+                        n.x - r * 0.28,
+                        n.y - r * 0.3,
+                        r * 0.05,
+                        n.x,
+                        n.y,
+                        r,
+                      );
+                      const coreAlpha = isReceded
+                        ? 0.28
+                        : isSelected
+                          ? 1
+                          : 0.95;
+                      body.addColorStop(
+                        0,
+                        rgba(
+                          mixRgb(orbRgb, white, isSelected ? 0.94 : 0.76),
+                          coreAlpha,
+                        ),
+                      );
+                      body.addColorStop(0.5, rgba(orbRgb, coreAlpha * 0.96));
+                      body.addColorStop(
+                        1,
+                        rgba(
+                          mixRgb(orbRgb, [0.04, 0.05, 0.08], 0.42),
+                          coreAlpha * 0.9,
+                        ),
+                      );
+                      ctx.fillStyle = body;
+                      ctx.beginPath();
+                      ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
+                      ctx.fill();
+                    } else {
+                      // LIGHT MODE: studio-lit translucent glass/ceramic beads with elevation shadow.
+                      const bgRgb: [number, number, number] = [
+                        0.957, 0.949, 0.925,
+                      ];
+                      const orbRgb = isSelected
+                        ? accentRgb
+                        : isReceded
+                          ? mixRgb(
+                              [
+                                rgb[0] * 0.3 + rgb[1] * 0.59 + rgb[2] * 0.11,
+                                rgb[0] * 0.3 + rgb[1] * 0.59 + rgb[2] * 0.11,
+                                rgb[0] * 0.3 + rgb[1] * 0.59 + rgb[2] * 0.11,
+                              ],
+                              mixRgb(rgb, bgRgb, 0.35),
+                              0.45,
+                            )
+                          : rgb;
+
+                      // Soft downward elevation shadow.
+                      if (!isReceded && (!dense || isSelected || isNear)) {
+                        const shR = r * 1.45;
+                        const sh = ctx.createRadialGradient(
+                          n.x + r * 0.08,
+                          n.y + r * 0.22,
+                          r * 0.25,
+                          n.x + r * 0.08,
+                          n.y + r * 0.22,
+                          shR,
+                        );
+                        sh.addColorStop(
+                          0,
+                          `rgba(28, 24, 20, ${isSelected ? 0.22 : 0.15})`,
+                        );
+                        sh.addColorStop(1, "rgba(28, 24, 20, 0)");
+                        ctx.fillStyle = sh;
+                        ctx.beginPath();
+                        ctx.arc(
+                          n.x + r * 0.08,
+                          n.y + r * 0.22,
+                          shR,
+                          0,
+                          Math.PI * 2,
+                        );
+                        ctx.fill();
+                      }
+
+                      // Refined crisp selection / hover halo ring.
+                      if (isSelected || isHovered) {
+                        const ringR = r * 1.48;
+                        const ringCol = isSelected
+                          ? accentRgb
+                          : mixRgb(rgb, accentRgb, 0.35);
+                        if (isSelected) {
+                          const aura = ctx.createRadialGradient(
+                            n.x,
+                            n.y,
+                            r * 0.9,
+                            n.x,
+                            n.y,
+                            r * 2.05,
+                          );
+                          aura.addColorStop(0, rgba(ringCol, 0.22));
+                          aura.addColorStop(1, rgba(ringCol, 0));
+                          ctx.fillStyle = aura;
+                          ctx.beginPath();
+                          ctx.arc(n.x, n.y, r * 2.05, 0, Math.PI * 2);
+                          ctx.fill();
+                        }
+                        ctx.strokeStyle = rgba(
+                          ringCol,
+                          isSelected ? 0.85 : 0.65,
+                        );
+                        ctx.lineWidth = Math.max(1.2 / scale, r * 0.11);
+                        ctx.beginPath();
+                        ctx.arc(n.x, n.y, ringR, 0, Math.PI * 2);
+                        ctx.stroke();
+                      }
+
+                      // 3-point studio sphere gradient.
+                      const alpha = isReceded ? 0.34 : 0.98;
+                      const grad = ctx.createRadialGradient(
+                        n.x - r * 0.34,
+                        n.y - r * 0.34,
+                        r * 0.06,
+                        n.x,
+                        n.y,
+                        r,
+                      );
+                      grad.addColorStop(
+                        0,
+                        rgba(
+                          mixRgb(orbRgb, white, isReceded ? 0.45 : 0.86),
+                          alpha,
+                        ),
+                      );
+                      grad.addColorStop(
+                        0.28,
+                        rgba(mixRgb(orbRgb, white, 0.22), alpha),
+                      );
+                      grad.addColorStop(0.78, rgba(orbRgb, alpha));
+                      grad.addColorStop(
+                        1,
+                        rgba(mixRgb(orbRgb, [0.1, 0.09, 0.11], 0.36), alpha),
+                      );
+                      ctx.fillStyle = grad;
+                      ctx.beginPath();
+                      ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
+                      ctx.fill();
+                    }
+                  }}
+                  nodePointerAreaPaint={(n: any, fill, ctx, scale) => {
+                    ctx.fillStyle = fill;
+                    ctx.beginPath();
+                    ctx.arc(
+                      n.x,
+                      n.y,
+                      radius2d(n.id as number) + 4 / Math.max(scale, 0.5),
+                      0,
+                      Math.PI * 2,
+                    );
+                    ctx.fill();
+                  }}
+                  onRenderFramePost={(ctx, scale) => {
+                    // Draw labels on top of all orbs so text is never occluded.
+                    const isLight = theme === "light";
+                    const strokeCol = isLight
+                      ? "rgba(250, 249, 246, 0.92)"
+                      : "rgba(7, 8, 13, 0.88)";
+                    const labelMain = isLight ? "#15141a" : "#f1f0ec";
+                    const labelMuted = isLight ? "#5a5864" : "#9c9ba8";
+                    for (const n of graph.nodes) {
+                      const isSel = n.id === selected;
+                      const named = isSel || near.has(n.id);
+                      if (!named && scale < LABEL_ZOOM) continue;
+                      const r = radius2d(n.id);
+                      const fontSize = (isSel ? 12 : named ? 11 : 10) / scale;
+                      ctx.font = `${isSel ? "600 " : ""}${fontSize}px system-ui, sans-serif`;
+                      ctx.textAlign = "center";
+                      ctx.textBaseline = "top";
+                      ctx.lineWidth = 3 / scale;
+                      ctx.lineJoin = "round";
+                      ctx.strokeStyle = strokeCol;
+                      const y = n.y + r * (isSel ? 1.68 : 1.32) + 2.5 / scale;
+                      ctx.strokeText(n.name, n.x, y);
+                      ctx.fillStyle = named ? labelMain : labelMuted;
+                      ctx.fillText(n.name, n.x, y);
+                    }
+                  }}
+                />
+              </div>
             ) : (
               <Suspense
                 fallback={
@@ -411,7 +751,18 @@ export function EmbeddingView({
                   </div>
                 }
               >
-                <ForceGraph3D {...shared} backgroundColor={tokens.canvas} />
+                <EmbeddingPlot3D
+                  ref={view3d}
+                  spaceKey={`${chosen.table}.${chosen.column}`}
+                  nodes={nodes3d}
+                  width={size.width}
+                  height={size.height}
+                  theme={theme}
+                  accent={tokens.accent}
+                  selected={selected}
+                  near={near}
+                  onSelect={setSelected}
+                />
               </Suspense>
             )
           ) : null}
@@ -419,7 +770,7 @@ export function EmbeddingView({
         <p className="small muted">
           {mode === "2d"
             ? "Drag to pan, scroll to zoom; names appear as you zoom in. "
-            : "Drag to turn, scroll to zoom. "}
+            : "Drag to orbit, right-drag to pan, scroll to zoom; zoom in while paused for names. "}
           Hover a point for its name; click it for its nearest neighbours; click
           the background to clear.
         </p>

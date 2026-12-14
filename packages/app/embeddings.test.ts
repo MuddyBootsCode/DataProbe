@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { embeddingColumns } from "./embeddings";
+import {
+  embeddingColumns,
+  groupPalette,
+  hexToRgb,
+  pointScaleForCount,
+} from "./embeddings";
 import type { Field, Source } from "./types";
 
 const field = (name: string, dataType: string, child?: string): Field => ({
@@ -57,5 +62,30 @@ describe("embeddingColumns", () => {
         label: undefined,
       },
     ]);
+  });
+});
+
+describe("3D embedding helpers", () => {
+  it("parses 6-digit and 3-digit hex colours into unit RGB", () => {
+    expect(hexToRgb("#ff8000")).toEqual([1, 128 / 255, 0]);
+    expect(hexToRgb("#0f8")).toEqual([0, 1, 136 / 255]);
+    expect(hexToRgb("invalid")).toEqual([0.5, 0.5, 0.5]);
+  });
+
+  it("scales orb size down smoothly as point counts grow", () => {
+    const small = pointScaleForCount(24);
+    const medium = pointScaleForCount(500);
+    const dense = pointScaleForCount(25000);
+    expect(small).toBeGreaterThan(medium);
+    expect(medium).toBeGreaterThan(dense);
+    expect(dense).toBeGreaterThanOrEqual(0.42);
+    expect(small).toBeLessThanOrEqual(1.45);
+  });
+
+  it("provides eight distinct hex colours for both light and dark themes", () => {
+    expect(groupPalette.light).toHaveLength(8);
+    expect(groupPalette.dark).toHaveLength(8);
+    expect(new Set(groupPalette.light).size).toBe(8);
+    expect(new Set(groupPalette.dark).size).toBe(8);
   });
 });
