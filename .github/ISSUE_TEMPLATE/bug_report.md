@@ -1,26 +1,29 @@
 ---
 name: Bug report
-about: Something is broken, wrong or crashes.
+about: Report incorrect results, an error, or a desktop or browser issue.
 labels: bug
 ---
 
+<!-- For a security vulnerability, use SECURITY.md. Don't post details in an issue. -->
+
 ## What happened?
 
-What you expected and what you got. Paste error text exactly as shown.
+Describe what you expected and what happened. Include the redacted error text, if any.
 
 ## Steps to reproduce
 
-1. Dataset: (a bundled example such as `interaction-demo`, or describe a small synthetic one)
-2. What you clicked or ran, in order. Include the Cypher query if there is one.
-
-## Screenshot
-
-If it's visible in the UI, add one. Mark the problem area.
+1. Name the bundled demo you used (for example, `interaction-demo`), or describe a minimal synthetic dataset.
+2. List the clicks or commands in order. Include the Cypher query if relevant.
+3. For installer problems, say whether this was a new install or an upgrade and where it failed.
 
 ## Environment
 
-- DataProbe version (bottom-right of the status bar):
-- Desktop app or browser (which browser):
-- Operating system:
+- DataProbe version or commit:
+- Operating system and version:
+- Architecture (for example, Apple Silicon or x64):
+- Desktop or browser host (name and version of browser if relevant):
+- Installer type or source build, if relevant:
 
-<!-- Errors that start with "Query planning error" usually come from lance-csr. File them here anyway; we'll move them if needed. -->
+## Screenshots or logs (optional)
+
+Include only what shows the problem. Remove credentials, local paths, and private data before attaching anything.
