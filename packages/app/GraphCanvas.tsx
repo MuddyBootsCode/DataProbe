@@ -66,6 +66,7 @@ import {
   faUnlock,
   faLayerGroup,
   faCircleQuestion,
+  faExpand,
 } from "@fortawesome/free-solid-svg-icons";
 
 // MapLibre is large; only the Map layout loads it.
@@ -79,10 +80,11 @@ function coveredCells(
   top: number,
   right: number,
   bottom: number,
+  cell = 12,
 ) {
   const cells: string[] = [];
-  for (let x = Math.floor(left / 12); x <= Math.floor(right / 12); x++)
-    for (let y = Math.floor(top / 12); y <= Math.floor(bottom / 12); y++)
+  for (let x = Math.floor(left / cell); x <= Math.floor(right / cell); x++)
+    for (let y = Math.floor(top / cell); y <= Math.floor(bottom / cell); y++)
       cells.push(`${x}:${y}`);
   return cells;
 }
@@ -150,6 +152,15 @@ function textWidth(text: string, size: number) {
   return measureContext.measureText(text).width;
 }
 
+function badgeRadius(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  scale: number,
+) {
+  ctx.font = `600 ${12 / scale}px "Source Sans 3 Variable", system-ui`;
+  return Math.max(10 / scale, ctx.measureText(text).width / 2 + 5 / scale);
+}
+
 function countBadge(
   ctx: CanvasRenderingContext2D,
   count: number | undefined,
@@ -161,11 +172,7 @@ function countBadge(
   if (count === undefined) return;
   const text = count.toLocaleString();
   ctx.save();
-  ctx.font = `600 ${12 / scale}px "Source Sans 3 Variable", system-ui`;
-  const radius = Math.max(
-    10 / scale,
-    ctx.measureText(text).width / 2 + 5 / scale,
-  );
+  const radius = badgeRadius(ctx, text, scale);
   if (nodeRadius !== undefined)
     ({ x, y } = nodeBadgeCenter({ x, y }, nodeRadius, radius));
   ctx.beginPath();
@@ -540,6 +547,73 @@ export function GraphCanvas({
   };
   const paths = useRef(new Map<string, Path2D>());
   const labelCells = useRef(new Set<string>());
+  // Moving icons need a fresh index each frame. Keep bins at least 48 graph
+  // units wide so zooming in never creates thousands of cells per node.
+  const forceIcons = useRef(new Map<string, (Point & { r: number })[]>());
+  const forceFrame = useRef<{ origin?: Point; indexed: boolean } | null>(null);
+  function inView(x: number, y: number, dx: number, dy: number) {
+    const origin = forceFrame.current?.origin;
+    return (
+      !origin ||
+      (x + origin.x >= -dx &&
+        x + origin.x <= size.width + dx &&
+        y + origin.y >= -dy &&
+        y + origin.y <= size.height + dy)
+    );
+  }
+  // force-graph advances the simulation between frame start and drawing.
+  // Index the new positions when we first need them, once per frame.
+  function indexForceIcons(ctx: CanvasRenderingContext2D, scale: number) {
+    const frame = forceFrame.current;
+    if (!frame || frame.indexed) return;
+    frame.indexed = true;
+    const cell = 48 * Math.max(1, scale);
+    const reserve = (x: number, y: number, r: number) => {
+      if (!inView(x, y, r + 12, r + 12)) return;
+      const icon = { x, y, r };
+      for (const key of coveredCells(x - r, y - r, x + r, y + r, cell)) {
+        const bucket = forceIcons.current.get(key);
+        if (bucket) bucket.push(icon);
+        else forceIcons.current.set(key, [icon]);
+      }
+    };
+    for (const n of data.nodes as Node[]) {
+      if (n.x === undefined || n.y === undefined) continue;
+      const x = n.x * scale,
+        y = n.y * scale,
+        size = nodeSize(n);
+      // An expanded group's ring can contain text, but its icon and count cannot.
+      reserve(x, y, (n.group?.expanded ? 12 : size) * scale + 1);
+      if (n.group && n.schemaCount !== undefined) {
+        ctx.save();
+        const r =
+          badgeRadius(ctx, n.schemaCount.toLocaleString(), scale) * scale;
+        ctx.restore();
+        const badge = nodeBadgeCenter({ x, y }, size * scale, r);
+        reserve(badge.x, badge.y, r + 1);
+      }
+    }
+  }
+  function coversIcon(
+    left: number,
+    top: number,
+    right: number,
+    bottom: number,
+  ) {
+    if (!forceIcons.current.size) return false;
+    const cell = 48 * Math.max(1, zoomScale.current);
+    return coveredCells(left, top, right, bottom, cell).some((key) =>
+      forceIcons.current
+        .get(key)
+        ?.some(
+          ({ x, y, r }) =>
+            Math.hypot(
+              Math.max(left - x, 0, x - right),
+              Math.max(top - y, 0, y - bottom),
+            ) < r,
+        ),
+    );
+  }
   // Edge labels are drawn after nodes so node labels win the collision grid.
   const edgeLabels = useRef<{ text: string; x: number; y: number }[]>([]);
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -681,6 +755,16 @@ export function GraphCanvas({
       })),
     );
     if (!bounds) return;
+    // Short canvases wrap the controls. Leave room for their actual width
+    // and for two lines of text, while keeping half the height for the graph.
+    const controls =
+      container.current?.querySelector<HTMLElement>(".canvas-controls");
+    const side = Math.max(70, (controls?.offsetWidth ?? 0) + 18);
+    const vertical = Math.min(
+      140,
+      Math.max(72, size.height / 4),
+      size.height / 2,
+    );
     api.current?.centerAt(
       (bounds.left + bounds.right) / 2,
       (bounds.top + bounds.bottom) / 2,
@@ -688,8 +772,9 @@ export function GraphCanvas({
     );
     api.current?.zoom(
       Math.min(
-        Math.max(1, size.width - 140) / Math.max(1, bounds.right - bounds.left),
-        Math.max(1, size.height - 140) /
+        Math.max(1, size.width - 2 * side) /
+          Math.max(1, bounds.right - bounds.left),
+        Math.max(1, size.height - vertical) /
           Math.max(1, bounds.bottom - bounds.top),
       ),
       duration,
@@ -1261,6 +1346,16 @@ export function GraphCanvas({
           onRenderFramePre={(_, scale) => {
             zoomScale.current = scale;
             labelCells.current.clear();
+            forceIcons.current.clear();
+            forceFrame.current =
+              layout === "force" &&
+              !schema &&
+              (scale > 0.55 || data.nodes.length < 60)
+                ? {
+                    indexed: false,
+                    origin: api.current?.graph2ScreenCoords(0, 0),
+                  }
+                : null;
             if (onMap)
               mapMarkers(scale).occupied.forEach((key) =>
                 labelCells.current.add(key),
@@ -1268,6 +1363,7 @@ export function GraphCanvas({
             edgeLabels.current = [];
           }}
           onRenderFramePost={(ctx, scale) => {
+            if (edgeLabels.current.length) indexForceIcons(ctx, scale);
             ctx.save();
             // Use screen pixels so WebKit never rounds tiny map fonts.
             ctx.scale(1 / scale, 1 / scale);
@@ -1282,6 +1378,9 @@ export function GraphCanvas({
                 x = label.x * scale,
                 y = label.y * scale;
               const half = ctx.measureText(text).width / 2;
+              if (!inView(x, y, half + 12, 16)) continue;
+              if (coversIcon(x - half - 2, y - 12, x + half + 2, y + 4))
+                continue;
               const cells = coveredCells(x - half, y - 10, x + half, y + 2);
               if (cells.some((key) => labelCells.current.has(key))) continue;
               ctx.strokeText(text, x, y);
@@ -1458,12 +1557,22 @@ export function GraphCanvas({
             ctx.fillStyle = "#0A0A0D";
             ctx.fill(paths.current.get(key)!);
             ctx.restore();
-            // Small graphs keep every label at fit zoom; the collision grid decides what fits.
+            // Include nodes just offscreen. A side label can occupy the width
+            // of 48 subtitle characters at 10px or 28 title characters at the zoomed font size.
             if (
-              scale > 0.55 ||
-              selected === n.id ||
-              (!schema && data.nodes.length < 60)
+              (scale > 0.55 ||
+                selected === n.id ||
+                (!schema && data.nodes.length < 60)) &&
+              inView(
+                x * scale,
+                y * scale,
+                r * scale +
+                  Math.max(48 * 10, 28 * Math.max(12, 3 * scale)) +
+                  16,
+                r * scale + 48,
+              )
             ) {
+              indexForceIcons(ctx, scale);
               ctx.save();
               if (dim) ctx.globalAlpha = 0.2;
               ctx.scale(1 / scale, 1 / scale);
@@ -1472,7 +1581,7 @@ export function GraphCanvas({
               ctx.textAlign = "center";
               ctx.fillStyle = selected === n.id ? colors.selected : colors.text;
               const { title: visible, subtitle } = labelLines(n);
-              const labelX = x * scale;
+              const cx = x * scale;
               ctx.font = small;
               const subtitleWidth = ctx.measureText(subtitle).width;
               ctx.font = font;
@@ -1481,10 +1590,28 @@ export function GraphCanvas({
               // Leave a full cell between the map hit area and the text.
               // Try above when another marker blocks the space below.
               const bottom = subtitle ? 16 : 3;
-              const baselines = onMap
-                ? [(y + r) * scale + 26, (y - r) * scale - 15 - bottom]
-                : [(y + r) * scale + 13];
-              for (const labelY of baselines) {
+              const candidates = [[cx, (y + r) * scale + (onMap ? 26 : 13)]];
+              if (onMap || forceIcons.current.size)
+                candidates.push([
+                  cx,
+                  (y - r) * scale - (onMap ? 15 : 3) - bottom,
+                ]);
+              // Short Force views have more space beside the graph than above it.
+              if (forceIcons.current.size && size.height <= 330) {
+                const dx = r * scale + halfWidth + 3;
+                const baseline = y * scale + (subtitle ? -2 : 4);
+                candidates.push([cx - dx, baseline], [cx + dx, baseline]);
+              }
+              for (const [labelX, labelY] of candidates) {
+                if (
+                  coversIcon(
+                    labelX - halfWidth,
+                    labelY - 11,
+                    labelX + halfWidth,
+                    labelY + bottom,
+                  )
+                )
+                  continue;
                 const cells = coveredCells(
                   labelX - halfWidth,
                   labelY - 11,
@@ -1901,7 +2028,7 @@ export function GraphCanvas({
           aria-label="Fit graph"
           onClick={() => fitGraph(reduced ? 0 : 300)}
         >
-          ⌖
+          <FontAwesomeIcon icon={faExpand} />
         </button>
         <button
           title="Zoom in"

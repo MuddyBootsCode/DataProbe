@@ -286,6 +286,82 @@ it("moves the name above a marker if the next marker blocks it below", async () 
   expect(ctx.fillText).toHaveBeenCalledOnce();
   expect(ctx.fillText.mock.calls[0][2]).toBeLessThan(c.y * scale);
 });
+it("keeps most of a short canvas available when fitting a graph", async () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private callback: ResizeObserverCallback) {}
+      observe() {
+        this.callback(
+          [{ contentRect: { width: 720, height: 140 } } as ResizeObserverEntry],
+          this as unknown as ResizeObserver,
+        );
+      }
+      disconnect() {}
+    },
+  );
+  await openMenu([]);
+  const { graphData, ref } = drawn.props;
+  graphData.nodes.forEach((n: Entity, i: number) =>
+    Object.assign(n, { x: 0, y: i * 50 }),
+  );
+  const zoom = vi.fn();
+  ref.current = { zoom, centerAt: vi.fn(), resumeAnimation: vi.fn() };
+  await act(async () =>
+    container
+      .querySelector<HTMLButtonElement>('[aria-label="Fit graph"]')!
+      .click(),
+  );
+  expect(zoom.mock.calls[0][0]).toBeGreaterThan(0.5);
+});
+it("hides a Force relationship label over a third node until it moves away", async () => {
+  await openMenu([]);
+  const { graphData, onRenderFramePre, linkCanvasObject, onRenderFramePost } =
+    drawn.props;
+  const [a, b, c] = graphData.nodes;
+  Object.assign(a, { x: 0, y: 0 });
+  Object.assign(b, { x: 200, y: 0 });
+  for (const scale of [1, 3]) {
+    const frame = (y: number) => {
+      const ctx = paintContext();
+      onRenderFramePre(ctx, scale);
+      // The force simulation advances after onRenderFramePre.
+      Object.assign(c, { x: 100, y });
+      linkCanvasObject(
+        { source: a, target: b, entity: edge("knows", "a", "b") },
+        ctx,
+        scale,
+      );
+      onRenderFramePost(ctx, scale);
+      return ctx.fillText;
+    };
+    expect(frame(-10 / scale)).not.toHaveBeenCalled();
+    expect(frame(80)).toHaveBeenCalledWith("KNOWS", 100 * scale, -5);
+  }
+});
+it("reserves room for the count above a Force group even when the icon is clear", async () => {
+  await openMenu([]);
+  const { graphData, onRenderFramePre, linkCanvasObject, onRenderFramePost } =
+    drawn.props;
+  const [a, b, c] = graphData.nodes;
+  Object.assign(a, { x: 0, y: 0 });
+  Object.assign(b, { x: 200, y: 0 });
+  Object.assign(c, { x: 74, y: 24 });
+  const frame = () => {
+    const ctx = paintContext();
+    onRenderFramePre(ctx, 1);
+    linkCanvasObject(
+      { source: a, target: b, entity: edge("knows", "a", "b") },
+      ctx,
+      1,
+    );
+    onRenderFramePost(ctx, 1);
+    return ctx.fillText;
+  };
+  expect(frame()).toHaveBeenCalledWith("KNOWS", 100, -5);
+  Object.assign(c, { group: { members: ["c", "d"] }, schemaCount: 2 });
+  expect(frame()).not.toHaveBeenCalled();
+});
 it("keeps relationship labels off map markers", async () => {
   await openMenu([], mapProps);
   const { graphData, onRenderFramePre, linkCanvasObject, onRenderFramePost } =

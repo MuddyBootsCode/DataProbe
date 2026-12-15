@@ -203,6 +203,10 @@ type Selection =
   | { kind: "row"; number: number; row: Record<string, Value>; fields: Field[] }
   | null;
 
+// Leave room for the graph and both toolbars on short or zoomed windows.
+const queryHeightLimit = () =>
+  Math.max(110, Math.min(420, window.innerHeight - 430));
+
 /** One application owns navigation and selection for both desktop and browser hosts. */
 export function ProbeApp({ provider }: { provider: Provider }) {
   usePopupDismissal();
@@ -255,8 +259,17 @@ export function ProbeApp({ provider }: { provider: Provider }) {
     [inspector, setInspector] = useState(true),
     [query, setQuery] = useState(""),
     [queryParameters, setQueryParameters] = useState<QueryParameters>({}),
-    [queryOpen, setQueryOpen] = useState(true),
-    [queryHeight, setQueryHeight] = useState(180);
+    [queryOpen, setQueryOpen] = useState(
+      () => !window.matchMedia("(max-height: 650px)").matches,
+    ),
+    [maxQueryHeight, setMaxQueryHeight] = useState(queryHeightLimit),
+    [preferredQueryHeight, setQueryHeight] = useState(180);
+  const queryHeight = Math.min(maxQueryHeight, preferredQueryHeight);
+  useEffect(() => {
+    const resize = () => setMaxQueryHeight(queryHeightLimit());
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  }, []);
   const [result, setResult] = useState<QueryResult | null>(null),
     [expandedGraph, setExpandedGraph] = useState(false),
     // Shown only while the graph it describes is still on screen.
@@ -2972,13 +2985,13 @@ export function ProbeApp({ provider }: { provider: Provider }) {
               aria-orientation="horizontal"
               aria-valuenow={queryHeight}
               aria-valuemin={110}
-              aria-valuemax={420}
+              aria-valuemax={maxQueryHeight}
               tabIndex={0}
               onKeyDown={(e) => {
                 if (e.key === "ArrowUp")
-                  setQueryHeight((h) => Math.min(400, h + 20));
+                  setQueryHeight(Math.min(maxQueryHeight, queryHeight + 20));
                 if (e.key === "ArrowDown")
-                  setQueryHeight((h) => Math.max(110, h - 20));
+                  setQueryHeight(Math.max(110, queryHeight - 20));
               }}
               onPointerDown={(e) => {
                 const startY = e.clientY,
@@ -2987,7 +3000,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
                   setQueryHeight(
                     Math.max(
                       110,
-                      Math.min(420, start + startY - event.clientY),
+                      Math.min(maxQueryHeight, start + startY - event.clientY),
                     ),
                   );
                 const end = () => {
@@ -4126,9 +4139,7 @@ function Schema({
       <div className="schema-raw">
         <div className="section-heading">
           <h2>Source tables</h2>
-          <button onClick={onMapping}>
-            Load graph mapping
-          </button>
+          <button onClick={onMapping}>Load graph mapping</button>
         </div>
         {(source.publishedTables ?? source.tables).map((table) => (
           <details key={table.name} className="raw-table">

@@ -504,6 +504,7 @@ small {
 }
 .graph-canvas {
   flex: 1;
+  container-type: size;
   position: relative;
   min-height: 0;
   min-width: 0;
@@ -1047,6 +1048,27 @@ button.value-more {
   flex: 1;
   min-height: 0;
   overflow: auto;
+}
+/* Keep rows below the sticky filters reachable with Cypher open. At high
+   zoom the whole results pane can scroll to reach the pager. */
+@media (max-height: 650px) {
+  .workspace-heading:has(+ .workspace-body .results) {
+    min-height: 0;
+    padding-block: 6px;
+  }
+  .results {
+    overflow: auto;
+  }
+  .result-tabs,
+  .result-summary {
+    padding-block: 4px;
+  }
+  .results .table-scroll {
+    flex: 1 0 144px;
+  }
+  .results :is(th, td) {
+    padding-block: 5px;
+  }
 }
 table {
   width: 100%;
@@ -2938,7 +2960,7 @@ button.primary,
   white-space: nowrap;
 }
 .canvas-help {
-  position: relative;
+  position: static;
 }
 .canvas-help > summary {
   display: grid;
@@ -2960,8 +2982,7 @@ button.primary,
 }
 .canvas-help > div {
   position: absolute;
-  right: 40px;
-  top: 0;
+  bottom: 0;
   width: 300px;
   padding: 12px 14px;
   border: 1px solid var(--line-strong);
@@ -2986,8 +3007,13 @@ button.primary,
 }
 .gesture-coach {
   position: absolute;
-  left: 20px;
-  bottom: 20px;
+  left: min(20px, 4cqw);
+  bottom: min(20px, 4cqh);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  max-height: 92cqh;
+  width: calc(100% - 100px);
   z-index: 6;
   max-width: 360px;
   padding: 12px 14px;
@@ -3000,9 +3026,51 @@ button.primary,
 }
 .gesture-coach .gesture-list {
   margin-top: 0;
+  overflow-y: auto;
 }
 .gesture-coach button {
+  flex-shrink: 0;
   margin-top: 10px;
+}
+/* The query editor and window zoom both change the available canvas height. */
+.layout-picker > div,
+.canvas-help > div {
+  right: calc(100% + 8px);
+  max-width: calc(100cqw - 90px);
+  max-height: calc(100cqh - 40px);
+  overflow-y: auto;
+}
+@container (max-height: 330px) {
+  .canvas-controls {
+    right: 10px;
+    bottom: 10px;
+    display: grid;
+    grid-template-columns: repeat(2, 31px);
+  }
+  .canvas-controls .zoom-group-start {
+    margin-top: 0;
+  }
+  .gesture-coach {
+    max-width: 440px;
+  }
+  .layout-picker > div,
+  .canvas-help > div {
+    max-width: calc(100cqw - 110px);
+    max-height: calc(100cqh - 20px);
+  }
+}
+@container (max-height: 160px) {
+  .canvas-controls {
+    grid-template-columns: repeat(4, 31px);
+  }
+  .gesture-coach {
+    width: calc(100% - 180px);
+    padding: 6px 10px;
+  }
+  .layout-picker > div,
+  .canvas-help > div {
+    max-width: calc(100cqw - 180px);
+  }
 }
 .settings-about a {
   color: var(--accent);
