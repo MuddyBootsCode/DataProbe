@@ -12,6 +12,11 @@ Each file name includes the version, so you can tell which build you have, for e
 | Ubuntu 22.04 or later, or a compatible Debian-based Linux, x64 | `DataProbe-<version>-linux-x64.deb` | Run `sudo apt install ./DataProbe-<version>-linux-x64.deb` in the folder you downloaded it to. |
 | Other Linux distributions, x64 | `DataProbe-<version>-linux-x64.AppImage` | Run `chmod +x ./DataProbe-<version>-linux-x64.AppImage`, then open the file. Some distributions need FUSE 2 installed first. |
 
+!!! warning "Mac users: macOS blocks DataProbe the first time you open it"
+    DataProbe isn't notarized by Apple yet, so the first launch shows **"DataProbe" Not Opened**. This is
+    expected. Click **Done**, not **Move to Trash**, then allow it once in **System Settings** →
+    **Privacy & Security** → **Open Anyway**. See [macOS](#macos) below for each step.
+
 You don't need Docker, Python, Rust or Node to run DataProbe.
 
 ## Open DataProbe the first time
