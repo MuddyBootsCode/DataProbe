@@ -7,12 +7,13 @@ import {
 } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
 import { cypher } from "@codemirror/legacy-modes/mode/cypher";
+import { standardSQL } from "@codemirror/legacy-modes/mode/sql";
 import { Prec } from "@codemirror/state";
 import { acceptCompletion } from "@codemirror/autocomplete";
 import { lintGutter, setDiagnostics } from "@codemirror/lint";
 import { basicSetup } from "codemirror";
-import type { Mapping, Table } from "./types";
-import { schemaCompletions } from "./query-completion";
+import type { Mapping, QueryLanguage, Table } from "./types";
+import { schemaCompletions, sqlCompletions } from "./query-completion";
 
 /** A syntax error the engine reported for `query`, at its 1-based line and character column. */
 export type QueryMark = {
@@ -38,6 +39,7 @@ export function markRange(doc: string, line: number, column: number) {
 /** CodeMirror owns text editing; the enclosing workspace owns execution and results. */
 export function QueryEditor({
   value,
+  language = "cypher",
   onChange,
   onRun,
   onSave,
@@ -49,6 +51,7 @@ export function QueryEditor({
   mark = null,
 }: {
   value: string;
+  language?: QueryLanguage;
   onChange: (value: string) => void;
   onRun: () => void;
   onSave?: () => void;
@@ -85,21 +88,24 @@ export function QueryEditor({
   };
   useEffect(() => {
     if (!host.current) return;
-    const language = StreamLanguage.define(cypher);
+    const mode = StreamLanguage.define(
+      language === "sql" ? standardSQL : cypher,
+    );
+    const complete = language === "sql" ? sqlCompletions : schemaCompletions;
     view.current = new EditorView({
-      doc: value,
+      doc: callbacks.current.value,
       parent: host.current,
       extensions: [
         basicSetup,
         lintGutter(),
-        language,
-        language.data.of({
+        mode,
+        mode.data.of({
           autocomplete: (context: {
             state: { doc: { toString(): string } };
             pos: number;
             explicit: boolean;
           }) =>
-            schemaCompletions(
+            complete(
               context.state.doc.toString(),
               context.pos,
               callbacks.current.mapping,
@@ -171,7 +177,9 @@ export function QueryEditor({
           )
             callbacks.current.onChange(update.state.doc.toString());
         }),
-        EditorView.contentAttributes.of({ "aria-label": "Cypher query" }),
+        EditorView.contentAttributes.of({
+          "aria-label": language === "sql" ? "SQL query" : "Cypher query",
+        }),
         EditorView.theme(
           {
             "&": {
@@ -201,7 +209,7 @@ export function QueryEditor({
       view.current?.destroy();
       view.current = null;
     };
-  }, []);
+  }, [language]);
   useEffect(() => {
     const editor = view.current;
     if (editor && editor.state.doc.toString() !== value)
@@ -225,6 +233,6 @@ export function QueryEditor({
           ]
         : [];
     editor.dispatch(setDiagnostics(editor.state, diagnostics));
-  }, [mark, value]);
+  }, [mark, value, language]);
   return <div className="query-editor" ref={host} />;
 }

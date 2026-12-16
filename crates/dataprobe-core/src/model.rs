@@ -67,6 +67,10 @@ pub struct Workspace {
     pub query: Option<String>,
     #[serde(default)]
     pub query_parameters: BTreeMap<String, QueryParameter>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sql_query: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub sql_query_parameters: BTreeMap<String, QueryParameter>,
     #[serde(default)]
     pub saved_queries: Vec<SavedQuery>,
     #[serde(default)]
@@ -88,12 +92,26 @@ pub struct QueryParameter {
     pub value: String,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum QueryLanguage {
+    #[default]
+    Cypher,
+    Sql,
+}
+
+fn is_default_language(language: &QueryLanguage) -> bool {
+    *language == QueryLanguage::Cypher
+}
+
 /// A named query belongs to one durable project workspace.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SavedQuery {
     pub id: String,
     pub name: String,
+    #[serde(default, skip_serializing_if = "is_default_language")]
+    pub language: QueryLanguage,
     pub query: String,
     pub parameters: BTreeMap<String, QueryParameter>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -180,7 +198,8 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            theme: "dark".into(),
+            // No settings file yet: the app follows the OS until the user picks a theme.
+            theme: "system".into(),
             node_limit: 500,
             node_distance: 30,
             embedding_budget_mib: 512,

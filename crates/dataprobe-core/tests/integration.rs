@@ -318,7 +318,7 @@ async fn settings_persist_and_graph_limits_apply_to_real_lance_data() -> anyhow:
     let service = Service::new(root.clone(), config.clone())?;
     assert_eq!(
         service.dispatch(json!({"op":"settings"})).await?,
-        json!({"theme":"dark","nodeLimit":500,"nodeDistance":30,"embeddingBudgetMib":512})
+        json!({"theme":"system","nodeLimit":500,"nodeDistance":30,"embeddingBudgetMib":512})
     );
     for settings in [
         json!({"theme":"light","nodeLimit":0}),
@@ -803,7 +803,7 @@ async fn projects_preserve_independent_workspaces_and_never_delete_sources() -> 
     assert_eq!(sample["nodes"].as_array().unwrap().len(), 2);
     assert_eq!(
         service.dispatch(json!({"op":"settings"})).await?["theme"],
-        "dark"
+        "system"
     );
     for extra in [
         json!({"settings":{"theme":"invalid","nodeLimit":500}}),

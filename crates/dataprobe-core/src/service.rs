@@ -313,6 +313,8 @@ impl Service {
                                 | "settings"
                                 | "query"
                                 | "queryParameters"
+                                | "sqlQuery"
+                                | "sqlQueryParameters"
                                 | "savedQueries"
                                 | "layouts"
                                 | "workbench"
@@ -681,6 +683,13 @@ impl Service {
                         if let Some(value) = request.get("queryParameters") {
                             workspace.query_parameters = serde_json::from_value(value.clone())?;
                         }
+                        if let Some(value) = request.get("sqlQuery") {
+                            workspace.sql_query =
+                                Some(value.as_str().context("SQL query must be text")?.into());
+                        }
+                        if let Some(value) = request.get("sqlQueryParameters") {
+                            workspace.sql_query_parameters = serde_json::from_value(value.clone())?;
+                        }
                         if let Some(value) = request.get("savedQueries") {
                             workspace.saved_queries = serde_json::from_value(value.clone())?;
                         }
@@ -743,6 +752,14 @@ impl Service {
                         if let Some(parameters) = request.get("queryParameters") {
                             workspace.query_parameters =
                                 serde_json::from_value(parameters.clone())?;
+                        }
+                        if let Some(sql_query) = request.get("sqlQuery") {
+                            workspace.sql_query =
+                                Some(sql_query.as_str().context("SQL query must be text")?.into());
+                        }
+                        if let Some(sql_parameters) = request.get("sqlQueryParameters") {
+                            workspace.sql_query_parameters =
+                                serde_json::from_value(sql_parameters.clone())?;
                         }
                         if let Some(saved_queries) = request.get("savedQueries") {
                             workspace.saved_queries =
@@ -868,9 +885,15 @@ impl Service {
             crate::visual::prepare_saved(&source, id, &mut prepared)?;
         }
         let request = &prepared;
+        let language: QueryLanguage = request
+            .get("language")
+            .map(|value| serde_json::from_value(value.clone()))
+            .transpose()
+            .context("Unknown query language")?
+            .unwrap_or_default();
         let query = request["query"]
             .as_str()
-            .context("Missing Cypher query")?
+            .context("Missing query")?
             .to_string();
         ensure!(query.len() <= 16_384, "Query exceeds 16 KiB");
         let preview = match request.get("purpose").and_then(Value::as_str) {
@@ -905,7 +928,10 @@ impl Service {
         };
         let task = query_runtime().spawn(async move {
             let engine = ready(&input.source, &cell).await?;
-            query::run(input, &engine).await
+            match language {
+                QueryLanguage::Cypher => query::run(input, &engine).await,
+                QueryLanguage::Sql => query::run_sql(input, &engine).await,
+            }
         });
         let abort = task.abort_handle();
         // No deadline: a query runs until it finishes or the user cancels, which drops its stream.
@@ -1356,6 +1382,14 @@ pub(crate) fn validate_preferences(workspace: &Workspace) -> Result<()> {
     );
     query::typed_parameters(&workspace.query_parameters)?;
     ensure!(
+        workspace
+            .sql_query
+            .as_ref()
+            .is_none_or(|q| q.len() <= 16_384),
+        "SQL query exceeds 16 KiB"
+    );
+    query::typed_parameters(&workspace.sql_query_parameters)?;
+    ensure!(
         workspace.saved_queries.len() <= 100,
         "At most 100 saved queries are supported"
     );
@@ -1423,7 +1457,7 @@ fn write_json(path: &std::path::Path, value: &impl serde::Serialize) -> Result<(
 
 fn validate_settings(settings: &Settings) -> Result<()> {
     ensure!(
-        matches!(settings.theme.as_str(), "light" | "dark"),
+        matches!(settings.theme.as_str(), "light" | "dark" | "system"),
         "Choose light or dark mode"
     );
     ensure!(

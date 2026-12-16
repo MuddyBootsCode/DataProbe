@@ -16,17 +16,21 @@ import {
   checkedParameters,
   needsNode,
 } from "./saved-query-forms";
-import type { QueryParameters, SavedQuery } from "./types";
+import type { QueryLanguage, QueryParameters, SavedQuery } from "./types";
 import { ErrorText } from "./ErrorText";
 
 interface Props {
   /** Opens the form with this draft: the editor's query or a node type's starter. */
-  create?: Pick<SavedQuery, "query" | "parameters" | "nodeType"> | null;
+  create?: Pick<
+    SavedQuery,
+    "query" | "parameters" | "nodeType" | "language"
+  > | null;
   nodeTypes: string[];
   hasProject: boolean;
   queries: SavedQuery[];
   currentQuery: string;
   currentParameters: QueryParameters;
+  currentLanguage?: QueryLanguage;
   onChange: (queries: SavedQuery[]) => void;
   onLoad: (query: SavedQuery) => void;
   onRun: (query: SavedQuery) => void;
@@ -42,6 +46,7 @@ export function SavedQueries({
   queries,
   currentQuery,
   currentParameters,
+  currentLanguage = "cypher",
   onChange,
   onLoad,
   onRun,
@@ -176,6 +181,7 @@ export function SavedQueries({
               setEditing({
                 id: crypto.randomUUID(),
                 name: "",
+                language: currentLanguage,
                 query: currentQuery,
                 parameters: { ...currentParameters },
               });
@@ -203,7 +209,22 @@ export function SavedQueries({
                 />
               </label>
               <label>
-                Cypher query
+                Language
+                <select
+                  value={editing.language || "cypher"}
+                  onChange={(e) =>
+                    setEditing({
+                      ...editing,
+                      language: e.target.value as QueryLanguage,
+                    })
+                  }
+                >
+                  <option value="cypher">Cypher</option>
+                  <option value="sql">SQL</option>
+                </select>
+              </label>
+              <label>
+                {editing.language === "sql" ? "SQL query" : "Cypher query"}
                 <textarea
                   rows={5}
                   value={editing.query}
@@ -483,6 +504,7 @@ export function SavedQueries({
             <div className="saved-query-main">
               <strong>{item.name}</strong>
               <small>
+                {item.language === "sql" ? "SQL · " : ""}
                 {item.nodeType ? `${item.nodeType} nodes` : "Global"}
               </small>
               <code title={item.query}>{item.query.replace(/\s+/g, " ")}</code>

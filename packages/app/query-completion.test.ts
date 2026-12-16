@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { schemaCompletions } from "./query-completion";
+import { schemaCompletions, sqlCompletions } from "./query-completion";
 import type { Mapping, Table } from "./types";
 
 const mapping: Mapping = {
@@ -113,5 +113,81 @@ describe("schema-based Cypher completion", () => {
     expect(
       schemaCompletions(partial, partial.length, changed, tables)?.options,
     ).toEqual([]);
+  });
+});
+
+function sqlLabels(query: string, pos = query.length, explicit = false) {
+  return sqlCompletions(query, pos, mapping, tables, explicit)?.options.map(
+    (option) => option.label,
+  );
+}
+
+describe("schema-based SQL completion", () => {
+  it("completes table names, mapped graph labels, and GRAPH_TABLE after FROM and JOIN", () => {
+    const afterFrom = sqlLabels("SELECT * FROM ", undefined, true);
+    expect(afterFrom).toContain("people");
+    expect(afterFrom).toContain("projects");
+    expect(afterFrom).toContain("Person");
+    expect(afterFrom).toContain("WORKS_ON");
+    expect(afterFrom).toContain("GRAPH_TABLE");
+    expect(sqlLabels("SELECT * FROM peo")).toEqual(["people"]);
+    expect(sqlLabels("SELECT * FROM people a JOIN wo")).toEqual([
+      "work",
+      "WORKS_ON",
+    ]);
+  });
+
+  it("resolves table names and aliases to table column types", () => {
+    const aliasText = "SELECT p.na FROM people p";
+    const result = sqlCompletions(
+      aliasText,
+      aliasText.indexOf(".na") + 3,
+      mapping,
+      tables,
+    );
+    expect(result?.options).toEqual([
+      expect.objectContaining({ label: "name", detail: "people · Utf8" }),
+    ]);
+
+    const joinText =
+      "SELECT p.name, pr.ti FROM people AS p JOIN projects pr ON p.id = pr.id";
+    const joined = sqlCompletions(
+      joinText,
+      joinText.indexOf(".ti") + 3,
+      mapping,
+      tables,
+    );
+    expect(joined?.options).toEqual([
+      expect.objectContaining({ label: "title", detail: "projects · Utf8" }),
+    ]);
+  });
+
+  it("completes columns of referenced tables and delegates inside GRAPH_TABLE", () => {
+    expect(sqlLabels("SELECT na FROM people", 9)).toContain("name");
+    expect(sqlLabels("SELECT * FROM GRAPH_TABLE (MATCH (a:Per")).toEqual([
+      "Person",
+    ]);
+    expect(
+      sqlLabels("SELECT * FROM GRAPH_TABLE (MATCH (a:Person) COLUMNS (a.na"),
+    ).toEqual(["name"]);
+  });
+
+  it("resolves a graph label before a raw table of the same name, like the engine", () => {
+    // A raw `person` table exists, but the label Person maps to `people`.
+    const shadowed: Table[] = [...tables, { ...tables[1], name: "person" }];
+    const text = "SELECT p. FROM person p";
+    const result = sqlCompletions(
+      text,
+      text.indexOf(".") + 1,
+      mapping,
+      shadowed,
+    );
+    expect(result?.options.map((o) => o.label)).toEqual(["id", "name"]);
+  });
+
+  it("does not complete inside SQL comments or strings", () => {
+    expect(sqlLabels("SELECT * FROM people -- SEL")).toBeUndefined();
+    expect(sqlLabels("SELECT * FROM people /* SEL")).toBeUndefined();
+    expect(sqlLabels("SELECT * FROM people WHERE name = 'Per")).toBeUndefined();
   });
 });

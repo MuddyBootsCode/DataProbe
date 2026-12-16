@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type {
   Graph,
   Provider,
+  QueryLanguage,
   QueryParameters,
   QueryResult,
   Source,
@@ -63,6 +64,7 @@ export function LocalTools({
   provider,
   work,
   onWork,
+  language,
   query,
   parameters,
   graph,
@@ -75,10 +77,11 @@ export function LocalTools({
   provider: Provider;
   work: LocalWork;
   onWork: (work: LocalWork) => void;
+  language: QueryLanguage;
   query: string;
   parameters: QueryParameters;
   graph: Graph;
-  onQuery: (q: string, p: QueryParameters) => void;
+  onQuery: (q: string, p: QueryParameters, l?: QueryLanguage) => void;
   onView: (v: StoredView) => void;
   viewSnapshot: () => Omit<StoredView, "id" | "name">;
 }) {
@@ -217,6 +220,7 @@ export function LocalTools({
                     {
                       id,
                       name: `Query ${work.tabs.length + 1}`,
+                      language,
                       query,
                       parameters: structuredClone(parameters),
                     },
@@ -227,7 +231,11 @@ export function LocalTools({
             >
               Keep current query as a tab
             </button>
-            <button onClick={() => onQuery(formatQuery(query), parameters)}>
+            <button
+              onClick={() =>
+                onQuery(formatQuery(query, language), parameters, language)
+              }
+            >
               Format current query
             </button>
           </div>
@@ -248,7 +256,7 @@ export function LocalTools({
               />
               <button
                 onClick={() => {
-                  onQuery(t.query, t.parameters);
+                  onQuery(t.query, t.parameters, t.language);
                   update({ ...work, activeTab: t.id });
                 }}
               >
@@ -262,6 +270,7 @@ export function LocalTools({
                       x.id === t.id
                         ? {
                             ...x,
+                            language,
                             query,
                             parameters: structuredClone(parameters),
                           }
@@ -317,7 +326,9 @@ export function LocalTools({
                 </p>
                 <pre>{h.query}</pre>
                 {h.error && <p>{h.error}</p>}
-                <button onClick={() => onQuery(h.query, h.parameters)}>
+                <button
+                  onClick={() => onQuery(h.query, h.parameters, h.language)}
+                >
                   Load execution definition
                 </button>
               </details>

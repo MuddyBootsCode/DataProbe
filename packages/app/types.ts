@@ -53,6 +53,7 @@ export interface Appearance {
   latitude?: string | null;
   longitude?: string | null;
 }
+export type QueryLanguage = "cypher" | "sql";
 export interface Workspace {
   review?: {
     inventory: Record<string, string>;
@@ -68,6 +69,8 @@ export interface Workspace {
   settings?: Settings | null;
   query?: string | null;
   queryParameters?: QueryParameters;
+  sqlQuery?: string | null;
+  sqlQueryParameters?: QueryParameters;
   savedQueries?: SavedQuery[];
   layouts?: Partial<Record<"schema" | "explore", import("./layouts").Layout>>;
 }
@@ -90,6 +93,7 @@ export interface SavedQuery {
   prompt?: { title: string; fields: Record<string, ParameterSpec> } | null;
   id: string;
   name: string;
+  language?: QueryLanguage;
   query: string;
   parameters: QueryParameters;
 }
@@ -137,6 +141,7 @@ export interface ExpansionPattern {
   limit: number;
 }
 export interface CompiledExpansion {
+  language?: QueryLanguage;
   query: string;
   parameters: QueryParameters;
 }
@@ -194,6 +199,7 @@ export interface Graph {
 }
 export interface QueryResult {
   execution?: {
+    language?: QueryLanguage;
     query: string;
     parameters: QueryParameters;
     startedAt: string;

@@ -48,6 +48,7 @@ import type {
   Graph,
   Mapping,
   Provider,
+  QueryLanguage,
   QueryResult,
   RecordsQuery,
   Source,
@@ -133,6 +134,15 @@ const APP_VERSION = "0.1.0";
 const EXPAND_ALL_LIMIT = 25;
 
 const LAST_OPEN = "probe:last-open";
+function systemTheme(): "light" | "dark" {
+  try {
+    return window.matchMedia?.("(prefers-color-scheme: light)").matches
+      ? "light"
+      : "dark";
+  } catch {
+    return "dark";
+  }
+}
 const NEIGHBOR_LIMIT_NOTE =
   "Neighbor results are bounded by 100 paths and the configured graph budget; additional relationships may exist.";
 /** The node and edge ids an expansion added to the graph. */
@@ -205,6 +215,10 @@ function starterQuery(mapping: Mapping | null): string {
       ? `MATCH (n:${node.label})\nRETURN n\nLIMIT 50`
       : "";
 }
+function starterSqlQuery(mapping: Mapping | null, tables: Table[]): string {
+  const table = mapping?.nodes[0]?.table ?? tables[0]?.name;
+  return table ? `SELECT *\nFROM ${table}\nLIMIT 50` : "";
+}
 type Sources = { root: string; sources: { name: string; path: string }[] };
 type Selection =
   | { kind: "entity"; entity: Entity }
@@ -221,12 +235,12 @@ const queryHeightLimit = () =>
 /** One application owns navigation and selection for both desktop and browser hosts. */
 export function ProbeApp({ provider }: { provider: Provider }) {
   usePopupDismissal();
-  const [settings, setSettings] = useState<Settings>({
-      theme: "dark",
+  const [settings, setSettings] = useState<Settings>(() => ({
+      theme: systemTheme(),
       nodeLimit: 500,
       nodeDistance: 30,
       embeddingBudgetMib: 512,
-    }),
+    })),
     [navCollapsed, setNavCollapsed] = useState(
       () => window.matchMedia("(max-width: 820px)").matches,
     ),
@@ -268,8 +282,13 @@ export function ProbeApp({ provider }: { provider: Provider }) {
   } | null>(null);
   const [selection, setSelection] = useState<Selection>(null),
     [inspector, setInspector] = useState(true),
+    [queryLanguage, setQueryLanguage] = useState<QueryLanguage>("cypher"),
     [query, setQuery] = useState(""),
     [queryParameters, setQueryParameters] = useState<QueryParameters>({}),
+    [sqlQuery, setSqlQuery] = useState(""),
+    [sqlQueryParameters, setSqlQueryParameters] = useState<QueryParameters>({}),
+    [lastResultLanguage, setLastResultLanguage] =
+      useState<QueryLanguage>("cypher"),
     [queryOpen, setQueryOpen] = useState(
       () => !window.matchMedia("(max-height: 650px)").matches,
     ),
@@ -318,7 +337,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
     [editorFullscreen, setEditorFullscreen] = useState(false),
     [createQuery, setCreateQuery] = useState<Pick<
       SavedQuery,
-      "query" | "parameters" | "nodeType"
+      "query" | "parameters" | "nodeType" | "language"
     > | null>(null);
   const visualRequest = useRef<string | null>(null),
     visualCancelled = useRef(false);
@@ -411,12 +430,21 @@ export function ProbeApp({ provider }: { provider: Provider }) {
         { op: string; extra: Record<string, unknown>; sessionId: string }
       >(),
     ),
-    queryRef = useRef(query);
+    queryLanguageRef = useRef<QueryLanguage>(queryLanguage),
+    queryRef = useRef(query),
+    sqlQueryRef = useRef(sqlQuery);
+  queryLanguageRef.current = queryLanguage;
   queryRef.current = query;
+  sqlQueryRef.current = sqlQuery;
   const queryParametersRef = useRef(queryParameters),
+    sqlQueryParametersRef = useRef(sqlQueryParameters),
     autoExplore = useRef(false);
   const cancelledReview = useRef<string | null>(null);
   queryParametersRef.current = queryParameters;
+  sqlQueryParametersRef.current = sqlQueryParameters;
+  const activeQuery = queryLanguage === "sql" ? sqlQuery : query;
+  const activeParameters =
+    queryLanguage === "sql" ? sqlQueryParameters : queryParameters;
   const effective = useMemo(
     () =>
       source
@@ -525,8 +553,13 @@ export function ProbeApp({ provider }: { provider: Provider }) {
     provider
       .rpc<Settings>({ op: "settings" })
       .then((value) => {
-        setSettings(value);
-        defaultSettings.current = value;
+        // shortcut: the next settings save stores the resolved theme, so the app stops following the OS; keep "system" there if users ask.
+        const effective =
+          (value.theme as string) === "system"
+            ? { ...value, theme: systemTheme() }
+            : value;
+        setSettings(effective);
+        defaultSettings.current = effective;
         setSettingsReady(true);
         void reopenLast();
       })
@@ -680,6 +713,14 @@ export function ProbeApp({ provider }: { provider: Provider }) {
     const restoredParameters = value.workspace.queryParameters ?? {};
     queryParametersRef.current = restoredParameters;
     setQueryParameters(restoredParameters);
+    const restoredSql =
+      value.workspace.sqlQuery ?? starterSqlQuery(value.mapping, value.tables);
+    sqlQueryRef.current = restoredSql;
+    setSqlQuery(restoredSql);
+    const restoredSqlParameters = value.workspace.sqlQueryParameters ?? {};
+    sqlQueryParametersRef.current = restoredSqlParameters;
+    setSqlQueryParameters(restoredSqlParameters);
+    setLastResultLanguage("cypher");
     autoExplore.current = !value.workspace.query && !!value.mapping;
   }
   /** Reopen the last dataset or project silently; a moved or deleted one leaves the empty state. */
@@ -881,32 +922,85 @@ export function ProbeApp({ provider }: { provider: Provider }) {
     setOpenDialog(false);
     setSettingsOpen(false);
   }
-  function setQueryDefinition(value: string, parameters: QueryParameters) {
-    setQuery(value);
-    queryRef.current = value;
-    setQueryParameters(parameters);
-    queryParametersRef.current = parameters;
+  /** The editor text and bindings kept for `language`. */
+  function definitionFor(language: QueryLanguage) {
+    return language === "sql"
+      ? {
+          query: sqlQueryRef.current,
+          parameters: sqlQueryParametersRef.current,
+        }
+      : { query: queryRef.current, parameters: queryParametersRef.current };
+  }
+  /** Puts a query in its language's editor and shows that editor. */
+  function setQueryDefinition(
+    value: string,
+    parameters: QueryParameters,
+    language: QueryLanguage = "cypher",
+  ) {
+    if (queryLanguageRef.current !== language) {
+      setQueryLanguage(language);
+      queryLanguageRef.current = language;
+      setQueryMark(null);
+    }
+    if (language === "sql") {
+      setSqlQuery(value);
+      sqlQueryRef.current = value;
+      setSqlQueryParameters(parameters);
+      sqlQueryParametersRef.current = parameters;
+      if (sourceRef.current?.project)
+        scheduleSave("sql-query", "preferences", {
+          sqlQuery: value,
+          sqlQueryParameters: parameters,
+        });
+    } else {
+      setQuery(value);
+      queryRef.current = value;
+      setQueryParameters(parameters);
+      queryParametersRef.current = parameters;
+      if (sourceRef.current?.project)
+        scheduleSave("query", "preferences", {
+          query: value,
+          queryParameters: parameters,
+        });
+    }
     autoExplore.current = false;
-    if (sourceRef.current?.project)
-      scheduleSave("query", "preferences", {
-        query: value,
-        queryParameters: parameters,
-      });
+  }
+  function switchQueryLanguage(next: QueryLanguage) {
+    if (queryLanguageRef.current === next) {
+      setQueryOpen((open) => !open);
+      return;
+    }
+    setQueryLanguage(next);
+    queryLanguageRef.current = next;
+    setQueryOpen(true);
+    setQueryMark(null);
+    if (next === "sql" && !sqlQueryRef.current.trim() && sourceRef.current) {
+      const starter = starterSqlQuery(
+        sourceRef.current.mapping,
+        sourceRef.current.tables,
+      );
+      if (starter)
+        setQueryDefinition(starter, sqlQueryParametersRef.current, "sql");
+    }
   }
   const formatNoteTimer = useRef(0);
   function formatCurrentQuery() {
-    const formatted = formatQuery(queryRef.current);
-    if (formatted === queryRef.current) {
+    const lang = queryLanguageRef.current,
+      { query: current, parameters: params } = definitionFor(lang);
+    const formatted = formatQuery(current, lang);
+    if (formatted === current) {
       setFormatNote("Already formatted");
       clearTimeout(formatNoteTimer.current);
       formatNoteTimer.current = window.setTimeout(
         () => setFormatNote(""),
         1500,
       );
-    } else setQueryDefinition(formatted, queryParametersRef.current);
+    } else setQueryDefinition(formatted, params, lang);
   }
   function changeQuery(value: string) {
-    setQueryDefinition(value, queryParametersRef.current);
+    const lang = queryLanguageRef.current,
+      params = definitionFor(lang).parameters;
+    setQueryDefinition(value, params, lang);
     if (localWorkRef.current.activeTab)
       updateLocalWork({
         ...localWorkRef.current,
@@ -914,8 +1008,9 @@ export function ProbeApp({ provider }: { provider: Provider }) {
           t.id === localWorkRef.current.activeTab
             ? {
                 ...t,
+                language: lang,
                 query: value,
-                parameters: structuredClone(queryParametersRef.current),
+                parameters: structuredClone(params),
               }
             : t,
         ),
@@ -925,7 +1020,8 @@ export function ProbeApp({ provider }: { provider: Provider }) {
     setView("graph");
   }
   function loadSavedQuery(saved: SavedQuery) {
-    setQueryDefinition(saved.query, saved.parameters);
+    setQueryOpen(true);
+    setQueryDefinition(saved.query, saved.parameters, saved.language);
     setSavedQueriesOpen(false);
   }
   function runSavedQuery(saved: SavedQuery, node?: Entity) {
@@ -961,8 +1057,10 @@ export function ProbeApp({ provider }: { provider: Provider }) {
     setSavedQueriesOpen(false);
     // A node's query adds to the canvas like Expand; a global one replaces it like Run query.
     if (node) return void addSavedQuery(saved, parameters, node);
-    setQueryDefinition(saved.query, parameters);
+    const lang = saved.language ?? "cypher";
+    setQueryDefinition(saved.query, parameters, lang);
     void run({
+      language: lang,
       query: saved.query,
       parameters,
       savedQueryId: saved.id,
@@ -1437,15 +1535,18 @@ export function ProbeApp({ provider }: { provider: Provider }) {
   ) {
     const current = sourceRef.current;
     if (!current) return;
+    const lang = definition?.language ?? queryLanguageRef.current,
+      typed = definitionFor(lang);
     const next = {
       ...localWorkRef.current,
       history: [
         {
           id: crypto.randomUUID(),
           time: new Date().toISOString(),
-          query: definition?.query ?? queryRef.current,
+          language: lang,
+          query: definition?.query ?? typed.query,
           parameters: structuredClone(
-            definition?.parameters ?? queryParametersRef.current,
+            definition?.parameters ?? typed.parameters,
           ),
           sourceId: current.sourceId,
           publicationId: null,
@@ -1480,11 +1581,14 @@ export function ProbeApp({ provider }: { provider: Provider }) {
         localStorage.getItem("graph-layout:" + scope) || "{}",
       );
     } catch {}
+    const language = queryLanguageRef.current,
+      typed = definitionFor(language);
     return {
       sourceId: current.sourceId,
       publicationId: null,
-      query: queryRef.current,
-      parameters: structuredClone(queryParametersRef.current),
+      language,
+      query: typed.query,
+      parameters: structuredClone(typed.parameters),
       hiddenTypes,
       hiddenIds,
       propertyRules,
@@ -1498,7 +1602,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
   }
   function restoreView(v: StoredView) {
     rememberExploration();
-    setQueryDefinition(v.query, v.parameters);
+    setQueryDefinition(v.query, v.parameters, v.language);
     setHiddenTypes(v.hiddenTypes);
     setHiddenIds(v.hiddenIds || []);
     setPropertyRules(v.propertyRules || []);
@@ -1593,11 +1697,12 @@ export function ProbeApp({ provider }: { provider: Provider }) {
     autoExplore.current = false;
     const ticket = generation.current,
       id = crypto.randomUUID(),
+      lang = definition?.language ?? queryLanguageRef.current,
+      typed = definitionFor(lang),
       executed = {
-        query: definition?.query ?? queryRef.current,
-        parameters: structuredClone(
-          definition?.parameters ?? queryParametersRef.current,
-        ),
+        language: lang,
+        query: definition?.query ?? typed.query,
+        parameters: structuredClone(definition?.parameters ?? typed.parameters),
       };
     setRunning(id);
     setError("");
@@ -1605,6 +1710,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
     try {
       await flushSaves();
       const value = await request<QueryResult>("query", {
+        language: executed.language,
         query: executed.query,
         parameters: executed.parameters,
         requestId: id,
@@ -1619,6 +1725,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
         elapsedMs: value.elapsedMs,
         totalRows: value.totalRows,
       });
+      setLastResultLanguage(executed.language);
       setResult(value);
       rememberExploration();
       setGraph(value.graph);
@@ -1824,7 +1931,10 @@ export function ProbeApp({ provider }: { provider: Provider }) {
     defaultSettings.current = saved;
     return saved;
   };
-  const themeToggleRef = useRef<HTMLButtonElement>(null);
+  function chooseTheme(theme: "light" | "dark") {
+    if (settings.theme === theme) return;
+    saveSettings({ ...settings, theme }).catch((e) => setError(String(e)));
+  }
   const sidebarRef = useRef<HTMLElement>(null);
   const datasetLabel = source
     ? `Dataset · ${source.project?.name ?? source.name}`
@@ -1879,30 +1989,26 @@ export function ProbeApp({ provider }: { provider: Provider }) {
           </span>
           {source && <span className="read-only">Read only</span>}
         </div>
-        <button
-          className="icon theme-toggle"
-          ref={themeToggleRef}
-          aria-label={
-            settings.theme === "dark"
-              ? "Switch to light mode"
-              : "Switch to dark mode"
-          }
-          disabled={!settingsReady}
-          onClick={() =>
-            saveSettings({
-              ...settings,
-              theme: settings.theme === "dark" ? "light" : "dark",
-            }).catch((e) => setError(String(e)))
-          }
-        >
-          <FontAwesomeIcon icon={settings.theme === "dark" ? faSun : faMoon} />
-        </button>
-        <NavTooltip
-          key={settings.theme}
-          container={themeToggleRef}
-          enabled={settingsReady}
-          placement="below-end"
-        />
+        <div className="theme-segmented" role="group" aria-label="Color theme">
+          <button
+            type="button"
+            className={`query-tab ${settings.theme === "light" ? "active" : ""}`}
+            aria-pressed={settings.theme === "light"}
+            disabled={!settingsReady}
+            onClick={() => chooseTheme("light")}
+          >
+            <FontAwesomeIcon icon={faSun} /> Light
+          </button>
+          <button
+            type="button"
+            className={`query-tab ${settings.theme === "dark" ? "active" : ""}`}
+            aria-pressed={settings.theme === "dark"}
+            disabled={!settingsReady}
+            onClick={() => chooseTheme("dark")}
+          >
+            <FontAwesomeIcon icon={faMoon} /> Dark
+          </button>
+        </div>
       </header>
       <aside
         ref={sidebarRef}
@@ -2184,7 +2290,9 @@ export function ProbeApp({ provider }: { provider: Provider }) {
                   ? "Understand your graph"
                   : view === "embeddings"
                     ? "Embeddings"
-                    : "Query results"}
+                    : (result ? lastResultLanguage : queryLanguage) === "sql"
+                      ? "SQL Query Results"
+                      : "Cypher Query Results"}
               </h1>
             )}
             <div className="heading-actions">
@@ -2453,6 +2561,14 @@ export function ProbeApp({ provider }: { provider: Provider }) {
                 <button disabled={!!busy || !!running} onClick={sample}>
                   <FontAwesomeIcon icon={faShuffle} />
                   {graph.nodes.length ? "Re-sample" : "Open graph"}
+                </button>
+              )}
+              {view === "graph" && source?.mapping && (
+                <button
+                  className="back-to-graph table-view-button"
+                  onClick={() => setView("table")}
+                >
+                  <FontAwesomeIcon icon={faTable} /> Table View
                 </button>
               )}
               {source && (
@@ -2772,7 +2888,9 @@ export function ProbeApp({ provider }: { provider: Provider }) {
                     : expandedGraph
                       ? "Expanded graph"
                       : result
-                        ? "Cypher result"
+                        ? lastResultLanguage === "sql"
+                          ? "SQL result"
+                          : "Cypher result"
                         : "Graph sample"}
                   <span>·</span>
                   {visibleGraph.nodes.length} nodes<span>·</span>
@@ -2780,9 +2898,6 @@ export function ProbeApp({ provider }: { provider: Provider }) {
                   {visibleGraph.truncated && (
                     <span className="warning">Partial graph</span>
                   )}
-                  <button onClick={() => setView("table")}>
-                    Explore as table <FontAwesomeIcon icon={faArrowRight} />
-                  </button>
                 </div>
               </>
             ) : (
@@ -2985,12 +3100,18 @@ export function ProbeApp({ provider }: { provider: Provider }) {
           <section
             className={`query-dock ${queryOpen ? "" : "collapsed"} ${editorFullscreen ? "editor-fullscreen" : ""}`}
             style={queryOpen ? { height: queryHeight } : undefined}
-            aria-label="Cypher workspace"
+            aria-label={
+              queryLanguage === "sql" ? "SQL workspace" : "Cypher workspace"
+            }
           >
             <div
               className="resize-handle"
               role="separator"
-              aria-label="Resize Cypher editor"
+              aria-label={
+                queryLanguage === "sql"
+                  ? "Resize SQL editor"
+                  : "Resize Cypher editor"
+              }
               aria-orientation="horizontal"
               aria-valuenow={queryHeight}
               aria-valuemin={110}
@@ -3021,13 +3142,50 @@ export function ProbeApp({ provider }: { provider: Provider }) {
               }}
             />
             <div className="query-toolbar">
+              <div
+                className="query-language-tabs"
+                role="tablist"
+                aria-label="Query language"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={queryLanguage === "cypher"}
+                  className={`query-tab ${queryLanguage === "cypher" ? "active" : ""}`}
+                  onClick={() => switchQueryLanguage("cypher")}
+                  title={
+                    queryLanguage === "cypher" && queryOpen
+                      ? "Hide Cypher editor"
+                      : "Switch to Cypher editor"
+                  }
+                >
+                  <FontAwesomeIcon icon={faCode} /> Cypher
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={queryLanguage === "sql"}
+                  className={`query-tab ${queryLanguage === "sql" ? "active" : ""}`}
+                  onClick={() => switchQueryLanguage("sql")}
+                  title={
+                    queryLanguage === "sql" && queryOpen
+                      ? "Hide SQL editor"
+                      : "Switch to SQL editor"
+                  }
+                >
+                  <FontAwesomeIcon icon={faTable} /> SQL
+                </button>
+              </div>
               <button
-                className="query-title"
+                type="button"
+                className="query-collapse"
                 onClick={() => setQueryOpen(!queryOpen)}
                 aria-expanded={queryOpen}
-                title={queryOpen ? "Hide Cypher editor" : "Show Cypher editor"}
+                aria-label={
+                  queryOpen ? "Hide query editor" : "Show query editor"
+                }
+                title={queryOpen ? "Hide query editor" : "Show query editor"}
               >
-                <FontAwesomeIcon icon={faCode} /> Cypher{" "}
                 <FontAwesomeIcon
                   icon={queryOpen ? faChevronDown : faChevronRight}
                 />
@@ -3041,7 +3199,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
                       (t) => t.id === e.target.value,
                     );
                     if (t) {
-                      setQueryDefinition(t.query, t.parameters);
+                      setQueryDefinition(t.query, t.parameters, t.language);
                       updateLocalWork({
                         ...localWorkRef.current,
                         activeTab: t.id,
@@ -3073,43 +3231,59 @@ export function ProbeApp({ provider }: { provider: Provider }) {
                   "Read-only · runs until finished or cancelled"
                 )}
               </span>
-              <InfoTip label="About Cypher in DataProbe">
-                <strong>Cypher in DataProbe</strong>
-                <p>
-                  Queries are read-only and run until they finish or you cancel
-                  them. Very large queries can use a lot of memory, so cancel
-                  any that run long. Results keep at most 5,000 rows, shown 100
-                  at a time.
-                </p>
-                <p>
-                  Labels, relationship types and properties come from the
-                  dataset's graph mapping (Schema → Mapping).
-                </p>
-                <p>
-                  DataProbe runs Cypher with lance-csr. See the{" "}
-                  <a
-                    href="https://lance-csr.hdclabs.ai/"
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    lance-csr Cypher guide
-                  </a>{" "}
-                  (lance-csr.hdclabs.ai) for supported clauses.
-                </p>
-              </InfoTip>
+              {queryLanguage === "sql" ? (
+                <InfoTip label="About SQL in DataProbe">
+                  <strong>SQL in DataProbe</strong>
+                  <p>
+                    Queries are read-only and run on the same lance-csr engine
+                    snapshot as Cypher, using DataFusion and the in-memory CSR
+                    index. Results keep at most 5,000 rows, shown 100 at a time.
+                  </p>
+                  <p>
+                    Query Lance table names or mapped graph labels directly with
+                    standard SQL, or match graph patterns inside{" "}
+                    <code>GRAPH_TABLE (MATCH ... COLUMNS (...))</code>.
+                  </p>
+                </InfoTip>
+              ) : (
+                <InfoTip label="About Cypher in DataProbe">
+                  <strong>Cypher in DataProbe</strong>
+                  <p>
+                    Queries are read-only and run until they finish or you
+                    cancel them. Very large queries can use a lot of memory, so
+                    cancel any that run long. Results keep at most 5,000 rows,
+                    shown 100 at a time.
+                  </p>
+                  <p>
+                    Labels, relationship types and properties come from the
+                    dataset's graph mapping (Schema → Mapping).
+                  </p>
+                  <p>
+                    DataProbe runs Cypher with lance-csr. See the{" "}
+                    <a
+                      href="https://lance-csr.hdclabs.ai/"
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      lance-csr Cypher guide
+                    </a>{" "}
+                    (lance-csr.hdclabs.ai) for supported clauses.
+                  </p>
+                </InfoTip>
+              )}
               <button
                 className="query-secondary"
                 onClick={() => setSavedQueriesOpen(true)}
               >
                 <FontAwesomeIcon icon={faFloppyDisk} /> Saved queries
               </button>
-              {Object.keys(queryParameters).length > 0 && (
+              {Object.keys(activeParameters).length > 0 && (
                 <details className="query-bindings" data-popup>
                   <summary>
-                    Parameters · {Object.keys(queryParameters).length}
+                    Parameters · {Object.keys(activeParameters).length}
                   </summary>
                   <div>
-                    {Object.entries(queryParameters).map(
+                    {Object.entries(activeParameters).map(
                       ([name, parameter]) => (
                         <label key={name}>
                           <span>
@@ -3118,12 +3292,18 @@ export function ProbeApp({ provider }: { provider: Provider }) {
                           <ParameterValueInput
                             label={`${name} binding`}
                             parameter={parameter}
-                            onChange={(value) =>
-                              setQueryDefinition(queryRef.current, {
-                                ...queryParametersRef.current,
-                                [name]: { ...parameter, value },
-                              })
-                            }
+                            onChange={(value) => {
+                              const lang = queryLanguageRef.current,
+                                typed = definitionFor(lang);
+                              setQueryDefinition(
+                                typed.query,
+                                {
+                                  ...typed.parameters,
+                                  [name]: { ...parameter, value },
+                                },
+                                lang,
+                              );
+                            }}
                           />
                         </label>
                       ),
@@ -3146,7 +3326,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
               ) : (
                 <button
                   className="run-button"
-                  disabled={!!busy || !query.trim()}
+                  disabled={!!busy || !activeQuery.trim()}
                   onClick={() => void run()}
                 >
                   <FontAwesomeIcon icon={faPlay} /> Run query
@@ -3155,12 +3335,17 @@ export function ProbeApp({ provider }: { provider: Provider }) {
             </div>
             {queryOpen && (
               <QueryEditor
-                value={query}
+                value={activeQuery}
+                language={queryLanguage}
                 mark={queryMark}
                 onChange={changeQuery}
                 onRun={() => void run()}
                 onSave={() => {
-                  setCreateQuery({ query, parameters: queryParameters });
+                  setCreateQuery({
+                    language: queryLanguage,
+                    query: activeQuery,
+                    parameters: activeParameters,
+                  });
                   setSavedQueriesOpen(true);
                 }}
                 onHistory={() => {
@@ -3241,8 +3426,9 @@ export function ProbeApp({ provider }: { provider: Provider }) {
               provider={provider}
               work={localWork}
               onWork={updateLocalWork}
-              query={query}
-              parameters={queryParameters}
+              language={queryLanguage}
+              query={activeQuery}
+              parameters={activeParameters}
               graph={visibleGraph}
               onQuery={setQueryDefinition}
               onView={restoreView}
@@ -3338,8 +3524,9 @@ export function ProbeApp({ provider }: { provider: Provider }) {
         >
           <SavedQueries
             queries={savedQueriesDraft}
-            currentQuery={query}
-            currentParameters={queryParameters}
+            currentQuery={activeQuery}
+            currentParameters={activeParameters}
+            currentLanguage={queryLanguage}
             create={createQuery}
             nodeTypes={source.mapping.nodes.map((n) => n.label)}
             hasProject={!!source.project}

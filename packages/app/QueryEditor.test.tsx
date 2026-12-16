@@ -64,3 +64,41 @@ it("shows the mark only while the query is the text that failed", async () => {
   await act(async () => root.unmount());
   container.remove();
 });
+
+it("renders SQL mode with SQL aria-label and marks SQL syntax errors", async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
+  Range.prototype.getBoundingClientRect ??= () => new DOMRect();
+  const query = "SELECT FROM people";
+  const mark: QueryMark = {
+    query,
+    line: 1,
+    column: 8,
+    message: "Expected expression",
+  };
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  await act(async () =>
+    root.render(
+      <QueryEditor
+        value={query}
+        language="sql"
+        mark={mark}
+        onChange={() => {}}
+        onRun={() => {}}
+      />,
+    ),
+  );
+  expect(container.querySelector('[aria-label="SQL query"]')).not.toBeNull();
+  const view = EditorView.findFromDOM(
+    container.querySelector<HTMLElement>(".cm-editor")!,
+  )!;
+  const words: string[] = [];
+  forEachDiagnostic(view.state, (_, from, to) =>
+    words.push(view.state.sliceDoc(from, to)),
+  );
+  expect(words).toEqual(["FROM"]);
+  await act(async () => root.unmount());
+  container.remove();
+});

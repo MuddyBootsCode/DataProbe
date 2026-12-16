@@ -1,6 +1,7 @@
 import type {
   Appearance,
   Graph,
+  QueryLanguage,
   QueryParameters,
   QueryResult,
   Source,
@@ -9,12 +10,14 @@ import type {
 export interface QueryTab {
   id: string;
   name: string;
+  language?: QueryLanguage;
   query: string;
   parameters: QueryParameters;
 }
 export interface QueryEntry {
   id: string;
   time: string;
+  language?: QueryLanguage;
   query: string;
   parameters: QueryParameters;
   sourceId: string;
@@ -30,6 +33,7 @@ export interface StoredView {
   name: string;
   sourceId: string;
   publicationId: string | null;
+  language?: QueryLanguage;
   query: string;
   parameters: QueryParameters;
   hiddenTypes: string[];
@@ -109,7 +113,12 @@ export function readLocalWork(raw: unknown): LocalWork {
     if (
       !Array.isArray(v[key]) ||
       v[key].length > limit ||
-      v[key].some((x) => !x || !uuid.test(x.id))
+      v[key].some(
+        (x: any) =>
+          !x ||
+          !uuid.test(x.id) ||
+          ![undefined, "cypher", "sql"].includes(x.language),
+      )
     )
       throw new Error("Invalid " + key + " definitions");
   }
@@ -248,8 +257,61 @@ const keywords = new Set([
   "END",
 ]);
 
+const sqlClauses = new Set([
+  "SELECT",
+  "FROM",
+  "WHERE",
+  "JOIN",
+  "LEFT",
+  "RIGHT",
+  "INNER",
+  "FULL",
+  "CROSS",
+  "GROUP",
+  "HAVING",
+  "ORDER",
+  "LIMIT",
+  "OFFSET",
+  "UNION",
+  "WITH",
+]);
+const sqlKeywords = new Set([
+  ...sqlClauses,
+  "OUTER",
+  "ON",
+  "BY",
+  "AS",
+  "AND",
+  "OR",
+  "NOT",
+  "IN",
+  "IS",
+  "NULL",
+  "ASC",
+  "DESC",
+  "DISTINCT",
+  "ALL",
+  "LIKE",
+  "ILIKE",
+  "BETWEEN",
+  "EXISTS",
+  "CASE",
+  "WHEN",
+  "THEN",
+  "ELSE",
+  "END",
+  "GRAPH_TABLE",
+  "COLUMNS",
+]);
+
 /** Uppercases keywords and puts one clause per line; quoted values, identifiers and comments stay byte-for-byte. */
-export function formatQuery(value: string): string {
+export function formatQuery(
+  value: string,
+  language: QueryLanguage = "cypher",
+): string {
+  const isSql = language === "sql",
+    activeClauses = isSql ? sqlClauses : clauses,
+    activeKeywords = isSql ? sqlKeywords : keywords;
   let out = "",
     i = 0,
     quote = "",
@@ -279,7 +341,7 @@ export function formatQuery(value: string): string {
     if (quote) {
       out += c;
       i++;
-      if (c === "\\" && i < value.length) {
+      if (!isSql && c === "\\" && i < value.length) {
         out += value[i++];
         continue;
       }
@@ -289,10 +351,19 @@ export function formatQuery(value: string): string {
       }
       continue;
     }
-    if (c === "/" && (n === "/" || n === "*")) {
+    if (
+      (!isSql && c === "/" && n === "/") ||
+      (isSql && c === "-" && n === "-")
+    ) {
       out += c + n;
       i += 2;
-      comment = n === "/" ? "line" : "block";
+      comment = "line";
+      continue;
+    }
+    if (c === "/" && n === "*") {
+      out += c + n;
+      i += 2;
+      comment = "block";
       continue;
     }
     if (c === "'" || c === '"' || c === "`") {
@@ -307,15 +378,20 @@ export function formatQuery(value: string): string {
         upper = word.toUpperCase(),
         // Not a keyword when it is a property, parameter, label, or map key.
         keyword =
-          keywords.has(upper) &&
+          activeKeywords.has(upper) &&
           !/[.$:]/.test(value[i - 1] ?? "") &&
           !/^\s*:/.test(value.slice(i + word.length));
       if (
         keyword &&
-        clauses.has(upper) &&
+        activeClauses.has(upper) &&
         depth === 0 &&
         !(upper === "MATCH" && previous === "OPTIONAL") &&
-        !(upper === "WITH" && (previous === "STARTS" || previous === "ENDS"))
+        !(upper === "WITH" && (previous === "STARTS" || previous === "ENDS")) &&
+        !(
+          isSql &&
+          upper === "JOIN" &&
+          /^(LEFT|RIGHT|INNER|FULL|CROSS|OUTER)$/.test(previous)
+        )
       ) {
         if (out.trim()) breakLine();
         clause = upper;

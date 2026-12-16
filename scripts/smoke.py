@@ -70,7 +70,7 @@ def main():
             saved_style['id'] = str(uuid.uuid4())
             saved_style['name'] = 'HDC Labs'
             assert rpc({'op': 'graph-style-save', 'style': saved_style})[0] == 400
-            assert rpc({'op': 'settings'})[1] == {'theme': 'dark', 'nodeLimit': 500, 'nodeDistance': 30, 'embeddingBudgetMib': 512}
+            assert rpc({'op': 'settings'})[1] == {'theme': 'system', 'nodeLimit': 500, 'nodeDistance': 30, 'embeddingBudgetMib': 512}
             assert rpc({'op': 'settings', 'settings': {'theme': 'light', 'nodeLimit': 5001}})[0] == 400
             assert rpc({'op': 'open', 'path': str(root)})[0] == 400
             status, source = rpc({'op': 'open', 'path': str(root / 'data/demo')})
@@ -110,6 +110,15 @@ def main():
             assert query('MATCH (a)-[]-(b) RETURN count(*) AS total')[1]['rows'][0]['total'] == '131'
             status, result = query('MATCH (p:Person) RETURN count(*) AS total')
             assert status == 200 and result['rows'][0]['total'] == '24' and not result['graph']['nodes'], result
+            status, sql_count = query('SELECT COUNT(*) AS total FROM people', 'sql-count', language='sql')
+            assert status == 200 and sql_count['rows'][0]['total'] == '24' and not sql_count['graph']['nodes'], sql_count
+            status, sql_bound = query('SELECT id, name FROM people WHERE external_id = $id', 'sql-bound',
+                                      language='sql', parameters={'id': {'type': 'integer', 'value': '9007199254740993'}})
+            assert status == 200 and sql_bound['totalRows'] == 1 and sql_bound['rows'][0]['id'] == '1', sql_bound
+            status, sql_graph = query('SELECT * FROM GRAPH_TABLE (MATCH path = (a:Person)-[r:KNOWS]->(b:Person) COLUMNS (path)) LIMIT 5',
+                                      'sql-graph', language='sql')
+            assert status == 200 and len(sql_graph['graph']['edges']) == 5 and sql_graph['graph']['nodes'], sql_graph
+            assert query('DELETE FROM people', 'sql-write', language='sql')[0] == 400
             status, result = query('UNWIND range(1, 6000) AS value RETURN value')
             assert status == 200 and len(result['rows']) == 100 and result['totalRows'] == 5000 and result['truncated'], result
             status, page = rpc({'op': 'page', 'sessionId': sid, 'requestId': 'smoke', 'offset': 100})

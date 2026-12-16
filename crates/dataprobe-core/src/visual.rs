@@ -212,6 +212,7 @@ pub fn prepare_saved(source: &Source, id: &str, request: &mut Value) -> Result<(
     }
     query::typed_parameters(&params)?;
     request["query"] = json!(saved.query);
+    request["language"] = json!(saved.language);
     request["parameters"] = json!(params);
     Ok(())
 }

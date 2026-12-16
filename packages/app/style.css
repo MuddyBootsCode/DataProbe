@@ -939,6 +939,45 @@ button.value-more {
   padding: 0 19px;
   border-bottom: 1px solid var(--line);
 }
+.query-language-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+}
+.query-tab {
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 4px 9px;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.query-tab:hover {
+  color: var(--text);
+}
+.query-tab.active {
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 0 0 1px var(--line-strong);
+}
+.query-collapse {
+  background: none;
+  border: 0;
+  font-size: 11px;
+  padding: 5px 4px;
+  color: var(--muted);
+}
+.query-collapse:hover {
+  color: var(--text);
+}
 .query-title {
   background: none;
   border: 0;
@@ -2824,6 +2863,9 @@ button.primary,
   flex-wrap: wrap;
   align-items: center;
 }
+.workspace-heading.toolbar-only .table-view-button {
+  margin-left: auto;
+}
 .heading-actions .loaded-graph-search {
   min-width: 200px;
 }
@@ -2857,11 +2899,15 @@ button.primary,
   color: var(--muted);
   line-height: 1.5;
 }
-.topbar .theme-toggle {
+.topbar .theme-segmented {
   margin-left: auto;
-  width: 32px;
-  height: 32px;
-  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
 }
 .sidebar-bottom {
   padding: 0;

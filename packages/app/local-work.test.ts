@@ -113,3 +113,14 @@ it("retains exact JSON parameters in portable query tabs", () => {
       .value,
   ).toBe(ids);
 });
+
+it("formats SQL queries cleanly while preserving literals and comments", () => {
+  expect(
+    formatQuery(
+      "select a.name, count(*) as n from people a left join knows k on a.id = k.src where a.id > 1 and a.name = 'select from' -- where\ngroup by a.name order by n desc limit 10",
+      "sql",
+    ),
+  ).toBe(
+    "SELECT a.name, count(*) AS n\nFROM people a\nLEFT JOIN knows k ON a.id = k.src\nWHERE a.id > 1\n  AND a.name = 'select from' -- where\nGROUP BY a.name\nORDER BY n DESC\nLIMIT 10",
+  );
+});

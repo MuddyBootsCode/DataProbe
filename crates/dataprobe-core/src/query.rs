@@ -12,6 +12,7 @@ use lance_csr::{
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    sync::Arc,
     time::Instant,
 };
 
@@ -48,9 +49,20 @@ pub fn error_body(error: &anyhow::Error) -> Value {
             ),
             _ => ("unsupported", engine.to_string()),
         },
-        E::PlanError { message, .. }
-        | E::InvalidPattern { message, .. }
-        | E::ConfigError { message, .. } => ("planning", message.clone()),
+        E::PlanError { message, .. } => {
+            if let Some((line, column)) = sql_syntax_position(message) {
+                return serde_json::json!({
+                    "error": message,
+                    "kind": "syntax",
+                    "line": line,
+                    "column": column,
+                });
+            }
+            ("planning", message.clone())
+        }
+        E::InvalidPattern { message, .. } | E::ConfigError { message, .. } => {
+            ("planning", message.clone())
+        }
         E::ExecutionError { message, .. } => ("execution", message.clone()),
         other => ("execution", other.to_string()),
     };
@@ -59,6 +71,19 @@ pub fn error_body(error: &anyhow::Error) -> Value {
         body["detail"] = raw.into();
     }
     body
+}
+
+/// Extract 1-based `(line, column)` from DataFusion/sqlparser error messages when present.
+fn sql_syntax_position(message: &str) -> Option<(usize, usize)> {
+    let (_, after_line) = message.split_once("Line: ")?;
+    let (line_str, after_comma) = after_line.split_once(", Column: ")?;
+    let col_str: String = after_comma
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    let line = line_str.trim().parse::<usize>().ok()?;
+    let column = col_str.parse::<usize>().ok()?;
+    (line >= 1 && column >= 1).then_some((line, column))
 }
 
 /// Convert typed wire values inside Rust so exact 64-bit integers never pass through JavaScript numbers.
@@ -152,10 +177,174 @@ pub fn json_parameter(text: &str) -> Result<Value> {
     Ok(value)
 }
 
-/// Run one query on a fresh engine over the input's pinned source.
+/// Run one Cypher query on a fresh engine over the input's pinned source.
 pub async fn execute(input: QueryInput) -> Result<QueryResult> {
     let engine = engine(&input.source).await?;
     run(input, &engine).await
+}
+
+/// Run one SQL query on a fresh engine over the input's pinned source.
+pub async fn execute_sql(input: QueryInput) -> Result<QueryResult> {
+    let engine = Arc::new(engine(&input.source).await?);
+    run_sql(input, &engine).await
+}
+
+struct CollectedRows {
+    rows: Vec<BTreeMap<String, Value>>,
+    truncated: bool,
+    bytes: usize,
+    node_ids: HashSet<String>,
+    edge_ids: HashSet<String>,
+    found: HashMap<String, Entity>,
+}
+
+impl CollectedRows {
+    fn new() -> Self {
+        Self {
+            rows: vec![],
+            truncated: false,
+            bytes: 0,
+            node_ids: HashSet::new(),
+            edge_ids: HashSet::new(),
+            found: HashMap::new(),
+        }
+    }
+
+    fn push_batch(
+        &mut self,
+        batch: &arrow::record_batch::RecordBatch,
+        schema: &arrow::datatypes::Schema,
+        source: &Source,
+    ) -> Result<bool> {
+        for mut row in values::rows(batch) {
+            let size = serde_json::to_vec(&row)?.len();
+            if self.rows.len() >= 5000 || self.bytes + size > RESULT_BYTES / 2 {
+                self.truncated = true;
+                return Ok(true);
+            }
+            for f in schema.fields() {
+                collect_entities(
+                    f.data_type(),
+                    row.get(f.name()).unwrap_or(&Value::Null),
+                    source,
+                    &mut self.node_ids,
+                    &mut self.edge_ids,
+                    &mut self.found,
+                );
+            }
+            self.bytes += size;
+            for field in schema.fields() {
+                if let Some(value) = row.get_mut(field.name()) {
+                    *value = public_value(field.data_type(), value);
+                }
+            }
+            self.rows.push(row);
+        }
+        Ok(false)
+    }
+}
+
+async fn finish_result(
+    input: QueryInput,
+    engine: &CypherEngine,
+    schema: &arrow::datatypes::Schema,
+    started: Instant,
+    mut collected: CollectedRows,
+) -> Result<QueryResult> {
+    let mut graph = Graph::default();
+    lookup(
+        engine,
+        &input.source,
+        &collected.edge_ids,
+        false,
+        &mut collected.found,
+    )
+    .await?;
+    for e in collected.edge_ids.iter().collect::<BTreeSet<_>>() {
+        if let Some(e) = collected.found.get(e) {
+            if graph.edges.len() >= input.node_limit * 2 {
+                graph.truncated = true;
+                break;
+            }
+            collected.node_ids.insert(e.source.clone().unwrap());
+            collected.node_ids.insert(e.target.clone().unwrap());
+            graph.edges.push(e.clone());
+        }
+    }
+    lookup(
+        engine,
+        &input.source,
+        &collected.node_ids,
+        true,
+        &mut collected.found,
+    )
+    .await?;
+    for n in collected.node_ids.iter().collect::<BTreeSet<_>>() {
+        if let Some(n) = collected.found.get(n) {
+            if graph.nodes.len() >= input.node_limit {
+                graph.truncated = true;
+                break;
+            }
+            graph.nodes.push(n.clone());
+        }
+    }
+    let visible: HashSet<_> = graph.nodes.iter().map(|n| n.id.clone()).collect();
+    let edge_count = graph.edges.len();
+    graph.edges.retain(|e| {
+        visible.contains(e.source.as_ref().unwrap()) && visible.contains(e.target.as_ref().unwrap())
+    });
+    graph.truncated |= edge_count != graph.edges.len();
+    let total_rows = collected.rows.len();
+    let result = QueryResult {
+        request_id: input.request_id,
+        fields: schema
+            .fields()
+            .iter()
+            .map(|f| {
+                let mut field = values::field(f);
+                if let Some(kind) = graph_value_kind(f.data_type()) {
+                    field.data_type = kind.into();
+                    field.children.clear();
+                }
+                field
+            })
+            .collect(),
+        rows: collected.rows,
+        graph,
+        truncated: collected.truncated,
+        elapsed_ms: started.elapsed().as_millis(),
+        total_rows,
+    };
+    ensure!(
+        serde_json::to_vec(&result)?.len() <= RESULT_BYTES,
+        "Result properties exceed the 10 MiB response budget; return fewer columns or rows"
+    );
+    Ok(result)
+}
+
+/// Run a read-only SQL query (including `GRAPH_TABLE` clauses) against the shared engine snapshot.
+pub async fn run_sql(input: QueryInput, engine: &Arc<CypherEngine>) -> Result<QueryResult> {
+    ensure!(
+        (1..=5000).contains(&input.node_limit),
+        "Graph node limit must be between 1 and 5000"
+    );
+    ensure!(input.query.len() <= 16_384, "Query text exceeds 16 KiB");
+    let started = Instant::now();
+    let params = typed_parameters(&input.parameters)?;
+    let sql = SqlEngine::from_engine(engine.clone());
+    // shortcut: no streaming SQL in lance-csr yet (lance-csr#310), so an appended LIMIT caps memory;
+    // switch to the stream like `run` once it ships. A subquery wrapper would drop the query's ORDER BY.
+    let statement = input.query.trim_end().trim_end_matches(';');
+    let capped = format!("{statement}\nLIMIT {}", input.node_limit);
+    let batch = match sql.execute(&capped, params.clone()).await {
+        // A second LIMIT or a real mistake: rerun as written so errors point at the user's own text.
+        Err(lance_csr::GraphError::PlanError { .. }) => sql.execute(&input.query, params).await?,
+        other => other?,
+    };
+    let schema = batch.schema();
+    let mut collected = CollectedRows::new();
+    collected.push_batch(&batch, schema.as_ref(), &input.source)?;
+    finish_result(input, engine, schema.as_ref(), started, collected).await
 }
 
 /// Parse the complete statement before executing the engine's read-only language.
@@ -179,36 +368,10 @@ pub async fn run(input: QueryInput, engine: &CypherEngine) -> Result<QueryResult
         .execute_stream(&input.query, typed_parameters(&input.parameters)?)
         .await?;
     let schema = stream.schema();
-    let mut rows = vec![];
-    let mut truncated = false;
-    let mut bytes = 0;
-    let mut node_ids = HashSet::new();
-    let mut edge_ids = HashSet::new();
-    let mut found = HashMap::new();
-    'batches: while let Some(batch) = stream.try_next().await? {
-        for mut row in values::rows(&batch) {
-            let size = serde_json::to_vec(&row)?.len();
-            if rows.len() >= 5000 || bytes + size > RESULT_BYTES / 2 {
-                truncated = true;
-                break 'batches;
-            }
-            for f in schema.fields() {
-                collect_entities(
-                    f.data_type(),
-                    row.get(f.name()).unwrap_or(&Value::Null),
-                    &input.source,
-                    &mut node_ids,
-                    &mut edge_ids,
-                    &mut found,
-                );
-            }
-            bytes += size;
-            for field in schema.fields() {
-                if let Some(value) = row.get_mut(field.name()) {
-                    *value = public_value(field.data_type(), value);
-                }
-            }
-            rows.push(row);
+    let mut collected = CollectedRows::new();
+    while let Some(batch) = stream.try_next().await? {
+        if collected.push_batch(&batch, schema.as_ref(), &input.source)? {
+            break;
         }
     }
     // Provenance comes from parsed bindings, including WITH aliases, not column-name guesses.
@@ -234,22 +397,22 @@ pub async fn run(input: QueryInput, engine: &CypherEngine) -> Result<QueryResult
                             .iter()
                             .find(|e| e.label == binding.label)
                             .unwrap();
-                        for row in &rows {
+                        for row in &collected.rows {
                             let props = unprefixed(row.clone(), &format!("{name}__"));
                             if let Some(value) = edge_entity(&input.source, e, &props) {
-                                edge_ids.insert(value.id);
+                                collected.edge_ids.insert(value.id);
                             }
                         }
                         continue;
                     };
                     let column = format!("{name}{separator}{}", key_column.to_lowercase());
-                    for row in &rows {
+                    for row in &collected.rows {
                         if let Some(key) = row.get(&column).filter(|key| !key.is_null()) {
                             let id = entity_id(&input.source.source_id, &binding.label, key);
                             if binding.node {
-                                node_ids.insert(id);
+                                collected.node_ids.insert(id);
                             } else {
-                                edge_ids.insert(id);
+                                collected.edge_ids.insert(id);
                             }
                         }
                     }
@@ -257,61 +420,7 @@ pub async fn run(input: QueryInput, engine: &CypherEngine) -> Result<QueryResult
             }
         }
     }
-    let mut graph = Graph::default();
-    lookup(engine, &input.source, &edge_ids, false, &mut found).await?;
-    for e in edge_ids.iter().collect::<BTreeSet<_>>() {
-        if let Some(e) = found.get(e) {
-            if graph.edges.len() >= input.node_limit * 2 {
-                graph.truncated = true;
-                break;
-            }
-            node_ids.insert(e.source.clone().unwrap());
-            node_ids.insert(e.target.clone().unwrap());
-            graph.edges.push(e.clone());
-        }
-    }
-    lookup(engine, &input.source, &node_ids, true, &mut found).await?;
-    for n in node_ids.iter().collect::<BTreeSet<_>>() {
-        if let Some(n) = found.get(n) {
-            if graph.nodes.len() >= input.node_limit {
-                graph.truncated = true;
-                break;
-            }
-            graph.nodes.push(n.clone());
-        }
-    }
-    let visible: HashSet<_> = graph.nodes.iter().map(|n| n.id.clone()).collect();
-    let edge_count = graph.edges.len();
-    graph.edges.retain(|e| {
-        visible.contains(e.source.as_ref().unwrap()) && visible.contains(e.target.as_ref().unwrap())
-    });
-    graph.truncated |= edge_count != graph.edges.len();
-    let total_rows = rows.len();
-    let result = QueryResult {
-        request_id: input.request_id,
-        fields: schema
-            .fields()
-            .iter()
-            .map(|f| {
-                let mut field = values::field(f);
-                if let Some(kind) = graph_value_kind(f.data_type()) {
-                    field.data_type = kind.into();
-                    field.children.clear();
-                }
-                field
-            })
-            .collect(),
-        rows,
-        graph,
-        truncated,
-        elapsed_ms: started.elapsed().as_millis(),
-        total_rows,
-    };
-    ensure!(
-        serde_json::to_vec(&result)?.len() <= RESULT_BYTES,
-        "Result properties exceed the 10 MiB response budget; return fewer columns or rows"
-    );
-    Ok(result)
+    finish_result(input, engine, schema.as_ref(), started, collected).await
 }
 
 fn graph_value_kind(kind: &DataType) -> Option<&str> {
@@ -716,6 +825,11 @@ pub async fn data_findings_skipping(
 ///
 /// CSR adjacencies stay in memory so browsing never changes the source dataset.
 pub async fn engine(source: &Source) -> Result<CypherEngine> {
+    engine_with_csr(source, true).await
+}
+
+/// Build an engine over `source` with explicit CSR toggle, registering both graph labels and raw table names.
+pub async fn engine_with_csr(source: &Source, use_csr: bool) -> Result<CypherEngine> {
     let mapping = source.mapping.as_ref().context("Graph mapping missing")?;
     let snapshot = GraphSnapshot {
         mapping: Some(mapping.clone()),
@@ -729,9 +843,27 @@ pub async fn engine(source: &Source) -> Result<CypherEngine> {
             })
             .collect(),
     };
-    let (config, sources) = snapshot.open(&HashMap::new()).await?;
+    let (config, mut sources) = snapshot.open(&HashMap::new()).await?;
+    // Register each raw table name as well (without shadowing mapped labels) so SQL can query
+    // either the Lance table name (`people`) or the mapped graph label (`person`).
+    let mut by_uri = HashMap::new();
+    for src in sources.values() {
+        if let EngineSource::Lance { uri, .. } = src {
+            by_uri.entry(uri.clone()).or_insert_with(|| src.clone());
+        }
+    }
+    for table in &source.tables {
+        let key = table.name.to_lowercase();
+        if let std::collections::hash_map::Entry::Vacant(slot) = sources.entry(key) {
+            let entry = match by_uri.get(&table.path) {
+                Some(existing) => existing.clone(),
+                None => pinned(table).await?,
+            };
+            slot.insert(entry);
+        }
+    }
     let options = EngineOptions {
-        use_csr: true,
+        use_csr,
         // Browsing stays read-only: never load or write stored CSR files.
         persist_csr: PersistCsr::Off,
         ..Default::default()
