@@ -12,6 +12,11 @@ Each file name includes the version, so you can tell which build you have, for e
 | Ubuntu 22.04 or later, or a compatible Debian-based Linux, x64 | `DataProbe-<version>-linux-x64.deb` | Run `sudo apt install ./DataProbe-<version>-linux-x64.deb` in the folder you downloaded it to. |
 | Other Linux distributions, x64 | `DataProbe-<version>-linux-x64.AppImage` | Run `chmod +x ./DataProbe-<version>-linux-x64.AppImage`, then open the file. Some distributions need FUSE 2 installed first. |
 
+!!! warning "Mac users: macOS blocks DataProbe the first time you open it"
+    DataProbe isn't notarized by Apple yet, so the first launch shows **"DataProbe" Not Opened**. This is
+    expected. Click **Done**, not **Move to Trash**, then allow it once in **System Settings** →
+    **Privacy & Security** → **Open Anyway**. See [macOS](#macos) below for each step.
+
 You don't need Docker, Python, Rust or Node to run DataProbe.
 
 ## Open DataProbe the first time
@@ -20,21 +25,27 @@ The macOS and Windows installers aren't signed by a verified publisher yet. The 
 DataProbe, your system warns you about it. Approve DataProbe once, as below. Don't turn off Gatekeeper or
 SmartScreen for your whole system to do this.
 
-<!-- TODO before v0.1.0: replace both procedures with the exact dialog text and button names seen when
-installing the v0.1.0-rc.1 downloads from a browser. -->
-
 ### macOS
 
-1. Open **DataProbe** from **Applications**. macOS says it can't verify the app. Click **Done**.
-2. Open **System Settings** → **Privacy & Security**, scroll to **Security**, and click **Open Anyway** next to
-   the message about DataProbe.
-3. Confirm with **Open Anyway** and your password. Later launches open normally.
+1. Open **DataProbe** from **Applications**. macOS shows **"DataProbe" Not Opened**: *Apple could not
+   verify "DataProbe" is free of malware that may harm your Mac or compromise your privacy.* Click **Done**.
+   Don't click **Move to Trash**.
+2. Open **System Settings** → **Privacy & Security** and scroll down to **Security**. Next to
+   *"DataProbe" was blocked to protect your Mac*, click **Open Anyway**.
+3. In the dialog that follows, click **Open Anyway** again, then enter your password or use Touch ID.
+   Later launches open normally.
+
+The **Open Anyway** button appears only for about an hour after step 1. If you don't see it, open
+DataProbe again and repeat.
 
 ### Windows
 
-1. Run the installer. If Microsoft Defender SmartScreen shows **Windows protected your PC**, click
+1. Your browser may warn that the installer *isn't commonly downloaded*. In Microsoft Edge, click **…** →
+   **Keep**, then **Show more** → **Keep anyway**. Other browsers have a similar **Keep** option.
+2. Run the installer. Microsoft Defender SmartScreen shows **Windows protected your PC**. Click
    **More info**.
-2. Check that the app name is the installer you downloaded, then click **Run anyway**.
+3. Check that **App** shows `DataProbe-<version>-windows-x64-setup.exe` and **Publisher** shows
+   *Unknown publisher*, then click **Run anyway**.
 
 ### Linux
 

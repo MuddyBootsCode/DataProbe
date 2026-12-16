@@ -216,7 +216,7 @@ def render(records, artifact_urls, release_url=None):
     return '\n'.join(lines)
 
 
-def release_notes(records, repo):
+def release_notes(records):
     """Public notes for the GitHub Release page; absolute links, since they render outside the repository."""
     first = records[0]
     lines = [f"DataProbe {first['version']} desktop installers, built from `{first['commit']}`.", '',
@@ -226,7 +226,7 @@ def release_notes(records, repo):
     lines += ['', 'Compare your download with its line in `SHA256SUMS.txt`. Checksums detect changed downloads; they do not verify the publisher.', '',
               'The installers are not publisher-signed yet: macOS builds are ad-hoc signed and not notarized, and Windows installers are unsigned. '
               'The installation guide explains how to open DataProbe the first time.', '',
-              f'[Installation guide](https://github.com/{repo}/blob/main/docs/install-dataprobe.md)', '']
+              '[Installation guide](https://dataprobe.hdclabs.ai/install-dataprobe/)', '']
     return '\n'.join(lines)
 
 
@@ -244,7 +244,7 @@ def summarize(directory, publish=False):
         assert all(r['mode']=='release' for r in records)
         notes = ROOT/'.runtime/desktop-release-notes.md'
         notes.parent.mkdir(exist_ok=True)
-        notes.write_text(release_notes(records, repo))
+        notes.write_text(release_notes(records))
         # Published releases are immutable; a maintainer must resolve an existing tag/draft.
         existing = subprocess.run(['gh','release','view',tag,'--repo',repo],capture_output=True)
         assert existing.returncode != 0, 'Release already exists; do not overwrite installer assets'
