@@ -40,10 +40,10 @@ class ReleaseTests(unittest.TestCase):
     def test_release_notes_are_public(self):
         records=[{'target':t,'platform':label,'commit':'a'*40,'version':'0.1.0',
                   'files':[{'name':asset_name('DataProbe','0.1.0',t,'.dmg')}]} for t,(label,*_) in TARGETS.items()]
-        notes=release_notes(records,'hyperdimensionalcomputingai/example')
+        notes=release_notes(records)
         self.assertIn('DataProbe-0.1.0-macos-arm64.dmg',notes)
         self.assertNotIn('internal',notes.lower())
-        self.assertIn('https://github.com/hyperdimensionalcomputingai/example/blob/main/docs/install-dataprobe.md',notes)
+        self.assertIn('https://dataprobe.hdclabs.ai/install-dataprobe/',notes)
 
 
 if __name__=='__main__': unittest.main()
