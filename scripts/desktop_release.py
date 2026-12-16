@@ -18,13 +18,12 @@ import tomllib
 
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG = ROOT / 'apps/desktop/src-tauri/tauri.conf.json'
+# Target -> (platform label, Tauri bundles, installer file-name platform).
 TARGETS = {
-    'aarch64-apple-darwin': ('macOS Apple Silicon', 'dmg'),
-    'x86_64-pc-windows-msvc': ('Windows x64', 'nsis'),
-    'x86_64-unknown-linux-gnu': ('Linux x64', 'appimage,deb'),
+    'aarch64-apple-darwin': ('macOS Apple Silicon', 'dmg', 'macos-arm64'),
+    'x86_64-pc-windows-msvc': ('Windows x64', 'nsis', 'windows-x64'),
+    'x86_64-unknown-linux-gnu': ('Linux x64', 'appimage,deb', 'linux-x64'),
 }
-START = '<!-- desktop-build:start -->'
-END = '<!-- desktop-build:end -->'
 
 
 def run(args, **options):
@@ -44,7 +43,6 @@ def metadata():
     assert next(p['version'] for p in rust_lock['package'] if p['name']==cargo['name']) == version, 'Desktop Cargo lock version differs'
     assert re.fullmatch(r'\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?', version), 'Use a SemVer desktop version'
     assert config['version'] == cargo['version'] == lock['version'] == lock['packages']['']['version'] == version, 'Desktop versions differ; update npm, npm lock, desktop Cargo and Tauri together'
-    assert START in (ROOT/'README.md').read_text() and END in (ROOT/'README.md').read_text(), 'README is missing generated build markers'
     for icon in config['bundle']['icon']:
         assert (CONFIG.parent/icon).is_file(), f'Missing installer icon: {icon}'
     return config, cargo, version
@@ -59,6 +57,20 @@ def prepare():
         runtime.bundle()
         assert not (runtime.RUNTIME/'backend-bundle/.runtime').exists()
         assert not (runtime.RUNTIME/'backend-bundle/.env').exists()
+
+
+def asset_name(product, version, target, extension):
+    """Readable, versioned download names, such as DataProbe-0.1.0-macos-arm64.dmg."""
+    suffix = '-setup.exe' if extension == '.exe' else extension
+    return f"{product.replace(' ', '-')}-{version}-{TARGETS[target][2]}{suffix}"
+
+
+def release_tag(ref, version):
+    """Return the tag and whether it is a release candidate; it must match the app version."""
+    tag = ref.removeprefix('refs/tags/')
+    prerelease = re.fullmatch(rf'v{re.escape(version)}-rc\.\d+', tag) is not None
+    assert ref.startswith('refs/tags/') and (tag == f'v{version}' or prerelease), 'Release tag must be vX.Y.Z or vX.Y.Z-rc.N for the app version'
+    return tag, prerelease
 
 
 def output(target):
@@ -137,8 +149,7 @@ def collect(target, mode):
             found = list((output(target)/'bundle'/folder).glob('*'+extension))
             assert len(found) == 1, f'Expected one {extension} installer, found {len(found)}'
             original = found[0]
-            slug = config['productName'].lower().replace(' ', '-')
-            name = f'{slug}-{version}-{target}{extension}'
+            name = asset_name(config['productName'], version, target, extension)
             shutil.copy2(original, directory/name)
             digest = hashlib.file_digest((directory/name).open('rb'), 'sha256').hexdigest()
             files.append({'name': name, 'sha256': digest, 'bytes': (directory/name).stat().st_size})
@@ -191,7 +202,7 @@ def render(records, artifact_urls, release_url=None):
     first = records[0]
     repo = os.environ['GITHUB_REPOSITORY']
     run_url = f"https://github.com/{repo}/actions/runs/{first['runId']}"
-    lines = ['## Latest desktop build', '', '**Internal builds without verified publisher signing.**', '',
+    lines = ['## Latest desktop build', '', '**Installers without verified publisher signing.**', '',
              f"Version **{first['version']}** · source `{first['commit']}` · [GitHub build]({run_url})", '',
              '| Platform | Result | Download |', '|---|---|---|']
     for record in sorted(records, key=lambda r:r['platform']):
@@ -201,30 +212,26 @@ def render(records, artifact_urls, release_url=None):
         if record['mode'] == 'check': text = 'Compile/self-test only; no installer'
         lines.append(f"| {record['platform']} | passed | [{text}]({link}) |")
     lines += ['', 'SHA-256 checksums accompany every installer. Checksums detect changed downloads; they do not verify the publisher.', '',
-              'macOS builds use ad-hoc signing and are not notarized. Windows installers are unsigned. Organization security policy may block installation.', '',
-              '[Installation instructions](installation.md)', '']
+              'macOS builds use ad-hoc signing and are not notarized. Windows installers are unsigned. Organization security policy may block installation.', '']
     return '\n'.join(lines)
 
 
-def update_readme(readme, text):
-    """Replace only the generated build block, including on main before its first build."""
-    assert readme.count(START) == readme.count(END) <= 1, 'Invalid README build markers'
-    assert START not in readme or readme.index(START) < readme.index(END), 'Reversed README build markers'
-    block = START+'\n'+text.replace('(installation.md)','(docs/installation.md)')+'\n'+END
-    if START not in readme:
-        return readme.rstrip()+'\n\n## Desktop installers\n\n'+block+'\n'
-    return readme.split(START)[0]+block+readme.split(END)[1]
-
-
-def readme_at(ref, directory=ROOT):
-    """A new repository may not have a README on its default branch yet."""
-    git = ['git', '-C', directory]
-    exists = run([*git, 'ls-tree', '--name-only', ref, '--', 'README.md'], capture_output=True, text=True).stdout.strip()
-    return run([*git, 'show', f'{ref}:README.md'], capture_output=True, text=True).stdout if exists else ''
+def release_notes(records, repo):
+    """Public notes for the GitHub Release page; absolute links, since they render outside the repository."""
+    first = records[0]
+    lines = [f"DataProbe {first['version']} desktop installers, built from `{first['commit']}`.", '',
+             '| Platform | Download |', '|---|---|']
+    for record in sorted(records, key=lambda r:r['platform']):
+        lines.append(f"| {record['platform']} | {', '.join('`'+f['name']+'`' for f in record['files'])} |")
+    lines += ['', 'Compare your download with its line in `SHA256SUMS.txt`. Checksums detect changed downloads; they do not verify the publisher.', '',
+              'The installers are not publisher-signed yet: macOS builds are ad-hoc signed and not notarized, and Windows installers are unsigned. '
+              'The installation guide explains how to open DataProbe the first time.', '',
+              f'[Installation guide](https://github.com/{repo}/blob/main/docs/install-dataprobe.md)', '']
+    return '\n'.join(lines)
 
 
 def summarize(directory, publish=False):
-    """Aggregate verified artifacts, optionally publish a tag, and open a docs-only PR."""
+    """Aggregate verified artifacts, optionally publish them as a release, and write the run summary."""
     records = [json.loads(p.read_text()) for p in Path(directory).rglob('build.json')]
     repo = os.environ['GITHUB_REPOSITORY']
     run_id = os.environ['GITHUB_RUN_ID']
@@ -233,17 +240,17 @@ def summarize(directory, publish=False):
     text = render(records, urls)
     release_url = None
     if publish:
-        version = records[0]['version']
-        tag = f'v{version}'
-        assert os.environ.get('GITHUB_REF') == 'refs/tags/'+tag, 'Release tag must match the app version'
+        tag, prerelease = release_tag(os.environ.get('GITHUB_REF', ''), records[0]['version'])
         assert all(r['mode']=='release' for r in records)
         notes = ROOT/'.runtime/desktop-release-notes.md'
         notes.parent.mkdir(exist_ok=True)
-        notes.write_text(text)
+        notes.write_text(release_notes(records, repo))
         # Published releases are immutable; a maintainer must resolve an existing tag/draft.
         existing = subprocess.run(['gh','release','view',tag,'--repo',repo],capture_output=True)
         assert existing.returncode != 0, 'Release already exists; do not overwrite installer assets'
-        run(['gh','release','create',tag,'--repo',repo,'--verify-tag','--draft','--title',f"{records[0]['product']} {version} — unsigned internal build",'--notes-file',notes])
+        # A release candidate is a prerelease, so it never becomes the latest release.
+        run(['gh','release','create',tag,'--repo',repo,'--verify-tag','--draft',*(['--prerelease'] if prerelease else []),
+             '--title',f"{records[0]['product']} {tag.removeprefix('v')}",'--notes-file',notes])
         paths = []
         for record in records:
             for file in record['files']:
@@ -258,46 +265,6 @@ def summarize(directory, publish=False):
         run(['gh','release','edit',tag,'--repo',repo,'--draft=false'])
         release_url = f'https://github.com/{repo}/releases/tag/{tag}'
         text = render(records, urls, release_url)
-    # Start on main so an installer feature branch can never enter the documentation PR.
-    installation = (ROOT/'docs/installation.md').read_text()
-    run(['git','fetch','origin','main:refs/remotes/origin/main'])
-    source_readme = readme_at('origin/main')
-    branch = 'codex/desktop-build-docs'
-    paths = ['README.md','docs/installation.md','docs/latest-build.md','docs/latest-build.json']
-    opened = json.loads(run(['gh','pr','list','--repo',repo,'--base','main','--head',branch,'--state','open','--json','number'],capture_output=True,text=True).stdout)
-    fetched = subprocess.run(['git','fetch','origin',branch],cwd=ROOT,capture_output=True)
-    previous = run(['git','rev-parse','FETCH_HEAD'],capture_output=True,text=True).stdout.strip() if fetched.returncode == 0 else None
-    if previous and opened:
-        run(['git','switch','-C',branch,'FETCH_HEAD'])
-    else:
-        if previous:
-            prior_paths = run(['git','diff','--name-only',f'origin/main...{previous}'],capture_output=True,text=True).stdout.splitlines()
-            assert set(prior_paths) <= set(paths), 'Existing documentation branch contains application changes'
-        # A fresh base avoids add/add conflicts after a previous PR was squash-merged.
-        run(['git','switch','-C',branch,'origin/main'])
-    readme = update_readme(source_readme, text)
-    (ROOT/'README.md').write_text(readme)
-    (ROOT/'docs').mkdir(exist_ok=True)
-    (ROOT/'docs/installation.md').write_text(installation)
-    (ROOT/'docs/latest-build.md').write_text(text)
-    (ROOT/'docs/latest-build.json').write_text(json.dumps(records,indent=2)+'\n')
-    run(['git','add',*paths])
-    changed = subprocess.run(['git','diff','--cached','--quiet'],cwd=ROOT).returncode
-    if changed:
-        run(['git','-c','user.name=github-actions[bot]','-c','user.email=41898282+github-actions[bot]@users.noreply.github.com','commit','-m',f'docs: record desktop build {run_id}'])
-    changed_paths = run(['git','diff','--name-only','origin/main...HEAD'],capture_output=True,text=True).stdout.splitlines()
-    assert set(changed_paths) <= set(paths), 'Documentation PR contains application changes'
-    if changed:
-        lease = [f'--force-with-lease=refs/heads/{branch}:{previous}'] if previous and not opened else []
-        run(['git','push',*lease,'origin',f'HEAD:{branch}'])
-    body = ROOT/'.runtime/desktop-docs-pr.md'
-    body.parent.mkdir(exist_ok=True)
-    body.write_text(f"Update installer downloads and build records for source `{records[0]['commit']}`.\n\nAll native desktop checks passed in [GitHub build](https://github.com/{repo}/actions/runs/{run_id}). These are internal builds without verified publisher signing.\n\nOnly README and documentation files change. Application code is excluded. This PR is not merged automatically.\n")
-    title = f'docs: update desktop build ({records[0]["version"]})'
-    if opened:
-        run(['gh','pr','edit',str(opened[0]['number']),'--repo',repo,'--title',title,'--body-file',body])
-    else:
-        run(['gh','pr','create','--repo',repo,'--base','main','--head',branch,'--title',title,'--body-file',body])
     summary = os.environ.get('GITHUB_STEP_SUMMARY')
     if summary:
         with Path(summary).open('a') as stream: stream.write(text)

@@ -5,7 +5,7 @@ on:
   push:
     tags: ['v*']
   schedule:
-    # Mondays 03:00 UTC: builds unsigned installers and opens (or updates) the build docs PR, never merged automatically.
+    # Mondays 03:00 UTC: builds and self-tests installers as workflow artifacts; publishes nothing.
     - cron: '0 3 * * 1'
   workflow_dispatch:
     inputs:
@@ -117,9 +117,11 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 30
-  document-and-publish:
+  summarize-and-publish:
+    # Without this, the skipped `changes` job (it only runs on schedule) skips this job on tags too.
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     concurrency:
-      group: desktop-build-records
+      group: desktop-release
       cancel-in-progress: false
     needs: build
     runs-on: ubuntu-24.04
@@ -127,7 +129,6 @@ jobs:
     permissions:
       contents: write
       actions: read
-      pull-requests: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -139,7 +140,7 @@ jobs:
         with:
           pattern: desktop-*
           path: .runtime/downloaded-desktop
-      - name: Update build README/docs and publish complete version tags
+      - name: Summarize the build and publish tag releases
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash

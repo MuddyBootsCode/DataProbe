@@ -1,17 +1,17 @@
 # Desktop installation and GitHub builds
 
 Installable desktop builds are produced by **Desktop Installers** in this repository's
-GitHub Actions. The [latest build record](../README.md#desktop-installers) links to
-its per-platform downloads.
+GitHub Actions. Released installers are on the
+[latest release](https://github.com/hyperdimensionalcomputingai/DataProbe/releases/latest).
 
 ## Download and install
 
 | System | Download | Installation |
 |---|---|---|
-| macOS 11+ Apple Silicon | `aarch64-apple-darwin.dmg` | Open the DMG and drag DataProbe into Applications. |
-| Windows 10/11 x64 | `x86_64-pc-windows-msvc.exe` | Run the NSIS installer for the current user. It installs WebView2 if needed. |
-| Linux x64 | `x86_64-unknown-linux-gnu.deb` | On Ubuntu 22.04+ / compatible Debian systems, use `sudo apt install ./<download>.deb`. |
-| Linux x64 | `x86_64-unknown-linux-gnu.AppImage` | Mark executable with `chmod +x <download>.AppImage`, then run it. FUSE 2 may be required; `--appimage-extract-and-run` is an alternative. |
+| macOS 11+ Apple Silicon | `DataProbe-<version>-macos-arm64.dmg` | Open the DMG and drag DataProbe into Applications. |
+| Windows 10/11 x64 | `DataProbe-<version>-windows-x64-setup.exe` | Run the NSIS installer for the current user. It installs WebView2 if needed. |
+| Linux x64 | `DataProbe-<version>-linux-x64.deb` | On Ubuntu 22.04+ / compatible Debian systems, use `sudo apt install ./<download>.deb`. |
+| Linux x64 | `DataProbe-<version>-linux-x64.AppImage` | Mark executable with `chmod +x <download>.AppImage`, then run it. FUSE 2 may be required; `--appimage-extract-and-run` is an alternative. |
 
 Download the ZIP for your target from a successful Actions run and extract it, or
 use the matching asset from a versioned GitHub Release. These repositories are
@@ -87,40 +87,28 @@ per native target and reuses dependency caches for later builds.
   **Docs**) based on which files changed.
 - Pull requests never build the desktop app. Run the **Desktop Installers**
   workflow by hand with `mode=check` to compile and self-test it on every platform.
-- A weekly run (Mondays 03:00 UTC), when `main` changed outside the generated build
-  docs in the last week, and manual `mode=dry_run` produce verified internal
-  installer artifacts without publishing a release.
+- A weekly run (Mondays 03:00 UTC), when `main` changed outside the docs and README
+  in the last week, and manual `mode=dry_run` build and verify installers without
+  publishing a release. They catch packaging failures between releases.
 - A `vX.Y.Z` tag matching the npm, npm lock, desktop Cargo and Tauri versions builds
-  all installers, verifies them, then publishes a clearly labeled internal release.
+  all installers, verifies them, then publishes the release. A `vX.Y.Z-rc.N` tag
+  publishes a prerelease instead, which never becomes the latest release.
 - Manual `mode=release` must also run on that matching tag. Existing release assets
-  are never overwritten. A failed platform prevents publication and the latest-build
-  documentation update.
+  are never overwritten. A failed platform prevents publication.
 
-Every successful non-PR build regenerates **README.md**, **docs/installation.md**,
-**docs/latest-build.md** and **docs/latest-build.json** on **codex/desktop-build-docs**.
-It opens or updates one documentation-only PR against `main`, with source commit,
-version, architecture, GitHub run, artifact links and signing status. The branch starts
-from `main`; a path allowlist rejects application-code changes. The PR is never
-approved or merged automatically. Latest downloads are visible on that branch while
-review is pending. Human README text outside the generated build block is preserved.
-After a PR closes, its bot branch restarts from current `main`; an explicit lease
-prevents overwriting concurrent changes. Source branches are not rewritten.
+Every successful build writes a summary with its downloads to the workflow run. Weekly
+and manual dry runs keep their installers as workflow artifacts for 30 days; tag builds
+publish them as a GitHub Release with `SHA256SUMS.txt` and `build-info.json`. No build
+commits to `main` or opens a pull request.
 
-The collector uses only GitHub's temporary token with `contents: write`,
-`actions: read` and `pull-requests: write`. Enable the repository's **Allow GitHub
-Actions to create and approve pull requests** setting to permit PR creation; this
-workflow never approves reviews. An organization policy can prohibit this setting;
-an organization owner must allow it first. With creation disabled, the workflow can
-still update an existing PR seeded by an authorized maintainer, but cannot open its
-replacement after closure. No publisher credentials or separate PAT are needed.
-The repositories maintain their PRs independently; no synchronized release or shared
-build package is required.
+The publish job uses only GitHub's temporary token with `contents: write` and
+`actions: read`. No publisher credentials or separate PAT are needed.
 
 To release: update `package.json`, both root version entries in `package-lock.json`,
 `apps/desktop/src-tauri/Cargo.toml`, its Cargo lock entry and `tauri.conf.json` together;
 update affected usage documentation in the same change; run the release checks;
-commit, then push a matching tag from the reviewed revision. CI generates the
-per-build download documentation. Official publisher signing can be added later;
+commit, then push a matching tag from the reviewed revision. CI publishes the
+release and its notes. Official publisher signing can be added later;
 these workflows never describe ad-hoc signing or checksums as publisher verification.
 
 Release tooling needs Python 3.12+, Node 22+, Rust 1.95 and the Tauri native

@@ -22,14 +22,6 @@ Read the [usage guide](USAGE.md) for sources, mappings, projects, Cypher and Que
 
 Download the installer for your computer from the [latest release](https://github.com/hyperdimensionalcomputingai/DataProbe/releases/latest), then follow the [installation guide](docs/install-dataprobe.md). File names include the version, such as `DataProbe-0.1.0-macos-arm64.dmg`.
 
-<!-- desktop-build:start -->
-Native GitHub builds produce Apple Silicon DMGs, Windows x64 NSIS installers,
-and Linux x64 AppImage/DEB packages. These are internal builds without verified
-publisher signing. Successful builds open or update a documentation-only PR from
-`codex/desktop-build-docs`; it is never merged automatically. Download checksums
-accompany every installer.
-<!-- desktop-build:end -->
-
 The interface and desktop icon use the [HDC Labs website/blog palette](https://hyperdimensionalcomputing.ai/blog/):
 near-black `#0A0A0D`, warm white `#F1F0EC`, paper `#FAF9F6`, copper `#CD6F3E`
 and peach `#F2B088`. Light-mode accent text uses deeper copper `#A45128` for contrast.
@@ -187,7 +179,7 @@ Nodes, relationships, named paths and relationship lists retain their graph iden
 - One active query per host session; queries have no time limit, and Cancel stops the query. Queries run in the host on the open graph's engine, which is built once in the background when the graph opens and keeps its in-memory CSR, so only a query sent before it is ready waits for it. An engine panic fails only that query, but there is **no per-query memory limit**: a runaway query uses the host's memory. Rich paths can materialize their bounded source inventory, and blocking operators can use additional memory.
 - Multiple `UNWIND` clauses are rejected because the pinned upstream engine can panic on that shape. Other engine-supported read-only Cypher semantics apply; unsupported queries produce visible errors.
 - All 1,422 Font Awesome Free Solid icons are bundled locally, with search and progressive catalog browsing. Palette/custom colors, node radius (5–24), icon and display property save per node type. Concurrent workspace writes use revision checks and file locking; a conflicting edit asks you to reopen the source and retry. Run `npm run sync:icons` after updating Font Awesome; tests keep the backend allowlist aligned with the installed catalog.
-- This is a local single-user internal release. Native installer results are tracked in the [latest build record](https://github.com/hyperdimensionalcomputingai/DataProbe/blob/main/docs/latest-build.md). Interactive Windows/Linux desktop behavior, remote multi-user hosting, hard memory quotas, large-scale capacity and pixel parity across OS webviews remain unqualified. Publisher signing and notarization are deferred.
+- This is a local single-user release. Installers are published on [GitHub Releases](https://github.com/hyperdimensionalcomputingai/DataProbe/releases). Interactive Windows/Linux desktop behavior, remote multi-user hosting, hard memory quotas, large-scale capacity and pixel parity across OS webviews remain unqualified. Publisher signing and notarization are deferred.
 
 The browser service binds only to loopback, validates host/origin and uses an in-memory session credential. Both adapters restrict opening to the configured source root, including canonical symlink containment. The native adapter uses Tauri commands and an explicit folder dialog; no HTTP server is required for desktop operation.
 
