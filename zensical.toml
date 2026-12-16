@@ -16,7 +16,6 @@ uv.lock
 .venv/
 overrides/
 embedding-viewer.md
-evidence/
 installation.md
 lance-csr-0.8.0-review.md
 schema-viewer-design.md

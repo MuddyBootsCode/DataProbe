@@ -30,7 +30,7 @@ No upstream repository, user dataset, running service or installed application w
 
 | Path | Finding before this change | Result |
 | --- | --- | --- |
-| `crates/explorer-core/Cargo.toml`, `Cargo.lock` | Semver dependency on 0.7.1 | Exact registry pin at 0.8.0; removed catalog crate |
+| `crates/dataprobe-core/Cargo.toml`, `Cargo.lock` | Semver dependency on 0.7.1 | Exact registry pin at 0.8.0; removed catalog crate |
 | `model.rs`, `source::validate_mapping` | App-owned mapping structs and duplicated structural checks | Re-export shared mapping types; use `GraphMapping::validate`, retaining metadata field/endpoint checks |
 | `source::open_with_workspace` | Direct dataset discovery opens | Public `open_lance_dataset`; live row counts still respect deletions |
 | `inspection::inspect` | Direct opens followed by version checkout | Public `open_lance_dataset` with version supplied before opening; source containment checks remain |
@@ -47,7 +47,7 @@ Added a real-Lance regression covering a key containing a quote, bounded seed of
 
 Passed on Rust 1.95.0 through the configured mbx Cargo shim (matching Probe CI):
 
-- `cargo +1.95.0 test --locked -p explorer-core -p explorer-server`: 12 unit tests and 16 integration tests passed.
+- `cargo +1.95.0 test --locked -p dataprobe-core -p dataprobe-server`: 12 unit tests and 16 integration tests passed.
 - `npm test`: 61 tests passed.
 - `npm run build`: TypeScript and Vite production build passed (bundle-size warning).
 - `cargo +1.95.0 fmt --all --check` and `git diff --check`: passed.

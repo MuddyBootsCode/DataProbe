@@ -152,8 +152,7 @@ remain separate from read-only source schemas; no persistent CSR index is create
 ### Recorded validation
 
 These are historical checks on macOS Apple Silicon and Chrome, not fresh
-qualification of every subsequent revision. The original machine-readable
-records, fixture provenance and screenshots remain under `docs/evidence/` and
+qualification of every subsequent revision. Fixture provenance remains in
 [`fixtures/manifest.json`](../fixtures/manifest.json).
 
 - **October 28:** initial UI/core checks grew from six frontend/three Lance
@@ -184,23 +183,22 @@ records, fixture provenance and screenshots remain under `docs/evidence/` and
 - **October 31 workbench:** 31 frontend, six core unit and eleven Lance integration
   tests, real HTTP smoke, cross-app readiness/publication guards and the native
   self-test passed. Query tabs and local output definitions survived reopening.
-  [Clean-source evidence](evidence/workbench-clean-checkout.json) records the
+  Clean-source evidence recorded the
   exact `bd7b1ae` archive, locked npm installation and build; it excludes the
   workstation's then-uncommitted navigation edits. System PDF output was not
   qualified.
 - **November 1 interaction revision, `7dff389`:** 42 frontend, seven core unit and
   thirteen Lance integration tests, HTTP smoke with unchanged source checksums,
-  clean-archive npm/build checks and the native self-test passed. See
-  [interaction evidence](evidence/graph-interaction-qualification.json).
+  clean-archive npm/build checks and the native self-test passed.
   Expanded-group drag follow-ups passed 44 frontend tests and native repeated
-  drag/pin-release checks; see the [released-group view](evidence/group-drag-after.png).
+  drag/pin-release checks.
 - **November 1 parameter experiment:** the unchanged TestQuery and eight seeded
   queries exercised bound text, exact JSON IDs/maps, nulls, booleans and pagination.
-  [Parameter evidence](evidence/query-parameter-qualification.json) records the
+  The parameter evidence recorded the
   historical local engine override and platform limits. It is not an instruction
   to restore that override in a normal build.
 
-The [October 31 installer attempt](https://github.com/hyperdimensionalcomputingai/DataProbe/actions/runs/41249163370)
+The October 31 installer attempt
 failed before build steps because of GitHub billing/spending restrictions. That is
 historical evidence, not a current account-status check or installer success.
 Physical Windows/Linux and Intel macOS interaction, broad capacity, hard memory
