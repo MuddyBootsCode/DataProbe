@@ -3,44 +3,10 @@
 This guide walks you from launching DataProbe to opening the built-in demo or mapping your own directory of
 [Lance](https://lance.org/) tables.
 
-## Launch DataProbe
+## Install and launch DataProbe
 
-You can run DataProbe as a native desktop app or in your browser backed by the local Rust host. Both share the
-same interface and workspace configuration.
-
-=== "From a source checkout (browser)"
-
-    From the repository root, start the local web host and open DataProbe at `http://127.0.0.1:3917`:
-
-    ```bash
-    just start web
-    ```
-
-    Stop it later without removing your data or saved preferences:
-
-    ```bash
-    just stop
-    ```
-
-=== "From a source checkout (desktop)"
-
-    Start the Tauri desktop app from the repository root:
-
-    ```bash
-    just start
-    ```
-
-=== "Installed desktop app"
-
-    Download the installer for your platform from GitHub Releases or Actions (macOS Apple Silicon `.dmg`,
-    Windows x64 `.exe`, or Linux x64 `.deb` / `.AppImage`) and open **DataProbe**.
-
-    No Docker, Python, Rust, or Node runtime is required for the installed desktop app.
-
-!!! note "First startup from source"
-
-    The first run from a checkout compiles the Rust backend and generates the local synthetic Lance demos under
-    `.runtime/data/`. Subsequent startups reuse the build and preserve your workspace settings.
+Download and install DataProbe with the [installation guide](install-dataprobe.md), then open **DataProbe**.
+To run it from a source checkout instead, see [Build from source](#build-from-source) below.
 
 ## Try the built-in demo
 
@@ -61,6 +27,19 @@ several saved queries so you can try every feature immediately.
     Once a dataset is open, click the dataset selector at the top of the left sidebar to open another source,
     switch between saved projects, or choose **Close dataset** to return to the start screen.
 
+## Run your first query
+
+In **Explore graph**, open the **Cypher** dock, replace the current query with the example below,
+and click **Run query**. It finds people and the vehicles they own in the demo.
+
+```cypher
+MATCH (p:Person)-[r:OWNS]->(v:Vehicle)
+RETURN p, r, v
+```
+
+The returned nodes and relationships appear on the canvas. Open the results table to inspect
+the rows, or see the [querying guide](querying.md) for more examples.
+
 ## Open your own Lance data
 
 DataProbe accepts either:
@@ -70,20 +49,8 @@ DataProbe accepts either:
 - A **single `.lance` table directory** (useful for inspecting schema, row counts, Arrow types, and embeddings
   even without a graph mapping).
 
-=== "Desktop app"
-
-    Click **Open dataset…** and pick any local folder inside your home directory.
-
-=== "Browser mode"
-
-    By default, `just start web` exposes the repository's `.runtime/data` folder. To open your own local
-    directory of Lance tables, pass `PROBE_ROOT` when starting the server:
-
-    ```bash
-    PROBE_ROOT=/absolute/path/to/your/data just start web
-    ```
-
-    Then click **Open dataset…** and select a source from the list or enter a path inside that root.
+In the desktop app, click **Open dataset…** and pick a local folder inside your home directory.
+If you are running the browser mode from source, choose a folder inside the configured data root.
 
 ## Review and validate a graph mapping
 
@@ -137,3 +104,15 @@ and relationship roles automatically:
 
     Omit `key` on a relationship entry to group parallel rows with the same `(source, target, type)` triple
     into one canvas edge while still keeping every underlying row inspectable in the **Records** pager.
+
+## Build from source
+
+See the [source prerequisites](https://github.com/hyperdimensionalcomputingai/DataProbe#startup-and-validation).
+From a source checkout, run `just start` to open the desktop app. Alternatively, run `just start web`
+to use the same interface at `http://127.0.0.1:3917` with a local Rust host. Run `just stop` to stop
+either development process without removing saved data or preferences.
+
+The first startup compiles the Rust backend and generates the local synthetic demos in
+`.runtime/data/`. Later runs reuse the build and preserve your workspace settings. To use your own
+local directory in browser mode instead of the default data root, start with
+`PROBE_ROOT=/absolute/path/to/your/data just start web`, then choose a source inside that root.

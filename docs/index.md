@@ -25,6 +25,8 @@ Node.js, so any query you build visually carries straight over to the code under
 
 ## Start exploring
 
+[Install DataProbe](install-dataprobe.md){ .md-button .md-button--primary }
+
 <div class="grid cards" markdown>
 
 -   :material-rocket-launch: **Getting started**

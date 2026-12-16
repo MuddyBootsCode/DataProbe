@@ -1,10 +1,16 @@
 # DataProbe
 
-DataProbe is a desktop app for exploring Lance datasets as graphs. It runs read-only Cypher on [lance-csr](https://lance-csr.hdclabs.ai/), the same engine you use from Python and Rust, so queries you build in DataProbe carry over to your code.
+DataProbe is an interactive desktop app for exploring high-dimensional data (embeddings or hypervectors) and connected data (graphs) over Lance datasets. For graph traversal, it runs read-only Cypher on [lance-csr](https://lance-csr.hdclabs.ai/), the same engine you use from Python and Rust, so queries you build in DataProbe carry over to your code.
 
-Run `just start` to prepare dependencies and open the Tauri app. Run `just start web` to open the same React app in Chrome at [http://127.0.0.1:3917](http://127.0.0.1:3917). Running `just start web` again rebuilds the service and restarts it if the running copy is older than the build.
+For vectors, DataProbe picks up any column that stores a fixed-size list of at least 8 floats and plots it in 3D on its first three principal components (PCA). Text embeddings and hypervectors appear as point clouds in the same app as the graph they belong to. Select a point to list its nearest neighbours by cosine similarity, and inspect its record's properties.
+
+Both views read one copy of your data, stored in Lance. There is no export into a separate graph database or vector store to keep in sync: the graph is a mapping over your existing Lance tables, and vectors are read straight from their columns. That is the design intent behind [lance-csr](https://github.com/hyperdimensionalcomputingai/lance-csr), which builds its graph index over relationship tables already stored in Lance. DataProbe never writes to your source tables.
+
+Start with the [desktop installation guide](docs/install-dataprobe.md), then [open the built-in demo and run a query](docs/getting-started.md). To run DataProbe from a source checkout instead, see [Startup and validation](#startup-and-validation).
 
 ## DataProbe and lance-csr
+
+DataProbe is designed as a natural complement to lance-csr: where lance-csr queries graphs over Lance datasets from code, DataProbe lets you explore the same single copy of your data visually, graphs and high-dimensional vectors alike.
 
 A DataProbe workspace graph mapping describes the same graph as a lance-csr `GraphConfig`: each node type is a `node_table(label, primary_key)` and each relationship is a `rel_table(type, from, to, src, dst)`. A complete, validated mapping opens directly; **Edit mapping** lets you revise ambiguous table roles and optional record keys. Mappings live in DataProbe’s workspace; descriptor JSON is an explicit import.
 
@@ -14,7 +20,7 @@ Read the [usage guide](USAGE.md) for sources, mappings, projects, Cypher and Que
 
 ## Desktop installers
 
-[Desktop builds](https://github.com/hyperdimensionalcomputingai/DataProbe/actions/workflows/desktop-build.yml) · [Latest build and downloads](https://github.com/hyperdimensionalcomputingai/DataProbe/blob/main/docs/latest-build.md) · [Installation guide](docs/installation.md)
+Download the installer for your computer from the [latest release](https://github.com/hyperdimensionalcomputingai/DataProbe/releases/latest), then follow the [installation guide](docs/install-dataprobe.md). File names include the version, such as `DataProbe-0.1.0-macos-arm64.dmg`.
 
 <!-- desktop-build:start -->
 Native GitHub builds produce Apple Silicon DMGs, Windows x64 NSIS installers,
@@ -51,7 +57,7 @@ Logs are `.runtime/web.log` and `.runtime/desktop.log`. Browsing is read-only; a
 
 The empty Explore page offers **Open dataset…** and **Explore demo**. Once a dataset is open, the first item in the left panel shows it; its menu offers **Open dataset…**, recent datasets and **Close dataset**, which returns to this page and stops DataProbe reopening it on the next load. A standalone desktop app prepares the synthetic Lance demo under the workspace directory’s `demo` folder; custom data roots are never initialized.
 
-`just start desktop --desktop-icon` builds the macOS `.app` bundle and creates a Desktop shortcut to that local build. It leaves an existing unrelated Desktop item untouched. GitHub release installers follow the [internal unsigned build policy](docs/installation.md).
+`just start desktop --desktop-icon` builds the macOS `.app` bundle and creates a Desktop shortcut to that local build. It leaves an existing unrelated Desktop item untouched. For released installers, use the [desktop installation guide](docs/install-dataprobe.md).
 For macOS, drag the downloaded app into Applications and create an alias to that
 installed app if desired. A development shortcut into `target/debug` remains tied
 to its checkout and does not follow installed release updates.
@@ -103,7 +109,7 @@ Open a single `.lance` directory for schema inspection, or a local directory who
 
 Opening a new directory brings up **Review graph**. DataProbe suggests node identities and relationship endpoints from up to 1,024 sampled rows per table; column names are hints, not requirements. Change each table's role to **Nodes**, **Relationships**, or **Exclude**, then choose the identity and endpoint columns from the controls. A relationship needs a type and two endpoints, with no separate relationship ID required. A node still needs a unique, non-null identity. Suggestions and sampled matches are not validated mappings.
 
-Select **Validate mapping** to check complete selected key and endpoint columns, then **Open graph and remember mapping**. Validation is cancellable and reports null/duplicate keys and missing references beside the affected tables, with sample offending values. DataProbe saves the accepted mapping in its own workspace directory, without writing `probe.json` or changing source tables. **Edit mapping** returns to the same controls; advanced JSON import remains available.
+Select **Open graph** to validate the selected keys and endpoint columns. If DataProbe reports warnings and offers **Open graph with warnings**, review the affected rows before choosing whether to continue with the valid connections. Fix any blocking issues before trying again. DataProbe saves an accepted mapping in its own workspace directory without writing `probe.json` or changing source tables. **Edit mapping** returns to the same controls. Advanced JSON import remains available.
 
 On reopen or **Refresh source**, DataProbe checks the directory inventory and manifest/schema fingerprints. Unchanged checks are reused; changed node keys also invalidate referencing endpoint checks. New tables do not interrupt a valid existing graph: **New tables found — Review mappings** offers suggestions for the additions. They join the graph only after acceptance. Explicit exclusions are remembered. Changed mapped data requires revalidation; missing mapped tables are reported for correction. Filesystem watching is not enabled.
 

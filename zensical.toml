@@ -27,6 +27,7 @@ extra_css = ["stylesheets/extra.css"]
 
 nav = [
   { "Home" = "index.md" },
+  { "Install DataProbe" = "install-dataprobe.md" },
   { "Getting started" = "getting-started.md" },
   { "Schema and appearance" = "schema-and-appearance.md" },
   { "Exploring the graph" = "exploring-the-graph.md" },
