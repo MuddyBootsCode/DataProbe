@@ -12,6 +12,7 @@ import {
   pointScaleForCount,
 } from "./embeddings";
 import type { Entity, Source } from "./types";
+import { escapeText } from "./local-work";
 
 const EmbeddingPlot3D = lazy(() => import("./EmbeddingPlot3D")); // three.js is large; load it only for 3D
 
@@ -323,7 +324,9 @@ export function EmbeddingView({
     graphData: graph,
     width: size.width,
     height: size.height,
-    nodeLabel: "name",
+    // The graph libraries render tooltip strings as HTML, so dataset text must be escaped.
+    nodeLabel: (n: { id?: string | number }) =>
+      escapeText((n as { name?: string }).name),
     nodeColor: colour,
     nodeVal: (n: { id?: string | number }) =>
       n.id === selected ? 12 : near.has(n.id as number) ? 4 : 1,

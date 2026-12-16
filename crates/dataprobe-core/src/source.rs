@@ -7,14 +7,17 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// Largest workspace or descriptor file DataProbe reads or writes.
+pub(crate) const METADATA_LIMIT: usize = 1_048_576;
+
 pub(crate) fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
     use std::io::Read;
     let mut bytes = vec![];
     std::fs::File::open(path)?
-        .take(1_048_577)
+        .take(METADATA_LIMIT as u64 + 1)
         .read_to_end(&mut bytes)?;
     ensure!(
-        bytes.len() <= 1_048_576,
+        bytes.len() <= METADATA_LIMIT,
         "Workspace or descriptor exceeds the 1 MiB metadata limit"
     );
     Ok(serde_json::from_slice(&bytes)?)

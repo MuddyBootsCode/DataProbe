@@ -66,7 +66,7 @@ struct PortableProject {
 }
 pub struct Service {
     pub root: PathBuf,
-    config: PathBuf,
+    pub config: PathBuf,
     session: Mutex<Option<Session>>,
     active: Mutex<HashMap<String, Arc<Notify>>>,
     /// The world basemap this host ships, if this build has one.
@@ -249,8 +249,14 @@ impl Service {
                     for entry in std::fs::read_dir(directory)? {
                         let path = entry?.path();
                         if path.extension().is_some_and(|ext| ext == "json") {
-                            let project: Project = source::read_json(&path)?;
-                            projects.push(json!(project.info));
+                            // One unreadable file must not hide every other project.
+                            match source::read_json::<Project>(&path) {
+                                Ok(project) => projects.push(json!(project.info)),
+                                Err(error) => eprintln!(
+                                    "Skipped unreadable project {}: {error:#}",
+                                    path.display()
+                                ),
+                            }
                         }
                     }
                 }
@@ -706,6 +712,8 @@ impl Service {
                         session.source.workspace = workspace;
                         session.source.project = Some(info);
                         session.source.session_id = uuid::Uuid::new_v4().to_string();
+                        // Same tables and mapping, so the built graph engine carries over.
+                        session.engine.0 = session.source.session_id.clone();
                         // Naming the current workspace does not replace its retained result.
                         Ok(json!(session.source))
                     }
@@ -1270,7 +1278,10 @@ pub async fn refresh_interaction_demo(demo: &Path, config: &Path) -> Result<()> 
             continue;
         }
         let _lock = lock_file(&path)?;
-        let mut project: Project = source::read_json(&path)?;
+        // The other host may have deleted it since the check above.
+        let Ok(mut project) = source::read_json::<Project>(&path) else {
+            continue;
+        };
         if adopt_map_columns(&mut project.workspace, &defaults) {
             write_json(&path, &project)?;
         }
@@ -1388,15 +1399,26 @@ pub(crate) fn validate_preferences(workspace: &Workspace) -> Result<()> {
 
 /// Replace complete configuration files atomically so readers never see partial JSON.
 fn write_json(path: &std::path::Path, value: &impl serde::Serialize) -> Result<()> {
+    let bytes = serde_json::to_vec(value)?;
+    // Refuse what read_json would refuse, so a save can't lock the user out of the file.
+    ensure!(
+        bytes.len() <= source::METADATA_LIMIT,
+        "This would save more than 1 MiB; remove some saved queries or styles and try again"
+    );
     let temp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
-    let mut file = std::fs::OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .open(&temp)?;
-    std::io::Write::write_all(&mut file, &serde_json::to_vec_pretty(value)?)?;
-    file.sync_all()?;
-    std::fs::rename(&temp, path)?;
-    Ok(())
+    let result = (|| -> std::io::Result<()> {
+        let mut file = std::fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&temp)?;
+        std::io::Write::write_all(&mut file, &bytes)?;
+        file.sync_all()?;
+        std::fs::rename(&temp, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    Ok(result?)
 }
 
 fn validate_settings(settings: &Settings) -> Result<()> {

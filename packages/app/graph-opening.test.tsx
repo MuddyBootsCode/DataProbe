@@ -335,3 +335,34 @@ it("returning to Embeddings clears the entity Show in graph selected", async () 
   await act(async () => embeddings().click());
   expect(inspector()).toBeNull();
 });
+
+it("lets the user's own open win over a slow reopen of the last project", async () => {
+  localStorage.setItem("probe:last-open", JSON.stringify({ project: "old" }));
+  let finishReopen: (value: Source) => void = () => {};
+  let finishOpen: (value: Source) => void = () => {};
+  const reopen = new Promise<Source>((resolve) => (finishReopen = resolve));
+  const opened = new Promise<Source>((resolve) => (finishOpen = resolve));
+  const { rpc } = transport(
+    Promise.resolve({
+      mapping: source.mapping,
+      findings: [],
+      validationId: "clean",
+    }),
+  );
+  const provider = {
+    mode: "Chrome",
+    rpc: (request: Record<string, unknown>) =>
+      request.op === "project-open"
+        ? reopen
+        : request.op === "open"
+          ? opened
+          : rpc(request),
+  } as Provider;
+  await open(provider);
+  // The silent reopen lands while the user's own open is still running.
+  await act(async () => finishReopen({ ...source, name: "Old project" }));
+  await act(async () => finishOpen(source));
+  expect(container.textContent).not.toContain("Reopened Old project");
+  expect(container.textContent).not.toContain("Opening source");
+  expect(button("Close dataset")).toBeDefined();
+});

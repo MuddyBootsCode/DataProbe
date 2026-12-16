@@ -131,18 +131,15 @@ export function checkedParameters(
     }
     result[name] = { type: spec.type, value };
   }
-  if (saved.nodeType && parameterNames(saved.query).includes("nodeKey")) {
-    if (!node || node.label !== saved.nodeType)
-      throw new Error(`Run this query from a ${saved.nodeType} node`);
-    result.nodeKey = {
-      type:
-        typeof node.key === "string" && /^-?\d+$/.test(node.key)
-          ? "integer"
-          : "string",
-      value: String(node.key),
-    };
-  }
+  // The caller binds $nodeKey from the key column's type, which only it can see.
+  if (needsNode(saved) && (!node || node.label !== saved.nodeType))
+    throw new Error(`Run this query from a ${saved.nodeType} node`);
   return result;
+}
+
+/** A node-type query that reads `$nodeKey` runs only from a node of that type. */
+export function needsNode(query: SavedQuery) {
+  return !!query.nodeType && parameterNames(query.query).includes("nodeKey");
 }
 
 /** Authoring errors stay in the editor instead of becoming a failed background save. */

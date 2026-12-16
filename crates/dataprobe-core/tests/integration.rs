@@ -1836,3 +1836,89 @@ async fn an_older_demo_workspace_gains_map_columns_when_the_demo_is_regenerated(
     assert!(opened.workspace.appearance["Person"].latitude.is_none());
     Ok(())
 }
+
+#[tokio::test]
+async fn oversized_saves_are_refused_and_bad_project_files_are_skipped() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().canonicalize()?;
+    let demo = root.join("demo");
+    let config = root.join("config");
+    fixture::generate(&demo).await?;
+    let service = Service::new(root.clone(), config.clone())?;
+    let opened = service.dispatch(json!({"op":"open","path":demo})).await?;
+    let sid = opened["sessionId"].clone();
+    let kept = service.dispatch(json!({"op":"project-create","sessionId":sid,"name":"Kept","settings":{"theme":"light","nodeLimit":2},"query":"RETURN 1","layouts":{}})).await?;
+
+    // 100 saved queries of about 16 KiB each pass validation but can't be read back over 1 MiB.
+    let saved: Vec<_> = (0..100)
+        .map(|i| json!({"id":format!("q{i}"),"name":format!("Query {i}"),"query":format!("RETURN '{}'", "x".repeat(16_000)),"parameters":{}}))
+        .collect();
+    let error = service.dispatch(json!({"op":"project-create","sessionId":kept["sessionId"],"name":"Too big","settings":{"theme":"light","nodeLimit":2},"query":"RETURN 1","layouts":{},"savedQueries":saved})).await.unwrap_err();
+    assert!(error.to_string().contains("1 MiB"), "{error:#}");
+
+    // A corrupt project file is skipped, and the other projects stay listed.
+    std::fs::write(config.join("projects/broken.json"), b"{not json")?;
+    let projects = service.dispatch(json!({"op":"projects"})).await?;
+    let names: Vec<_> = projects
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["Kept"]);
+    service
+        .dispatch(json!({"op":"project-open","id":kept["project"]["id"]}))
+        .await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_hosts_saving_the_same_revision_keep_exactly_one_edit() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().canonicalize()?;
+    let demo = root.join("demo");
+    let config = root.join("config");
+    fixture::generate(&demo).await?;
+    let desktop = std::sync::Arc::new(Service::new(root.clone(), config.clone())?);
+    let browser = std::sync::Arc::new(Service::new(root.clone(), config.clone())?);
+    let opened = desktop.dispatch(json!({"op":"open","path":demo})).await?;
+    let created = desktop.dispatch(json!({"op":"project-create","sessionId":opened["sessionId"],"name":"Shared","settings":{"theme":"light","nodeLimit":2},"query":"RETURN 0","layouts":{}})).await?;
+    let id = created["project"]["id"].clone();
+    for round in 0..20 {
+        let a = desktop
+            .dispatch(json!({"op":"project-open","id":id}))
+            .await?;
+        let b = browser
+            .dispatch(json!({"op":"project-open","id":id}))
+            .await?;
+        let revision = a["workspace"]["revision"].clone();
+        assert_eq!(revision, b["workspace"]["revision"]);
+        // Both hosts save from the same revision at the same moment; the lock lets one win.
+        let save = |service: std::sync::Arc<Service>, sid: Value, query: String| {
+            let revision = revision.clone();
+            tokio::spawn(async move {
+                service.dispatch(json!({"op":"preferences","sessionId":sid,"revision":revision,"query":query})).await
+            })
+        };
+        let (first, second) = (
+            save(
+                desktop.clone(),
+                a["sessionId"].clone(),
+                format!("RETURN {round}1"),
+            ),
+            save(
+                browser.clone(),
+                b["sessionId"].clone(),
+                format!("RETURN {round}2"),
+            ),
+        );
+        let results = [first.await?, second.await?];
+        let won: Vec<_> = results.iter().filter_map(|r| r.as_ref().ok()).collect();
+        assert_eq!(won.len(), 1, "round {round}: {results:?}");
+        let saved = desktop
+            .dispatch(json!({"op":"project-open","id":id}))
+            .await?;
+        assert_eq!(saved["workspace"]["query"], won[0]["query"]);
+    }
+    Ok(())
+}

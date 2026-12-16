@@ -14,7 +14,7 @@ import {
   validateFormDefinition,
   formFields,
   checkedParameters,
-  parameterNames,
+  needsNode,
 } from "./saved-query-forms";
 import type { QueryParameters, SavedQuery } from "./types";
 import { ErrorText } from "./ErrorText";
@@ -561,8 +561,4 @@ export function SavedQueries({
       </div>
     </aside>
   );
-}
-
-function needsNode(query: SavedQuery) {
-  return !!query.nodeType && parameterNames(query.query).includes("nodeKey");
 }

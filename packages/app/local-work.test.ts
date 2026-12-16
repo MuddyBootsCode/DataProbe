@@ -30,6 +30,7 @@ it("exports untrusted text as inert content and protects CSV formula cells", () 
   expect(csvRows([{ x: "=WEBSERVICE(1)", id: "9007199254740993" }])).toContain(
     "'=WEBSERVICE(1)",
   );
+  expect(csvRows([{ n: -5, s: "-5" }])).toContain('"-5","\'-5"');
   const graph: any = {
     nodes: [
       { id: "a", label: "Person", properties: { name: "<script>" }, key: "1" },

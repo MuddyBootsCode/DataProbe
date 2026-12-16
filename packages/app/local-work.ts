@@ -344,7 +344,6 @@ export function sourceScope(source: Source): string {
     source.sampleScope || "Pinned local tables; result and graph limits apply"
   );
 }
-export const publicationId = (_source: Source): string | null => null;
 export function escapeText(value: unknown): string {
   return String(value ?? "").replace(
     /[&<>"']/g,
@@ -359,7 +358,8 @@ export function csvRows(rows: Record<string, unknown>[]): string {
   const cell = (v: unknown) => {
     let s =
       v == null ? "" : typeof v === "object" ? JSON.stringify(v) : String(v);
-    if (/^[=+@\-\t\r\n]/.test(s)) s = "'" + s;
+    // A real number is never a formula, and the quote would turn it into text.
+    if (typeof v !== "number" && /^[=+@\-\t\r\n]/.test(s)) s = "'" + s;
     return '"' + s.replaceAll('"', '""') + '"';
   };
   return [
@@ -415,7 +415,7 @@ export function sheetHtml(
   const provenance = {
     source: source.name,
     sourceId: source.sourceId,
-    publicationId: publicationId(source),
+    publicationId: null,
     createdAt: new Date().toISOString(),
     scope: sourceScope(source),
     parameters: sheet.parameters,

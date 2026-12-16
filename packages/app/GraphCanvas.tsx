@@ -50,6 +50,7 @@ import {
   type ViewEntity,
 } from "./graph-interactions";
 import type { SavedQuery } from "./types";
+import { escapeText } from "./local-work";
 import {
   arrangeForce,
   holdForce,
@@ -524,6 +525,8 @@ export function GraphCanvas({
     return index;
   }, [projected, schema, onMap, mapView]);
   const nodeLabels = useMemo(() => nodeLabelsOf(graph), [graph]);
+  // Paint callbacks check selection per node and edge every frame.
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const sizeSignature = nodeLabels
     .map((label) => `${label}:${typeStyle(source, label).size}`)
     .join("|");
@@ -1231,10 +1234,8 @@ export function GraphCanvas({
         ? colors.link + "33"
         : colors.selected;
     return selected === l.entity.id ||
-      selectedIds.includes(l.entity.id) ||
-      (l.entity as ViewEntity).memberEdges?.some((id) =>
-        selectedIds.includes(id),
-      )
+      selectedSet.has(l.entity.id) ||
+      (l.entity as ViewEntity).memberEdges?.some((id) => selectedSet.has(id))
       ? colors.selected
       : colors.link;
   }
@@ -1284,32 +1285,37 @@ export function GraphCanvas({
           }}
           nodeId="id"
           nodeRelSize={1}
+          // force-graph renders tooltip strings as HTML, so dataset text must be escaped.
           nodeLabel={(n) =>
-            schema
-              ? n.schemaCount === undefined
-                ? n.label
-                : `${n.label}: ${n.schemaCount.toLocaleString()} nodes`
-              : entityName(n, source)
+            escapeText(
+              schema
+                ? n.schemaCount === undefined
+                  ? n.label
+                  : `${n.label}: ${n.schemaCount.toLocaleString()} nodes`
+                : entityName(n, source),
+            )
           }
           nodeVal={(n) => nodeRadius(n) ** 2}
           onNodeRightClick={openMenu}
           onBackgroundRightClick={(event) => openMenu(undefined, event)}
           onBackgroundClick={clearStage}
           linkLabel={(l) =>
-            schema
-              ? l.entity.schemaCount === undefined
-                ? l.entity.label
-                : `${l.entity.label}: ${l.entity.schemaCount.toLocaleString()} relationships`
-              : l.entity.label
+            escapeText(
+              schema
+                ? l.entity.schemaCount === undefined
+                  ? l.entity.label
+                  : `${l.entity.label}: ${l.entity.schemaCount.toLocaleString()} relationships`
+                : l.entity.label,
+            )
           }
           linkColor={relationshipColor}
           linkWidth={(l) =>
             (routeSet &&
               !offRoute(l.entity.id, (l.entity as ViewEntity).memberEdges)) ||
             selected === l.entity.id ||
-            selectedIds.includes(l.entity.id) ||
+            selectedSet.has(l.entity.id) ||
             (l.entity as ViewEntity).memberEdges?.some((id) =>
-              selectedIds.includes(id),
+              selectedSet.has(id),
             )
               ? 2.5
               : 1.2
@@ -1443,7 +1449,7 @@ export function GraphCanvas({
             }
             if (event.ctrlKey || event.metaKey || event.shiftKey)
               onMultiSelect?.(
-                selectedIds.includes(n.id)
+                selectedSet.has(n.id)
                   ? selectedIds.filter((id) => id !== n.id)
                   : [...selectedIds, n.id],
               );
@@ -1464,7 +1470,7 @@ export function GraphCanvas({
             }
             if (event.ctrlKey || event.metaKey || event.shiftKey)
               onMultiSelect?.(
-                selectedIds.includes(l.entity.id)
+                selectedSet.has(l.entity.id)
                   ? selectedIds.filter((id) => id !== l.entity.id)
                   : [...selectedIds, l.entity.id],
               );
@@ -1531,8 +1537,8 @@ export function GraphCanvas({
             }
             if (
               selected === n.id ||
-              selectedIds.includes(n.id) ||
-              n.group?.members.every((id) => selectedIds.includes(id))
+              selectedSet.has(n.id) ||
+              n.group?.members.every((id) => selectedSet.has(id))
             ) {
               ctx.strokeStyle = colors.selected;
               ctx.lineWidth = 2 / scale;
@@ -1750,8 +1756,8 @@ export function GraphCanvas({
             {mapView.tray.slice(0, trayShown).map((n) => {
               const members = n.group?.members;
               const chosen = members
-                ? members.every((id) => selectedIds.includes(id))
-                : selected === n.id || selectedIds.includes(n.id);
+                ? members.every((id) => selectedSet.has(id))
+                : selected === n.id || selectedSet.has(n.id);
               return (
                 <li key={n.id}>
                   <button
@@ -1770,7 +1776,7 @@ export function GraphCanvas({
                       if (members) onMultiSelect?.(members);
                       else if (event.ctrlKey || event.metaKey || event.shiftKey)
                         onMultiSelect?.(
-                          selectedIds.includes(n.id)
+                          selectedSet.has(n.id)
                             ? selectedIds.filter((id) => id !== n.id)
                             : [...selectedIds, n.id],
                         );

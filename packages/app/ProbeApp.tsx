@@ -97,6 +97,7 @@ import {
 import {
   formFields,
   checkedParameters,
+  needsNode,
   nodeQueryDraft,
 } from "./saved-query-forms";
 import { SavedQueries } from "./SavedQueries";
@@ -112,7 +113,6 @@ import type { PropertyRule } from "./exploration";
 import {
   emptyLocalWork,
   readLocalWork,
-  publicationId,
   sourceScope,
   formatQuery,
   type LocalWork,
@@ -133,6 +133,17 @@ const APP_VERSION = "0.1.0";
 const EXPAND_ALL_LIMIT = 25;
 
 const LAST_OPEN = "probe:last-open";
+const NEIGHBOR_LIMIT_NOTE =
+  "Neighbor results are bounded by 100 paths and the configured graph budget; additional relationships may exist.";
+/** The node and edge ids an expansion added to the graph. */
+function addedIds(before: Graph, next: Graph) {
+  const nodes = new Set(before.nodes.map((n) => n.id)),
+    edges = new Set(before.edges.map((e) => e.id));
+  return {
+    nodes: next.nodes.filter((n) => !nodes.has(n.id)).map((n) => n.id),
+    edges: next.edges.filter((e) => !edges.has(e.id)).map((e) => e.id),
+  };
+}
 const RECENT = "probe:recent";
 type Recent = { project?: string; path?: string; name: string };
 function readRecent(): Recent[] {
@@ -554,6 +565,13 @@ export function ProbeApp({ provider }: { provider: Provider }) {
           revision: current.workspace.revision,
         });
         if (sourceRef.current?.sessionId !== edit.sessionId) return;
+        // Edits still waiting to save are newer than this server copy, so keep them on top.
+        for (const waiting of pendingSaves.current.values())
+          if (
+            waiting.op === "preferences" &&
+            waiting.sessionId === edit.sessionId
+          )
+            Object.assign(workspace, waiting.extra);
         sourceRef.current = { ...sourceRef.current, workspace };
         setSource(sourceRef.current);
         const pending = pendingSaves.current.size;
@@ -673,13 +691,15 @@ export function ProbeApp({ provider }: { provider: Provider }) {
       return;
     }
     if (!last || sourceRef.current) return;
+    // An open the user starts meanwhile bumps the ticket and wins over this silent reopen.
+    const ticket = generation.current;
     try {
       const value = await provider.rpc<Source>(
         last.project
           ? { op: "project-open", id: last.project }
           : { op: "open", path: last.path },
       );
-      if (sourceRef.current) return;
+      if (ticket !== generation.current || sourceRef.current) return;
       generation.current++;
       acceptSource(value);
       setNotice(`Reopened ${value.project?.name ?? value.name}`);
@@ -925,7 +945,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
     parameters: QueryParameters,
     node?: Entity,
   ) {
-    if (node && saved.nodeType && parameters.nodeKey) {
+    if (node && needsNode(saved)) {
       const m = sourceRef.current?.mapping?.nodes.find(
           (n) => n.label === node.label,
         ),
@@ -1162,14 +1182,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
       rememberExploration();
       const before = graphRef.current,
         next = mergeGraph(before, incoming.graph, settings.nodeLimit);
-      const addition = {
-        nodes: next.nodes
-          .filter((n) => !before.nodes.some((x) => x.id === n.id))
-          .map((n) => n.id),
-        edges: next.edges
-          .filter((n) => !before.edges.some((x) => x.id === n.id))
-          .map((n) => n.id),
-      };
+      const addition = addedIds(before, next);
       setExpansions((current) => ({
         ...current,
         [entity.id]: {
@@ -1220,10 +1233,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
         setGraphSearch("");
         setPropertyRules([]);
       }
-      if (incoming.truncated || next.truncated)
-        setError(
-          "Neighbor results are bounded by 100 paths and the configured graph budget; additional relationships may exist.",
-        );
+      if (incoming.truncated || next.truncated) setError(NEIGHBOR_LIMIT_NOTE);
     } catch (e) {
       if (ticket === generation.current) setError(String(e));
     } finally {
@@ -1279,13 +1289,8 @@ export function ProbeApp({ provider }: { provider: Provider }) {
         requestId = "";
         if (stale()) break;
         const current = graphRef.current,
-          next = mergeGraph(current, incoming.graph, settings.nodeLimit),
-          nodes = new Set(current.nodes.map((n) => n.id)),
-          edges = new Set(current.edges.map((e) => e.id));
-        const addition = (added[entity.id] = {
-          nodes: next.nodes.filter((n) => !nodes.has(n.id)).map((n) => n.id),
-          edges: next.edges.filter((e) => !edges.has(e.id)).map((e) => e.id),
-        });
+          next = mergeGraph(current, incoming.graph, settings.nodeLimit);
+        const addition = (added[entity.id] = addedIds(current, next));
         truncated ||= !!(incoming.truncated || next.truncated);
         graphRef.current = expected = next;
         setGraph(next);
@@ -1312,10 +1317,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
             text: `Expanded ${done} of ${todo.length} selected nodes${rest ? ` · ${rest} not expanded, run again for the rest` : ""}`,
           });
         }
-        if (truncated)
-          setError(
-            "Neighbor results are bounded by 100 paths and the configured graph budget; additional relationships may exist.",
-          );
+        if (truncated) setError(NEIGHBOR_LIMIT_NOTE);
       }
     }
   }
@@ -1446,7 +1448,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
             definition?.parameters ?? queryParametersRef.current,
           ),
           sourceId: current.sourceId,
-          publicationId: publicationId(current),
+          publicationId: null,
           scope: sourceScope(current),
           status,
           ...details,
@@ -1480,7 +1482,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
     } catch {}
     return {
       sourceId: current.sourceId,
-      publicationId: publicationId(current),
+      publicationId: null,
       query: queryRef.current,
       parameters: structuredClone(queryParametersRef.current),
       hiddenTypes,
@@ -1642,8 +1644,11 @@ export function ProbeApp({ provider }: { provider: Provider }) {
   }
   /** Adds one node, read from the source, to the graph and selects it there. */
   async function showInGraph(entity: Entity) {
+    const ticket = generation.current;
     try {
       const full = await request<Entity>("inspect", { id: entity.id });
+      // A dataset switched meanwhile must not gain this entity.
+      if (ticket !== generation.current) return;
       rememberExploration();
       const next = mergeGraph(
         graphRef.current,
@@ -1656,7 +1661,7 @@ export function ProbeApp({ provider }: { provider: Provider }) {
       setSelection({ kind: "entity", entity: full });
       setInspector(true);
     } catch (e) {
-      setError(String(e));
+      if (ticket === generation.current) setError(String(e));
     }
   }
   async function selectEntity(entity: Entity) {

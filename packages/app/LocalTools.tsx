@@ -12,7 +12,6 @@ import {
   downloadLocal,
   formatQuery,
   graphSvg,
-  publicationId,
   readLocalWork,
   sheetHtml,
   sourceScope,
@@ -370,7 +369,7 @@ export function LocalTools({
                 onClick={() => {
                   if (
                     v.sourceId !== source.sourceId ||
-                    v.publicationId !== publicationId(source)
+                    v.publicationId !== null
                   ) {
                     setError(
                       "This view belongs to another source/publication. Open that pinned publication first; no table heads were substituted.",
@@ -646,7 +645,7 @@ export function LocalTools({
                           }),
                           startedAt: new Date().toISOString(),
                           sourceId: source.sourceId,
-                          publicationId: publicationId(source),
+                          publicationId: null,
                           scope: sourceScope(source),
                         };
                         const response = await provider.rpc<QueryResult>({
@@ -717,7 +716,7 @@ export function LocalTools({
                           definition: sheet,
                           results: sheetResults,
                           sourceId: source.sourceId,
-                          publicationId: publicationId(source),
+                          publicationId: null,
                           scope: sourceScope(source),
                         },
                         null,

@@ -4,7 +4,10 @@
 )]
 //! Native host supplies only transport and source selection to the shared app.
 use dataprobe_core::Service;
-use std::{io::Write, path::PathBuf};
+use std::{
+    io::Write,
+    path::{Path, PathBuf},
+};
 use tauri::Manager;
 
 #[tauri::command]
@@ -24,13 +27,63 @@ fn read_project_json_file(path: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn write_project_json_file(path: String, contents: String) -> Result<(), String> {
+fn write_project_json_file(
+    service: tauri::State<'_, Service>,
+    path: String,
+    contents: String,
+) -> Result<(), String> {
     let path = PathBuf::from(path);
     if path.extension().is_none_or(|extension| extension != "json") {
         return Err("Choose a .json project file".into());
     }
     if contents.len() > 1_048_576 {
         return Err("Project JSON exceeds 1 MiB".into());
+    }
+    write_chosen_file(&service.config, &path, &contents)
+}
+
+#[tauri::command]
+fn write_local_document(
+    service: tauri::State<'_, Service>,
+    path: String,
+    contents: String,
+) -> Result<(), String> {
+    export_document(&service.config, path, contents)
+}
+
+/// Export only inert local document formats selected through the native save dialog.
+fn export_document(config: &Path, path: String, contents: String) -> Result<(), String> {
+    let path = PathBuf::from(path);
+    if !path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| matches!(e, "html" | "svg" | "csv" | "json"))
+    {
+        return Err("Choose HTML, SVG, CSV or JSON".into());
+    }
+    if contents.len() > 16 * 1024 * 1024 {
+        return Err("Document exceeds 16 MiB".into());
+    }
+    write_chosen_file(config, &path, &contents)
+}
+
+/// Writes a file the user chose, atomically. DataProbe's own files and dataset descriptors are
+/// refused, since the page could otherwise overwrite them without their locks.
+fn write_chosen_file(config: &Path, path: &Path, contents: &str) -> Result<(), String> {
+    if path.file_name().is_some_and(|name| name == "probe.json") {
+        return Err("DataProbe doesn't overwrite a dataset's probe.json".into());
+    }
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    if config
+        .canonicalize()
+        .is_ok_and(|config| parent.starts_with(config))
+    {
+        return Err("Choose a folder outside DataProbe's own settings".into());
     }
     let temp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
     let result = (|| -> std::io::Result<()> {
@@ -46,36 +99,6 @@ fn write_project_json_file(path: String, contents: String) -> Result<(), String>
         let _ = std::fs::remove_file(temp);
     }
     result.map_err(|error| error.to_string())
-}
-
-/// Export only inert local document formats selected through the native save dialog.
-#[tauri::command]
-fn write_local_document(path: String, contents: String) -> Result<(), String> {
-    let path = PathBuf::from(path);
-    if !path
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| matches!(e, "html" | "svg" | "csv" | "json"))
-    {
-        return Err("Choose HTML, SVG, CSV or JSON".into());
-    }
-    if contents.len() > 16 * 1024 * 1024 {
-        return Err("Document exceeds 16 MiB".into());
-    }
-    let temporary = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
-    let result = (|| -> std::io::Result<()> {
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)?;
-        file.write_all(contents.as_bytes())?;
-        file.sync_all()?;
-        std::fs::rename(&temporary, path)
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(temporary);
-    }
-    result.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -121,12 +144,15 @@ fn desktop_self_test() -> Result<(), Box<dyn std::error::Error>> {
         std::env::temp_dir().join(format!("dataprobe-self-test-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&scratch)?;
     let exported = scratch.join("local-output.html");
-    write_local_document(
+    let config = scratch.join("config");
+    export_document(
+        &config,
         exported.to_string_lossy().into_owned(),
         "<!doctype html><title>Local output</title>".into(),
     )?;
     if !std::fs::read_to_string(&exported)?.contains("Local output")
-        || write_local_document(
+        || export_document(
+            &config,
             scratch.join("bad.exe").to_string_lossy().into_owned(),
             "rejected".into(),
         )
@@ -238,4 +264,23 @@ fn main() {
         })
         .run(tauri::generate_context!())
         .expect("run DataProbe");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::write_chosen_file;
+
+    #[test]
+    fn chosen_files_never_overwrite_settings_or_descriptors() {
+        let temp = tempfile::tempdir().unwrap();
+        let config = temp.path().join("config");
+        std::fs::create_dir_all(config.join("projects")).unwrap();
+        let project = config.join("projects/p.json");
+        assert!(write_chosen_file(&config, &project, "{}").is_err());
+        assert!(write_chosen_file(&config, &temp.path().join("probe.json"), "{}").is_err());
+        let export = temp.path().join("export.csv");
+        write_chosen_file(&config, &export, "a").unwrap();
+        assert_eq!(std::fs::read_to_string(export).unwrap(), "a");
+        assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 2);
+    }
 }
