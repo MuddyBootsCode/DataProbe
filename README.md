@@ -189,7 +189,7 @@ The browser service binds only to loopback, validates host/origin and uses an in
 
 `packages/app` contains the shared React application and provider contract with no Tauri imports. `apps/web` supplies HTTP access; `apps/desktop` supplies native IPC and dialog access. `dataprobe-core` owns schema, mapping, identity, queries and atomic workspace persistence. `dataprobe-server` is a thin loopback/static-assets host. Both executables run queries through the same core.
 
-The `lance-csr` dependency is pinned to the published 0.15.0 release; 0.10.0 was the first with optional mapping keys ([upstream PR #151](https://github.com/hyperdimensionalcomputingai/lance-csr/pull/151)). No sibling checkout is required. Commit dependency lockfiles when changing the engine.
+The `lance-csr` dependency accepts 0.19.2 and later 0.19.x patch releases, and `Cargo.lock` records the exact build; minor releases (0.20 and up) need a deliberate bump. 0.10.0 was the first with optional mapping keys ([upstream PR #151](https://github.com/hyperdimensionalcomputingai/lance-csr/pull/151)). No sibling checkout is required. Commit dependency lockfiles when changing the engine.
 
 See the [usage guide](USAGE.md) and [installation and qualification records](docs/installation.md) for scope and remaining qualification work.
 

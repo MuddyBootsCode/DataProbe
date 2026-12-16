@@ -2002,7 +2002,11 @@ export function ProbeApp({ provider }: { provider: Provider }) {
             <button
               aria-label="Embeddings"
               className={view === "embeddings" ? "nav-item active" : "nav-item"}
-              onClick={() => setView("embeddings")}
+              onClick={() => {
+                // The embedding focus resets on remount, so drop the entity it left in Properties.
+                if (view !== "embeddings") setSelection(null);
+                setView("embeddings");
+              }}
             >
               <FontAwesomeIcon icon={faBraille} />
               <span className="nav-text">Embeddings</span>

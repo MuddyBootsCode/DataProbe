@@ -9,6 +9,22 @@ import type { Provider, Source } from "./types";
 vi.mock("./GraphCanvas", () => ({
   GraphCanvas: () => <div>Graph canvas</div>,
 }));
+vi.mock("./EmbeddingView", () => ({
+  EmbeddingView: ({
+    onShowInGraph,
+  }: {
+    onShowInGraph: (entity: typeof ada) => void;
+  }) => <button onClick={() => onShowInGraph(ada)}>Show in graph</button>,
+}));
+const ada = {
+  id: "Person:1",
+  label: "Person",
+  table: "people",
+  key: 1,
+  properties: { name: "Ada" },
+  source: null,
+  target: null,
+};
 vi.mock("./QueryEditor", () => ({
   QueryEditor: ({ value }: { value: string }) => (
     <textarea aria-label="Cypher query" value={value} readOnly />
@@ -96,6 +112,8 @@ function transport(prepare: Promise<unknown>) {
         return { ...source, sessionId: "accepted" };
       case "sample":
         return { nodes: [], edges: [] };
+      case "inspect":
+        return ada;
       case "cancel":
         return { cancelled: true };
       case "close":
@@ -295,4 +313,25 @@ it("asks for a review instead of drawing an unvalidated schema", async () => {
   );
   expect(button("Review mapping")).toBeDefined();
   expect(button("Tables")).toBeUndefined();
+});
+
+it("returning to Embeddings clears the entity Show in graph selected", async () => {
+  const { provider } = transport(
+    Promise.resolve({
+      mapping: source.mapping,
+      findings: [],
+      validationId: "clean",
+    }),
+  );
+  await open(provider);
+  const embeddings = () =>
+    container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Embeddings"]',
+    )!;
+  const inspector = () => container.querySelector('[aria-label="Inspector"]');
+  await act(async () => embeddings().click());
+  await act(async () => button("Show in graph").click());
+  expect(inspector()?.textContent).toContain("Ada");
+  await act(async () => embeddings().click());
+  expect(inspector()).toBeNull();
 });
