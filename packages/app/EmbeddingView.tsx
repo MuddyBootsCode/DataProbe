@@ -1,7 +1,15 @@
 // The embedding viewer: one table's vectors placed on their first three principal components, in 2D or
 // 3D, coloured by a column. Selecting a point lists its nearest rows by cosine of the full vectors.
 // The core holds the projection in memory only (docs/embedding-viewer.md).
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import ForceGraph2D from "react-force-graph-2d";
 import { ErrorText, shownError, type ShownError } from "./ErrorText";
 import type { EmbeddingPlot3DHandle, Plot3DNode } from "./EmbeddingPlot3D";
@@ -13,6 +21,7 @@ import {
 } from "./embeddings";
 import type { Entity, Source } from "./types";
 import { escapeText } from "./local-work";
+import { NodeActions } from "./NodeActions";
 
 const EmbeddingPlot3D = lazy(() => import("./EmbeddingPlot3D")); // three.js is large; load it only for 3D
 
@@ -113,7 +122,12 @@ export function EmbeddingView({
   const [groups, setGroups] = useState<Groups>();
   const [k, setK] = useState(10);
   const [selected, setSelected] = useState<number>();
+  /** The point whose action ring is open; it closes when the selection moves on. */
+  const [menu, setMenu] = useState<number>();
+  const menuAnchor = useRef<HTMLDivElement>(null);
   const [row, setRow] = useState<Row>();
+  /** The opened space the row was read from, so a row can't outlive its space. */
+  const [rowOf, setRowOf] = useState<Summary>();
   const [rowError, setRowError] = useState<ShownError>();
   const box = useRef<HTMLDivElement>(null);
   const view = useRef<any>(null);
@@ -174,7 +188,11 @@ export function EmbeddingView({
     let current = true;
     setRowError(undefined);
     rpc<Row>("embedding-nearest", { ...target, i: selected, k }).then(
-      (r) => current && setRow(r),
+      (r) => {
+        if (!current) return;
+        setRow(r);
+        setRowOf(data);
+      },
       (e) => current && setRowError(shownError(e)),
     );
     return () => {
@@ -270,6 +288,40 @@ export function EmbeddingView({
     [graph.nodes, colourBy, palette, tokens.muted],
   );
 
+  // Keep the ring on its point while the view pans, zooms or turns.
+  useLayoutEffect(() => {
+    if (menu === undefined || menu !== selected) return;
+    let frame = 0;
+    const track = () => {
+      const anchor = menuAnchor.current,
+        stage = box.current;
+      if (anchor?.parentElement && stage) {
+        let at: { x: number; y: number } | null = null;
+        if (mode === "3d") at = view3d.current?.screenPosition(menu) ?? null;
+        else {
+          const n = graph.nodes.find((m) => m.id === menu);
+          if (n && view.current) at = view.current.graph2ScreenCoords(n.x, n.y);
+        }
+        const outer = stage.getBoundingClientRect(),
+          parent = anchor.parentElement.getBoundingClientRect();
+        const inside =
+          at &&
+          at.x >= 0 &&
+          at.y >= 0 &&
+          at.x <= outer.width &&
+          at.y <= outer.height;
+        anchor.style.visibility = inside ? "visible" : "hidden";
+        if (at && inside) {
+          anchor.style.left = `${outer.left - parent.left + at.x}px`;
+          anchor.style.top = `${outer.top - parent.top + at.y}px`;
+        }
+      }
+      frame = requestAnimationFrame(track);
+    };
+    track();
+    return () => cancelAnimationFrame(frame);
+  }, [menu, selected, mode, graph]);
+
   if (!columns.length)
     return (
       <div className="empty-state">
@@ -317,6 +369,10 @@ export function EmbeddingView({
     if (selected !== undefined) return base * 0.72;
     return base;
   };
+  const pick = (id: number | undefined) => {
+    setSelected(id);
+    setMenu(id);
+  };
   const fit = () =>
     mode === "3d" ? view3d.current?.fit() : view.current?.zoomToFit(400, 36);
   const shared = {
@@ -334,7 +390,7 @@ export function EmbeddingView({
     enableNodeDrag: false,
     cooldownTicks: 1,
     onEngineStop: () => requestAnimationFrame(fit),
-    onNodeClick: (n: { id?: string | number }) => setSelected(n.id as number),
+    onNodeClick: (n: { id?: string | number }) => pick(n.id as number),
     onBackgroundClick: () => setSelected(undefined),
   };
   const entity = (p: Point): Entity | null =>
@@ -353,6 +409,11 @@ export function EmbeddingView({
     ? (data.explained.reduce((a, b) => a + b, 0) * 100).toFixed(1)
     : "";
   const selectedEntity = row && entity(row.point);
+  const menuOpen = menu !== undefined && menu === selected && !!data;
+  // The last row stays shown while the next one loads; the ring acts only on its own point's record.
+  const menuRow =
+    row && rowOf === data && row.point.i === menu ? row : undefined;
+  const menuEntity = menuRow && entity(menuRow.point);
 
   return (
     <div className="embeddings">
@@ -764,18 +825,45 @@ export function EmbeddingView({
                   accent={tokens.accent}
                   selected={selected}
                   near={near}
-                  onSelect={setSelected}
+                  onSelect={pick}
                 />
               </Suspense>
             )
           ) : null}
         </div>
+        {menuOpen && (
+          <div ref={menuAnchor} className="embedding-menu-anchor">
+            <NodeActions
+              x={0}
+              y={0}
+              title={graph.nodes.find((n) => n.id === menu)?.name ?? "Point"}
+              actions={[
+                {
+                  id: "explore",
+                  label: "Explore graph",
+                  symbol: "◎",
+                  disabled: !menuEntity,
+                  hint: !menuRow
+                    ? "Reading the record"
+                    : !menuEntity
+                      ? "This table isn't a node type in the graph"
+                      : undefined,
+                  run: () => {
+                    if (menuEntity) onShowInGraph(menuEntity);
+                    setMenu(undefined);
+                  },
+                },
+              ]}
+              onClose={() => setMenu(undefined)}
+            />
+          </div>
+        )}
         <p className="small muted">
           {mode === "2d"
             ? "Drag to pan, scroll to zoom; names appear as you zoom in. "
             : "Drag to orbit, right-drag to pan, scroll to zoom; zoom in while paused for names. "}
-          Hover a point for its name; click it for its nearest neighbours; click
-          the background to clear.
+          Hover a point for its name; click it for its nearest neighbours and to
+          explore it in the graph; click the background to clear.
         </p>
       </div>
       <aside className="embedding-inspector" aria-label="Selected row">
