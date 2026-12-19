@@ -20,6 +20,8 @@ import {
   groupPalette,
   hexToRgb,
   pointScaleForCount,
+  MAX_NAMES,
+  nameAlpha,
 } from "./embeddings";
 import type { Entity, Source } from "./types";
 import { escapeText } from "./local-work";
@@ -82,7 +84,7 @@ type Groups = {
 };
 
 const EXTENT = 100; // drawn coordinates are scaled so the farthest point sits this far out
-const LABEL_ZOOM = 2.5; // in 2D, points are named once zoomed in this far, where their names fit; the selection always is
+const DARK_STAGE = hexToRgb("#07080d"); // the dark stage colour that receded points fade toward
 const number = (n: number) => n.toLocaleString();
 
 const rgba = ([r, g, b]: [number, number, number], a: number) =>
@@ -97,6 +99,15 @@ const mixRgb = (
   a[1] + (b[1] - a[1]) * t,
   a[2] + (b[2] - a[2]) * t,
 ];
+/** Greys a point that isn't the selection or a neighbour, as the 3D shader does: two-thirds grey,
+ * then 40% of the way to the canvas. */
+const recede = (
+  c: [number, number, number],
+  canvas: [number, number, number],
+): [number, number, number] => {
+  const luma = c[0] * 0.299 + c[1] * 0.587 + c[2] * 0.114;
+  return mixRgb(mixRgb([luma, luma, luma], c, 0.34), canvas, 0.4);
+};
 
 export function EmbeddingView({
   source,
@@ -236,6 +247,11 @@ export function EmbeddingView({
     () => new Set((row?.nearest ?? []).map((n) => n.i)),
     [row],
   );
+  // Spokes join the selection to its neighbours, closest first; none while the next row loads.
+  const spokes = useMemo(
+    () => (row && row.point.i === selected ? row.nearest.map((n) => n.i) : []),
+    [row, selected],
+  );
   const palette = groupPalette[theme];
   const graph = useMemo(() => {
     if (!data) return { nodes: [], links: [] };
@@ -272,6 +288,25 @@ export function EmbeddingView({
     }
     return { nodes, links: [] as object[] };
   }, [data, groups, row]);
+
+  const at = useMemo(
+    () => new Map(graph.nodes.map((n) => [n.id, n])),
+    [graph.nodes],
+  );
+  // 2D names are placed in this order: the selection, then its neighbours, then everything else.
+  const byNameRank = useMemo(() => {
+    const rank = (id: number) => (id === selected ? 0 : near.has(id) ? 1 : 2);
+    return [...graph.nodes].sort((a, b) => rank(a.id) - rank(b.id));
+  }, [graph.nodes, selected, near]);
+  // The points' extent in graph units, for the zoom that Fit (zoomToFit with 36px padding) lands on.
+  const extent = useMemo(() => {
+    const xs = graph.nodes.map((n) => n.x),
+      ys = graph.nodes.map((n) => n.y);
+    return {
+      width: Math.max(Math.max(...xs) - Math.min(...xs), 1e-9),
+      height: Math.max(Math.max(...ys) - Math.min(...ys), 1e-9),
+    };
+  }, [graph.nodes]);
 
   const nodes3d = useMemo<Plot3DNode[]>(
     () =>
@@ -569,6 +604,49 @@ export function EmbeddingView({
                         ctx.fill();
                       }
                     }
+                    // Spokes, drawn before the points so they sit underneath: tapered toward each
+                    // neighbour, fading along their length and with the neighbour's rank.
+                    const hub = spokes.length ? at.get(selected!) : undefined;
+                    if (!hub) return;
+                    const [ar, ag, ab] = hexToRgb(tokens.accent).map((c) =>
+                      Math.round(c * 255),
+                    );
+                    const strength = isLight ? 0.5 : 0.46;
+                    spokes.forEach((id, k) => {
+                      const end = at.get(id);
+                      if (!end) return;
+                      const dx = end.x - hub.x,
+                        dy = end.y - hub.y,
+                        len = Math.hypot(dx, dy);
+                      if (len < 1e-6) return;
+                      const rank =
+                        spokes.length > 1 ? k / (spokes.length - 1) : 0;
+                      const alpha = strength * (1 - rank * 0.5);
+                      // Perpendicular half-widths, in graph units for 1.5 and 0.6 screen pixels.
+                      const nx = -dy / len / scale,
+                        ny = dx / len / scale;
+                      const gradient = ctx.createLinearGradient(
+                        hub.x,
+                        hub.y,
+                        end.x,
+                        end.y,
+                      );
+                      gradient.addColorStop(
+                        0,
+                        `rgba(${ar}, ${ag}, ${ab}, ${alpha})`,
+                      );
+                      gradient.addColorStop(
+                        1,
+                        `rgba(${ar}, ${ag}, ${ab}, ${alpha * 0.38})`,
+                      );
+                      ctx.fillStyle = gradient;
+                      ctx.beginPath();
+                      ctx.moveTo(hub.x + nx * 0.75, hub.y + ny * 0.75);
+                      ctx.lineTo(end.x + nx * 0.3, end.y + ny * 0.3);
+                      ctx.lineTo(end.x - nx * 0.3, end.y - ny * 0.3);
+                      ctx.lineTo(hub.x - nx * 0.75, hub.y - ny * 0.75);
+                      ctx.fill();
+                    });
                   }}
                   nodeCanvasObjectMode={() => "replace"}
                   nodeCanvasObject={(n: any, ctx, scale) => {
@@ -589,7 +667,9 @@ export function EmbeddingView({
                       // DARK MODE: luminous jewel orbs with soft radial glow halo & hot center.
                       const orbRgb = isSelected
                         ? mixRgb(white, accentRgb, 0.16)
-                        : rgb;
+                        : isReceded
+                          ? recede(rgb, DARK_STAGE)
+                          : rgb;
                       const haloR =
                         r *
                         (isSelected
@@ -606,7 +686,7 @@ export function EmbeddingView({
                           : isNear
                             ? 0.34
                             : isReceded
-                              ? 0.08
+                              ? 0.05
                               : 0.24;
                       if (!dense || !isReceded) {
                         const halo = ctx.createRadialGradient(
@@ -641,7 +721,7 @@ export function EmbeddingView({
                         r,
                       );
                       const coreAlpha = isReceded
-                        ? 0.28
+                        ? 0.16
                         : isSelected
                           ? 1
                           : 0.95;
@@ -672,15 +752,7 @@ export function EmbeddingView({
                       const orbRgb = isSelected
                         ? accentRgb
                         : isReceded
-                          ? mixRgb(
-                              [
-                                rgb[0] * 0.3 + rgb[1] * 0.59 + rgb[2] * 0.11,
-                                rgb[0] * 0.3 + rgb[1] * 0.59 + rgb[2] * 0.11,
-                                rgb[0] * 0.3 + rgb[1] * 0.59 + rgb[2] * 0.11,
-                              ],
-                              mixRgb(rgb, bgRgb, 0.35),
-                              0.45,
-                            )
+                          ? recede(rgb, bgRgb)
                           : rgb;
 
                       // Soft downward elevation shadow.
@@ -744,7 +816,7 @@ export function EmbeddingView({
                       }
 
                       // 3-point studio sphere gradient.
-                      const alpha = isReceded ? 0.34 : 0.98;
+                      const alpha = isReceded ? 0.15 : 0.98;
                       const grad = ctx.createRadialGradient(
                         n.x - r * 0.34,
                         n.y - r * 0.34,
@@ -799,15 +871,21 @@ export function EmbeddingView({
                     // first; a name that would overlap one already drawn is skipped, as in 3D.
                     const m = ctx.getTransform();
                     const px = m.a / scale; // canvas pixels per CSS pixel
-                    const rank = (id: number) =>
-                      id === selected ? 0 : near.has(id) ? 1 : 2;
+                    // Other points are named by zoom over the fitted view, with the same rule as 3D.
+                    const fitted = Math.min(
+                      (size.width - 72) / extent.width,
+                      (size.height - 72) / extent.height,
+                    );
+                    const others = nameAlpha(
+                      scale / fitted,
+                      selected !== undefined,
+                    );
                     const placed: number[][] = [];
-                    for (const n of [...graph.nodes].sort(
-                      (a, b) => rank(a.id) - rank(b.id),
-                    )) {
+                    for (const n of byNameRank) {
+                      if (placed.length >= MAX_NAMES) break;
                       const isSel = n.id === selected;
                       const named = isSel || near.has(n.id);
-                      if (!named && scale < LABEL_ZOOM) continue;
+                      if (!named && others < 0.01) break; // the named points come first
                       const r = radius2d(n.id);
                       const fontSize = (isSel ? 12 : named ? 11 : 10) / scale;
                       ctx.font = `${isSel ? "600 " : ""}${fontSize}px system-ui, sans-serif`;
@@ -834,10 +912,12 @@ export function EmbeddingView({
                       ctx.lineWidth = 3 / scale;
                       ctx.lineJoin = "round";
                       ctx.strokeStyle = strokeCol;
+                      ctx.globalAlpha = named ? 1 : others;
                       ctx.strokeText(n.name, n.x, y);
                       ctx.fillStyle = named ? labelMain : labelMuted;
                       ctx.fillText(n.name, n.x, y);
                     }
+                    ctx.globalAlpha = 1;
                   }}
                 />
               </div>
@@ -859,6 +939,7 @@ export function EmbeddingView({
                   accent={tokens.accent}
                   selected={selected}
                   near={near}
+                  spokes={spokes}
                   onSelect={pick}
                 />
               </Suspense>
@@ -917,6 +998,7 @@ export function EmbeddingView({
                 },
               ]}
               onClose={() => setMenu(undefined)}
+              closeOnLeave
             />
           </div>
         )}

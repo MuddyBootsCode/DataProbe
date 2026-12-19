@@ -11,7 +11,12 @@ import {
 } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { hexToRgb, pointScaleForCount } from "./embeddings";
+import {
+  hexToRgb,
+  MAX_NAMES,
+  nameAlpha,
+  pointScaleForCount,
+} from "./embeddings";
 
 export interface Plot3DNode {
   id: number;
@@ -40,6 +45,8 @@ interface Props {
   accent: string;
   selected?: number;
   near: Set<number>;
+  /** The selection's neighbours, closest first, each joined to it by a spoke. */
+  spokes: number[];
   onSelect: (id: number | undefined) => void;
 }
 
@@ -139,7 +146,7 @@ const DARK_HALO_FRAGMENT = /* glsl */ `
     float stateGain = isSelected ? 1.25
       : isHovered ? 0.98
       : isNear ? 0.86
-      : isReceded ? 0.17
+      : isReceded ? 0.1
       : 0.62;
     // Out-of-focus foreground bokeh gets softer so it floats cinematically instead of burning out.
     float dofDim = mix(1.0, 0.58, vCoc);
@@ -223,7 +230,7 @@ const ORB_FRAGMENT = /* glsl */ `
       float sd = length(shadowOffset);
       float shadowAlpha = exp(-pow(max(sd - coreR * 0.72, 0.0), 2.0) * 14.0)
         * smoothstep(1.0, 0.78, sd)
-        * (isReceded ? 0.04 : isSelected ? 0.22 : 0.14)
+        * (isReceded ? 0.0 : isSelected ? 0.22 : 0.14)
         * (1.0 - vDepthNorm * 0.45);
       vec3 shadowCol = mix(vec3(0.18, 0.16, 0.15), vColor * 0.38, 0.25);
 
@@ -277,7 +284,7 @@ const ORB_FRAGMENT = /* glsl */ `
       float aerial = vDepthNorm * (isSelected ? 0.08 : isNear ? 0.18 : 0.42);
       lit = mix(lit, uBgColor, aerial);
 
-      float coreAlpha = sphereMask * (isReceded ? mix(0.32, 0.18, vDepthNorm) : mix(0.98, 0.84, vDepthNorm * 0.5));
+      float coreAlpha = sphereMask * (isReceded ? mix(0.11, 0.06, vDepthNorm) : mix(0.98, 0.84, vDepthNorm * 0.5));
 
       // Composite: shadow -> ring -> glossy sphere core.
       vec3 outCol = shadowCol;
@@ -318,7 +325,7 @@ const ORB_FRAGMENT = /* glsl */ `
       float stateAlpha = isSelected ? 1.0
         : isHovered ? 0.98
         : isNear ? 0.95
-        : isReceded ? 0.24
+        : isReceded ? 0.14
         : 0.90;
       float dofAlpha = mix(1.0, 0.58, vCoc);
 
@@ -330,18 +337,108 @@ const ORB_FRAGMENT = /* glsl */ `
   }
 `;
 
+// Spokes join the selection to its nearest neighbours. Each is a camera-facing strip (two corners at the
+// selection, two at the neighbour) shaded across its width like a thin tube, tapering toward the neighbour.
+// The shadow pass draws the same strips wider, softer and offset down-right, as if lit from the top left.
+const SPOKE_VERTEX = /* glsl */ `
+  attribute vec3 aEnd;
+  attribute vec2 aCorner; // x: side, -1 or 1; y: 0 at the selection, 1 at the neighbour
+  attribute float aRank; // 0 for the closest neighbour, 1 for the farthest
+
+  uniform float uScale;
+  uniform vec2 uViewport;
+  uniform float uRadius;
+  uniform float uGrow;
+  uniform float uWiden;
+  uniform vec2 uOffsetPx;
+
+  varying float vSide;
+  varying float vAlong;
+  varying float vRank;
+
+  void main() {
+    // Closer neighbours grow out first.
+    float g = clamp(uGrow * 1.6 - aRank * 0.6, 0.0, 1.0);
+    g = 1.0 - pow(1.0 - g, 3.0);
+    vec4 a = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    vec4 b = projectionMatrix * modelViewMatrix * vec4(mix(position, aEnd, g), 1.0);
+    vec2 halfView = uViewport * 0.5;
+    vec2 dir = b.xy / b.w * halfView - a.xy / a.w * halfView;
+    float len = length(dir);
+    dir = len > 1e-4 ? dir / len : vec2(1.0, 0.0);
+    vec4 p = aCorner.y < 0.5 ? a : b;
+    float radius = uRadius * mix(1.0, 0.42, aCorner.y);
+    // Perspective thins far spokes; the cap keeps near ones from turning into rods when zoomed in.
+    float halfPx = clamp(radius * uScale / max(p.w, 1e-3), 0.65, 1.75) * uWiden;
+    p.xy += (vec2(-dir.y, dir.x) * aCorner.x * halfPx + uOffsetPx) / halfView * p.w;
+    gl_Position = p;
+    vSide = aCorner.x;
+    vAlong = aCorner.y;
+    vRank = aRank;
+  }
+`;
+
+const SPOKE_FRAGMENT = /* glsl */ `
+  uniform vec3 uColor;
+  uniform float uOpacity;
+
+  varying float vSide;
+  varying float vAlong;
+  varying float vRank;
+
+  void main() {
+    float s = vSide;
+    float nz = sqrt(max(1.0 - s * s, 0.0)); // facing ratio across a round tube
+    float spec = pow(max(1.0 - abs(s + 0.32) * 2.2, 0.0), 2.0);
+    vec3 col = uColor * (0.58 + 0.42 * nz) + vec3(1.0) * spec * 0.32;
+    float edge = 1.0 - smoothstep(0.7, 1.0, abs(s));
+    float fade = mix(1.0, 0.38, vAlong) * mix(1.0, 0.5, vRank);
+    gl_FragColor = vec4(col, uOpacity * edge * fade);
+  }
+`;
+
+const SPOKE_SHADOW_FRAGMENT = /* glsl */ `
+  uniform vec3 uColor;
+  uniform float uOpacity;
+
+  varying float vSide;
+  varying float vAlong;
+  varying float vRank;
+
+  void main() {
+    float soft = exp(-vSide * vSide * 3.2);
+    float fade = mix(1.0, 0.3, vAlong) * mix(1.0, 0.5, vRank);
+    gl_FragColor = vec4(uColor, uOpacity * soft * fade);
+  }
+`;
+
 function easeOutCubic(t: number): number {
   return 1 - Math.pow(1 - t, 3);
 }
 
-// The ground ring stays a fixed size at the bottom of the view; only the camera's tilt and heading move it.
+// The ground ring is fixed at the bottom of the view, drawn as the floor looks from the fitted camera
+// (see computeFitPosition). It doesn't follow the camera: orbiting is always about the cloud's centre,
+// and a ring that turned and tilted with it was disorienting.
 const HORIZON_RINGS = [1, 2, 3, 4];
+const HORIZON_TILT = Math.sin(0.34);
+const HORIZON_TURN = (0.62 * 180) / Math.PI;
 const horizonRadius = (w: number, h: number) =>
   Math.max(Math.min(w * 0.42, h * 0.5, 340), 40);
 
 const EmbeddingPlot3D = forwardRef<EmbeddingPlot3DHandle, Props>(
   function EmbeddingPlot3D(
-    { spaceKey, nodes, width, height, theme, accent, selected, near, onSelect },
+    {
+      spaceKey,
+      nodes,
+      width,
+      height,
+      theme,
+      accent,
+      selected,
+      near,
+      spokes,
+      onSelect,
+    },
     ref,
   ) {
     const hostRef = useRef<HTMLDivElement>(null);
@@ -362,19 +459,21 @@ const EmbeddingPlot3D = forwardRef<EmbeddingPlot3DHandle, Props>(
     selectedRef.current = selected;
     const nearRef = useRef(near);
     nearRef.current = near;
+    const spokesRef = useRef(spokes);
+    spokesRef.current = spokes;
     const onSelectRef = useRef(onSelect);
     onSelectRef.current = onSelect;
     const rotatingRef = useRef(rotating);
     rotatingRef.current = rotating;
 
     const hoveredIdxRef = useRef<number>(-1);
-    const horizonRef = useRef<SVGGElement>(null);
     const sceneApiRef = useRef<{
       fit: (animate: boolean) => void;
       zoom: (factor: number) => void;
       focusNode: (nodeId: number) => void;
       screenPosition: EmbeddingPlot3DHandle["screenPosition"];
       syncVisualState: () => void;
+      syncSpokes: (regrow: boolean) => void;
       syncGeometry: () => void;
       syncTheme: () => void;
       resize: (w: number, h: number) => void;
@@ -515,6 +614,50 @@ const EmbeddingPlot3D = forwardRef<EmbeddingPlot3DHandle, Props>(
       scene.add(haloPoints);
       scene.add(orbPoints);
 
+      const spokeGeometry = new THREE.BufferGeometry();
+      const spokeUniforms = () => ({
+        uScale: { value: 360 },
+        uViewport: { value: [Math.max(width, 1), Math.max(height, 1)] },
+        uRadius: { value: 1 },
+        uGrow: { value: 1 },
+        uWiden: { value: 1 },
+        uOffsetPx: { value: [0, 0] },
+        uColor: { value: new THREE.Color(accentRef.current) },
+        uOpacity: { value: 0.5 },
+      });
+      const spokeMaterial = new THREE.ShaderMaterial({
+        vertexShader: SPOKE_VERTEX,
+        fragmentShader: SPOKE_FRAGMENT,
+        uniforms: spokeUniforms(),
+        transparent: true,
+        depthWrite: false,
+        depthTest: false,
+        side: THREE.DoubleSide,
+      });
+      const shadowUniforms = spokeUniforms();
+      shadowUniforms.uWiden.value = 2.6;
+      shadowUniforms.uOffsetPx.value = [1.2, -2.2];
+      const spokeShadowMaterial = new THREE.ShaderMaterial({
+        vertexShader: SPOKE_VERTEX,
+        fragmentShader: SPOKE_SHADOW_FRAGMENT,
+        uniforms: shadowUniforms,
+        transparent: true,
+        depthWrite: false,
+        depthTest: false,
+        side: THREE.DoubleSide,
+      });
+      // Both draw before the halos and orbs, so the points stay on top.
+      const spokeShadow = new THREE.Mesh(spokeGeometry, spokeShadowMaterial);
+      spokeShadow.renderOrder = 0;
+      const spokeMesh = new THREE.Mesh(spokeGeometry, spokeMaterial);
+      spokeMesh.renderOrder = 0.5;
+      for (const mesh of [spokeShadow, spokeMesh]) {
+        mesh.frustumCulled = false;
+        mesh.visible = false;
+        scene.add(mesh);
+      }
+      let spokesFrom = 0;
+
       // Reusable typed arrays for O(N) back-to-front depth sorting.
       let positions = new Float32Array(0);
       let colors = new Float32Array(0);
@@ -634,6 +777,68 @@ const EmbeddingPlot3D = forwardRef<EmbeddingPlot3DHandle, Props>(
           accentRef.current || "#f2b088",
         );
         haloPoints.visible = !isLight;
+
+        (spokeMaterial.uniforms.uColor.value as THREE.Color).set(
+          accentRef.current || (isLight ? "#a45128" : "#f2b088"),
+        );
+        spokeMaterial.uniforms.uOpacity.value = 0.42;
+        (spokeShadowMaterial.uniforms.uColor.value as THREE.Color).set(
+          isLight ? "#3a2c20" : "#000000",
+        );
+        spokeShadowMaterial.uniforms.uOpacity.value = isLight ? 0.11 : 0.4;
+      };
+
+      const syncSpokes = (regrow: boolean) => {
+        spokeGeometry.dispose(); // frees the last selection's buffers; the geometry is reused
+        const list = nodesRef.current;
+        const at = new Map(list.map((n) => [n.id, n]));
+        const hub = at.get(selectedRef.current ?? NaN);
+        const ends = spokesRef.current.flatMap((id) => at.get(id) ?? []);
+        spokeMesh.visible = spokeShadow.visible = !!hub && ends.length > 0;
+        if (!hub || !ends.length) return;
+        const starts: number[] = [];
+        const endsAt: number[] = [];
+        const corners: number[] = [];
+        const ranks: number[] = [];
+        const index: number[] = [];
+        ends.forEach((end, k) => {
+          const rank = ends.length > 1 ? k / (ends.length - 1) : 0;
+          for (const [side, along] of [
+            [-1, 0],
+            [1, 0],
+            [-1, 1],
+            [1, 1],
+          ]) {
+            starts.push(hub.x, hub.y, hub.z);
+            endsAt.push(end.x, end.y, end.z);
+            corners.push(side, along);
+            ranks.push(rank);
+          }
+          const v = k * 4;
+          index.push(v, v + 1, v + 2, v + 2, v + 1, v + 3);
+        });
+        spokeGeometry.setAttribute(
+          "position",
+          new THREE.BufferAttribute(new Float32Array(starts), 3),
+        );
+        spokeGeometry.setAttribute(
+          "aEnd",
+          new THREE.BufferAttribute(new Float32Array(endsAt), 3),
+        );
+        spokeGeometry.setAttribute(
+          "aCorner",
+          new THREE.BufferAttribute(new Float32Array(corners), 2),
+        );
+        spokeGeometry.setAttribute(
+          "aRank",
+          new THREE.BufferAttribute(new Float32Array(ranks), 1),
+        );
+        spokeGeometry.setIndex(index);
+        // A thin tube relative to the cloud, so it reads the same at any data scale.
+        const radius = Math.max(cloudRadius * 0.0055, 0.2);
+        spokeMaterial.uniforms.uRadius.value = radius;
+        spokeShadowMaterial.uniforms.uRadius.value = radius;
+        if (regrow) spokesFrom = performance.now();
       };
 
       const syncVisualState = () => {
@@ -830,6 +1035,10 @@ const EmbeddingPlot3D = forwardRef<EmbeddingPlot3DHandle, Props>(
         const scale = safeH / (2 * Math.tan((camera.fov * Math.PI) / 360));
         haloMaterial.uniforms.uScale.value = scale;
         orbMaterial.uniforms.uScale.value = scale;
+        for (const m of [spokeMaterial, spokeShadowMaterial]) {
+          m.uniforms.uScale.value = scale;
+          m.uniforms.uViewport.value = [safeW, safeH];
+        }
       };
 
       // Screen-space pixel-accurate picking so small distant orbs and large zoomed orbs both click cleanly.
@@ -984,6 +1193,7 @@ const EmbeddingPlot3D = forwardRef<EmbeddingPlot3DHandle, Props>(
         focusNode,
         screenPosition,
         syncVisualState,
+        syncSpokes,
         syncGeometry,
         syncTheme,
         resize,
@@ -1012,11 +1222,13 @@ const EmbeddingPlot3D = forwardRef<EmbeddingPlot3DHandle, Props>(
         if (Math.abs(targetReveal - stationaryReveal) < 0.01)
           stationaryReveal = targetReveal;
 
-        const zoomRatio = cloudFitDist / Math.max(focalDist, 1);
-        const zoomReveal = Math.min(Math.max((zoomRatio - 1.45) / 0.4, 0), 1);
         const sel = selectedRef.current;
         const nearSet = nearRef.current;
         const hasSelection = sel !== undefined;
+        const zoomReveal = nameAlpha(
+          cloudFitDist / Math.max(focalDist, 1),
+          hasSelection,
+        );
 
         if (
           list.length === 0 ||
@@ -1075,7 +1287,7 @@ const EmbeddingPlot3D = forwardRef<EmbeddingPlot3DHandle, Props>(
             ? 1
             : isNear
               ? 0.94 * depthFade
-              : zoomReveal * (hasSelection ? 0.52 : 0.86) * depthFade;
+              : zoomReveal * depthFade;
           const alpha = baseAlpha * stationaryReveal;
           if (alpha < 0.04) continue;
 
@@ -1109,7 +1321,6 @@ const EmbeddingPlot3D = forwardRef<EmbeddingPlot3DHandle, Props>(
         const mutedRgb = isLight ? "90, 88, 100" : "168, 168, 182";
 
         const placed: { x1: number; y1: number; x2: number; y2: number }[] = [];
-        const MAX_LABELS = 48;
 
         labelCtx.textAlign = "center";
         labelCtx.textBaseline = "top";
@@ -1117,7 +1328,7 @@ const EmbeddingPlot3D = forwardRef<EmbeddingPlot3DHandle, Props>(
 
         for (
           let i = 0;
-          i < candidates.length && placed.length < MAX_LABELS;
+          i < candidates.length && placed.length < MAX_NAMES;
           i++
         ) {
           const c = candidates[i];
@@ -1195,18 +1406,11 @@ const EmbeddingPlot3D = forwardRef<EmbeddingPlot3DHandle, Props>(
         orbMaterial.uniforms.uNearDist.value = nearDist;
         orbMaterial.uniforms.uFarDist.value = farDist;
 
-        // Tilt and turn the ground ring with the camera: it reads as the floor seen from where the camera is.
-        if (horizonRef.current) {
-          const off = camera.position.clone().sub(controls.target);
-          const tilt = off.y / Math.max(off.length(), 1e-6);
-          const squash = Math.sign(tilt || 1) * Math.max(Math.abs(tilt), 0.04);
-          const heading = (Math.atan2(off.x, off.z) * 180) / Math.PI;
-          const r = horizonRadius(viewWidth, viewHeight);
-          horizonRef.current.setAttribute(
-            "transform",
-            `translate(${viewWidth / 2} ${viewHeight - 22 - r * Math.abs(squash)}) scale(1 ${squash}) rotate(${heading})`,
-          );
-        }
+        const grow = prefersReducedMotion
+          ? 1
+          : Math.min((now - spokesFrom) / 520, 1);
+        spokeMaterial.uniforms.uGrow.value = grow;
+        spokeShadowMaterial.uniforms.uGrow.value = grow;
 
         sortBackToFront();
         renderer.render(scene, camera);
@@ -1234,6 +1438,9 @@ const EmbeddingPlot3D = forwardRef<EmbeddingPlot3DHandle, Props>(
         geometry.dispose();
         haloMaterial.dispose();
         orbMaterial.dispose();
+        spokeGeometry.dispose();
+        spokeMaterial.dispose();
+        spokeShadowMaterial.dispose();
         renderer.dispose();
         renderer.domElement.remove();
         labelCanvas.remove();
@@ -1249,6 +1456,7 @@ const EmbeddingPlot3D = forwardRef<EmbeddingPlot3DHandle, Props>(
     const prevSpaceKeyRef = useRef(spaceKey);
     useEffect(() => {
       sceneApiRef.current?.syncGeometry();
+      sceneApiRef.current?.syncSpokes(false);
       if (prevSpaceKeyRef.current !== spaceKey) {
         prevSpaceKeyRef.current = spaceKey;
         sceneApiRef.current?.fit(false);
@@ -1274,6 +1482,10 @@ const EmbeddingPlot3D = forwardRef<EmbeddingPlot3DHandle, Props>(
       prevSelectedRef.current = selected;
     }, [selected, near]);
 
+    useEffect(() => {
+      sceneApiRef.current?.syncSpokes(true);
+    }, [spokes]);
+
     // Clamp hover tooltip inside viewport bounds.
     const tipStyle = hoverTip
       ? {
@@ -1290,7 +1502,9 @@ const EmbeddingPlot3D = forwardRef<EmbeddingPlot3DHandle, Props>(
         style={{ width, height }}
       >
         <svg className="embedding-3d-horizon" aria-hidden="true">
-          <g ref={horizonRef}>
+          <g
+            transform={`translate(${width / 2} ${height - 22 - horizonR * HORIZON_TILT}) scale(1 ${HORIZON_TILT}) rotate(${HORIZON_TURN})`}
+          >
             {HORIZON_RINGS.map((ring) => (
               <circle
                 key={ring}

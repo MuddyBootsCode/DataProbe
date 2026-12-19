@@ -19,6 +19,7 @@ export function NodeActions({
   onQuery,
   onClose,
   stage = false,
+  closeOnLeave = false,
 }: {
   x: number;
   y: number;
@@ -29,6 +30,8 @@ export function NodeActions({
   onQuery?: (q: SavedQuery) => void;
   onClose: () => void;
   stage?: boolean;
+  /** Close once the pointer moves past the ring, not only on a press elsewhere. */
+  closeOnLeave?: boolean;
 }) {
   const root = useRef<HTMLDivElement>(null),
     [showQueries, setShowQueries] = useState(stage);
@@ -47,13 +50,30 @@ export function NodeActions({
     const key = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !event.defaultPrevented) close.current();
     };
+    // Close when the pointer leaves the circle the ring spans, but only once it has been inside:
+    // the ring follows its point, which can move away from the pointer when the view re-centres.
+    let entered = false;
+    const move = (event: PointerEvent) => {
+      const box = root.current?.getBoundingClientRect();
+      if (!box) return;
+      const inside =
+        Math.hypot(
+          event.clientX - (box.left + box.width / 2),
+          event.clientY - (box.top + box.height / 2),
+        ) <=
+        box.width / 2 + 8;
+      if (inside) entered = true;
+      else if (entered) close.current();
+    };
     document.addEventListener("pointerdown", down, true);
     document.addEventListener("keydown", key);
+    if (closeOnLeave) document.addEventListener("pointermove", move);
     return () => {
       document.removeEventListener("pointerdown", down, true);
       document.removeEventListener("keydown", key);
+      document.removeEventListener("pointermove", move);
     };
-  }, []);
+  }, [closeOnLeave]);
   const all: CanvasAction[] = onQuery
     ? [
         ...actions,
