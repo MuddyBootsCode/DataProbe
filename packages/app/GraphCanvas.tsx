@@ -229,6 +229,8 @@ export function GraphCanvas({
   onExpand,
   onHide,
   onNeighbourhood,
+  onShowInEmbeddings,
+  embeddingTables,
   onKeepOnly,
   onExpandAll,
   onGroup,
@@ -263,6 +265,10 @@ export function GraphCanvas({
   onExpand?: (entity: Entity, reveal?: boolean) => void;
   onHide?: (ids: string[]) => void;
   onNeighbourhood?: (entity: Entity) => void;
+  /** Shows a mapped node's point in the Embeddings view when its table has an embedding column. */
+  onShowInEmbeddings?: (entity: Entity) => void;
+  /** Table names that contain at least one embedding column. */
+  embeddingTables?: Set<string>;
   onKeepOnly?: (ids: string[]) => void;
   onExpandAll?: (entities: Entity[]) => void;
   onGroup?: (ids: string[]) => void;
@@ -889,7 +895,10 @@ export function GraphCanvas({
     if (scopeChanged || relayoutChanged || becameNonEmpty) {
       initiallyFitted.current = false;
     }
-    if (dragged.current || (initiallyFitted.current && !scopeChanged && !relayoutChanged))
+    if (
+      dragged.current ||
+      (initiallyFitted.current && !scopeChanged && !relayoutChanged)
+    )
       return;
     const frame = requestAnimationFrame(() => fitGraph());
     return () => cancelAnimationFrame(frame);
@@ -2035,6 +2044,22 @@ export function GraphCanvas({
                       setMenu(null);
                     },
                   },
+                  ...(onShowInEmbeddings &&
+                  menu.node.table &&
+                  embeddingTables?.has(menu.node.table)
+                    ? [
+                        {
+                          id: "embeddings",
+                          label: "Show in embeddings",
+                          symbol: "⠿",
+                          disabled: !!menu.node.group,
+                          run: () => {
+                            onShowInEmbeddings(menu.node!);
+                            setMenu(null);
+                          },
+                        },
+                      ]
+                    : []),
                   ...pathActions,
                   {
                     id: "pin",

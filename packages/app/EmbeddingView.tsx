@@ -27,6 +27,13 @@ import {
   MAX_NAMES,
   nameAlpha,
 } from "./embeddings";
+import {
+  EmbeddingFind,
+  pointNodeId,
+  type EmbeddingFocusRequest,
+  type FindPoint,
+  type FindResult,
+} from "./EmbeddingFind";
 import type { Entity, Source } from "./types";
 import { escapeText } from "./local-work";
 import { panOnRightDrag } from "./graph-interactions";
@@ -55,18 +62,13 @@ type Summary = {
   explained: number[];
   colourable: string[];
   colourBy: string | null;
+  textColumns?: string[];
+  searchColumn?: string | null;
+  keyColumn?: string | null;
   points: PointData;
 };
-type Point = {
-  i: number;
-  row: number;
-  name: string;
-  id: string | null;
-  rank: number | null;
-  x: number;
-  y: number;
-  z: number;
-};
+export type { EmbeddingFocusRequest };
+type Point = FindPoint;
 type Row = {
   point: Point;
   vector: {
@@ -90,6 +92,30 @@ type Groups = {
 const EXTENT = 100; // drawn coordinates are scaled so the farthest point sits this far out
 const DARK_STAGE = hexToRgb("#07080d"); // the dark stage colour that receded points fade toward
 const number = (n: number) => n.toLocaleString();
+
+/** Decodes the compact base64 `drawnBits` bitset returned by `embedding-find` into drawn node IDs. */
+function decodeDrawnMatches(
+  drawnIds: number[],
+  bits: string,
+  extraMatches: { i: number | null; row: number }[],
+): Set<number> {
+  const out = new Set<number>();
+  if (bits) {
+    const raw = atob(bits);
+    for (let byteIdx = 0; byteIdx < raw.length; byteIdx++) {
+      const byte = raw.charCodeAt(byteIdx);
+      if (byte === 0) continue;
+      for (let bit = 0; bit < 8; bit++) {
+        if (byte & (1 << bit)) {
+          const pos = (byteIdx << 3) + bit;
+          if (pos < drawnIds.length) out.add(drawnIds[pos]);
+        }
+      }
+    }
+  }
+  for (const m of extraMatches) out.add(pointNodeId(m));
+  return out;
+}
 
 const rgba = ([r, g, b]: [number, number, number], a: number) =>
   `rgba(${Math.round(r * 255)}, ${Math.round(g * 255)}, ${Math.round(b * 255)}, ${a})`;
@@ -120,6 +146,8 @@ export function EmbeddingView({
   onProperties,
   onShowInGraph,
   onOpenDemo,
+  focusRequest,
+  onFocusRequestHandled,
 }: {
   source: Source;
   theme: "light" | "dark";
@@ -128,6 +156,10 @@ export function EmbeddingView({
   onShowInGraph: (entity: Entity) => void;
   /** Opens the research demo, whose people have embeddings; absent when it isn't available. */
   onOpenDemo?: () => void;
+  /** Optional jump request (e.g. from graph node "Show in embeddings"). */
+  focusRequest?: EmbeddingFocusRequest;
+  /** Called once `focusRequest` has been consumed so returning to this view won't replay it. */
+  onFocusRequestHandled?: () => void;
 }) {
   const columns = useMemo(() => embeddingColumns(source), [source]);
   const [choice, setChoice] = useState(0);
@@ -150,6 +182,10 @@ export function EmbeddingView({
   /** The opened space the row was read from, so a row can't outlive its space. */
   const [rowOf, setRowOf] = useState<Summary>();
   const [rowError, setRowError] = useState<ShownError>();
+  const [findResult, setFindResult] = useState<FindResult>();
+  const [findOf, setFindOf] = useState<Summary>();
+  const [clearNonce, setClearNonce] = useState(0);
+  const [pendingFocus, setPendingFocus] = useState<number>();
   const box = useRef<HTMLDivElement>(null);
   const view = useRef<any>(null);
   const view3d = useRef<EmbeddingPlot3DHandle>(null);
@@ -173,6 +209,8 @@ export function EmbeddingView({
     setGroups(undefined);
     setSelected(undefined);
     setError(undefined);
+    setFindResult(undefined);
+    setFindOf(undefined);
     setOpening(requestId);
     rpc<Summary>("embedding-open", { ...target, requestId })
       .then(
@@ -208,11 +246,71 @@ export function EmbeddingView({
     };
   }, [data, activeColourBy]);
 
+  const activeFind = findResult && findOf === data ? findResult : undefined;
+  const matchSet = useMemo(() => {
+    if (!data || !activeFind) return undefined;
+    const set = decodeDrawnMatches(
+      data.points.i,
+      activeFind.drawnBits,
+      activeFind.matches,
+    );
+    return set.size > 0 ? set : undefined;
+  }, [data, activeFind]);
+
+  const focusPoint = (id: number) => {
+    if (mode === "3d") {
+      view3d.current?.focus(id);
+      return;
+    }
+    const n = at.get(id);
+    if (n && view.current) {
+      view.current.centerAt(n.x, n.y, 400);
+      view.current.zoom(Math.max(view.current.zoom(), 4), 400);
+    }
+  };
+
+  // Shared selection + focus handler used by suggestions, result list clicks, and single matches.
+  // In 3D, EmbeddingPlot3D focuses once the node enters `nodes` (no duplicate animation).
+  const pickAndFocus = (id: number) => {
+    setSelected(id);
+    setMenu(undefined);
+    if (mode === "2d") setPendingFocus(id);
+  };
+
+  // Switch embedding column when asked by "Show in embeddings".
+  useEffect(() => {
+    if (!focusRequest) return;
+    const idx = columns.findIndex(
+      (c) =>
+        c.table === focusRequest.table &&
+        (!focusRequest.column || c.column === focusRequest.column),
+    );
+    if (idx >= 0 && idx !== choice) setChoice(idx);
+  }, [focusRequest, columns, choice]);
+
+  // Escape clears active find highlights and conditions without disturbing the current selection.
+  useEffect(() => {
+    if (!activeFind) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented && menu === undefined) {
+        setFindResult(undefined);
+        setFindOf(undefined);
+        setClearNonce((n) => n + 1);
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [activeFind, menu]);
+
   useEffect(() => {
     if (selected === undefined || !data) return setRow(undefined);
     let current = true;
     setRowError(undefined);
-    rpc<Row>("embedding-nearest", { ...target, i: selected, k }).then(
+    const body =
+      selected >= 0
+        ? { ...target, i: selected, k }
+        : { ...target, row: -selected - 1, k };
+    rpc<Row>("embedding-nearest", body).then(
       (r) => {
         if (!current) return;
         setRow(r);
@@ -260,17 +358,54 @@ export function EmbeddingView({
   }, []);
 
   const near = useMemo(
-    () => new Set((row?.nearest ?? []).map((n) => n.i)),
+    () =>
+      new Set(
+        (row?.nearest ?? [])
+          .filter((n) => n.i !== null && n.i !== undefined)
+          .map((n) => n.i as number),
+      ),
     [row],
   );
   // Spokes join the selection to its neighbours, closest first; none while the next row loads.
   const spokes = useMemo(
-    () => (row && row.point.i === selected ? row.nearest.map((n) => n.i) : []),
+    () =>
+      row && pointNodeId(row.point) === selected
+        ? row.nearest
+            .filter((n) => n.i !== null && n.i !== undefined)
+            .map((n) => n.i as number)
+        : [],
     [row, selected],
   );
   const palette = groupPalette[theme];
+  // Collect only undrawn/unloaded points so highlight-only changes do not rebuild `graph`.
+  const drawnBaseSet = useMemo(
+    () => new Set(data ? data.points.i : []),
+    [data],
+  );
+  const extraKey = useMemo(() => {
+    const ids: number[] = [];
+    const seen = new Set(drawnBaseSet);
+    const add = (p: Point) => {
+      const id = pointNodeId(p);
+      if (!seen.has(id)) {
+        seen.add(id);
+        ids.push(id);
+      }
+    };
+    if (row) {
+      add(row.point);
+      for (const q of row.nearest) add(q);
+    }
+    if (activeFind) {
+      for (const m of activeFind.matches) add(m);
+    }
+    return ids.join(",");
+  }, [drawnBaseSet, row, activeFind]);
+
+  // Build fresh node objects whenever the node set changes so force-graph's internal
+  // colorTracker resets cleanly instead of retaining obsolete search/selection nodes.
   const graph = useMemo(() => {
-    if (!data) return { nodes: [], links: [] };
+    if (!data) return { nodes: [], links: [] as object[] };
     const p = data.points;
     const far = [p.x, p.y, p.z]
       .flat()
@@ -297,18 +432,44 @@ export function EmbeddingView({
     const nodes = p.i.map((i, at) =>
       node(i, p.name[at], p.x[at], p.y[at], p.z[at], groups?.ranks[at] ?? null),
     );
-    // The selection and its neighbours are drawn even when the even stride skipped them.
-    const drawn = new Set(p.i);
-    for (const q of row ? [row.point, ...row.nearest] : []) {
-      if (!drawn.has(q.i)) nodes.push(node(q.i, q.name, q.x, q.y, q.z, q.rank));
+    const seen = new Set(p.i);
+    if (row) {
+      for (const q of [row.point, ...row.nearest]) {
+        const id = pointNodeId(q);
+        if (!seen.has(id)) {
+          seen.add(id);
+          nodes.push(node(id, q.name, q.x, q.y, q.z, q.rank));
+        }
+      }
+    }
+    if (activeFind) {
+      for (const m of activeFind.matches) {
+        const id = pointNodeId(m);
+        if (!seen.has(id)) {
+          seen.add(id);
+          nodes.push(node(id, m.name, m.x, m.y, m.z, m.rank));
+        }
+      }
     }
     return { nodes, links: [] as object[] };
-  }, [data, groups, row]);
+  }, [data, groups, extraKey]);
 
   const at = useMemo(
     () => new Map(graph.nodes.map((n) => [n.id, n])),
     [graph.nodes],
   );
+  // Focus once the target node exists in `at` (2D only; 3D focuses inside EmbeddingPlot3D).
+  useEffect(() => {
+    if (pendingFocus === undefined) return;
+    if (mode === "3d") {
+      setPendingFocus(undefined);
+      return;
+    }
+    if (at.has(pendingFocus)) {
+      focusPoint(pendingFocus);
+      setPendingFocus(undefined);
+    }
+  }, [pendingFocus, at, mode]);
   // 2D names are placed in this order: the selection, then its neighbours, then everything else.
   const byNameRank = useMemo(() => {
     const rank = (id: number) => (id === selected ? 0 : near.has(id) ? 1 : 2);
@@ -498,8 +659,14 @@ export function EmbeddingView({
   const menuOpen = menu !== undefined && menu === selected && !!data;
   // The last row stays shown while the next one loads; the ring acts only on its own point's record.
   const menuRow =
-    row && rowOf === data && row.point.i === menu ? row : undefined;
+    row && rowOf === data && pointNodeId(row.point) === menu ? row : undefined;
   const menuEntity = menuRow && entity(menuRow.point);
+  const textColumns = data?.textColumns ?? [];
+  const defaultSearchColumn =
+    data?.searchColumn && textColumns.includes(data.searchColumn)
+      ? data.searchColumn
+      : (textColumns[0] ?? "");
+  const hasMatches = !!matchSet && matchSet.size > 0;
 
   return (
     <div className="embeddings">
@@ -581,6 +748,27 @@ export function EmbeddingView({
                 />
               </button>
             </span>
+          )}
+          {data && target && (
+            <EmbeddingFind
+              spaceKey={`${data.table}.${data.column}`}
+              target={target}
+              colourable={data.colourable}
+              textColumns={textColumns}
+              defaultSearchColumn={defaultSearchColumn}
+              activeFind={activeFind}
+              selectedId={selected}
+              clearNonce={clearNonce}
+              rpc={rpc}
+              onResults={(res, autoSelectId) => {
+                setFindResult(res);
+                setFindOf(res ? data : undefined);
+                if (autoSelectId !== undefined) pickAndFocus(autoSelectId);
+              }}
+              onPickPoint={pickAndFocus}
+              focusRequest={focusRequest}
+              onFocusRequestHandled={onFocusRequestHandled}
+            />
           )}
         </div>
         <p className="small muted embedding-status" role="status">
@@ -729,9 +917,13 @@ export function EmbeddingView({
                     const isSelected =
                       selected !== undefined && id === selected;
                     const isHovered = hovered2d.current === id;
-                    const isNear = selected !== undefined && near.has(id);
+                    const isMatch = hasMatches && matchSet!.has(id);
+                    const isNear =
+                      (selected !== undefined && near.has(id)) || isMatch;
                     const isReceded =
-                      selected !== undefined && !isSelected && !isNear;
+                      (selected !== undefined || hasMatches) &&
+                      !isSelected &&
+                      !isNear;
                     const r = radius2d(id);
                     const rgb = hexToRgb(baseHue(n));
                     const accentRgb = hexToRgb(tokens.accent);
@@ -991,7 +1183,9 @@ export function EmbeddingView({
                       ctx.strokeStyle = strokeCol;
                       const dialOpenOnOther = menu !== undefined && !isSel;
                       ctx.globalAlpha = dialOpenOnOther
-                        ? (named ? 0.35 : others * 0.25)
+                        ? named
+                          ? 0.35
+                          : others * 0.25
                         : named
                           ? 1
                           : others;
@@ -1021,6 +1215,7 @@ export function EmbeddingView({
                   accent={tokens.accent}
                   selected={selected}
                   near={near}
+                  matches={matchSet}
                   spokes={spokes}
                   onSelect={pick}
                 />
@@ -1171,11 +1366,11 @@ export function EmbeddingView({
             </div>
             <ol className="embedding-nearest">
               {row.nearest.map((n) => (
-                <li key={n.i}>
+                <li key={n.row}>
                   <button
                     type="button"
                     className="link"
-                    onClick={() => setSelected(n.i)}
+                    onClick={() => setSelected(pointNodeId(n))}
                   >
                     {n.name}
                   </button>
