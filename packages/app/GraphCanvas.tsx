@@ -1040,33 +1040,26 @@ export function GraphCanvas({
       api.current?.resumeAnimation();
     };
   }, [menu, data, size.width, size.height]);
-  const dial = useHoverDial<Node>(
-    !schema && !menu && !selectionMode,
-    (node) => {
-      if (
-        boxDrag.current ||
-        holding.current ||
-        !data.nodes.some((n) => n === node)
-      )
-        return;
-      const { x, y } = marker(node);
-      const { k, x: cx, y: cy } = view.current;
-      // onZoom reports the graph coordinates at the canvas centre.
-      const point = {
-        x: (x - cx) * k + size.width / 2,
-        y: (y - cy) * k + size.height / 2,
-      };
-      // Hover must not move the camera or replace a selection.
-      const clamp = (v: number, span: number) =>
-        Math.max(Math.min(112, span / 2), Math.min(v, span - 112));
-      setMenu({
-        node,
-        fromHover: true,
-        x: clamp(point.x, size.width),
-        y: clamp(point.y, size.height),
-      });
-    },
-  );
+  const dial = useHoverDial<Node>(!schema && !menu && !selectionMode, (hit) => {
+    const node = data.nodes.find((n) => n.id === hit.id);
+    if (!node || boxDrag.current || holding.current) return;
+    const { x, y } = marker(node);
+    const { k, x: cx, y: cy } = view.current;
+    // onZoom reports the graph coordinates at the canvas centre.
+    const point = {
+      x: (x - cx) * k + size.width / 2,
+      y: (y - cy) * k + size.height / 2,
+    };
+    // Hover must not move the camera or replace a selection.
+    const clamp = (v: number, span: number) =>
+      Math.max(Math.min(112, span / 2), Math.min(v, span - 112));
+    setMenu({
+      node,
+      fromHover: true,
+      x: clamp(point.x, size.width),
+      y: clamp(point.y, size.height),
+    });
+  });
   // Always attached and reading the drag ref, so Escape works before a re-render.
   useEffect(() => {
     const key = (event: KeyboardEvent) => {

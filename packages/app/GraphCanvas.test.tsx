@@ -604,6 +604,19 @@ it("hovers without selecting, then switches with one click and clears on Escape"
       });
       expect(menu()).toBeNull();
     }
+    await act(async () => {
+      hover();
+      canvas.dispatchEvent(new MouseEvent("pointerout", { bubbles: true }));
+      vi.advanceTimersByTime(550);
+    });
+    expect(menu()).toBeNull();
+    await act(async () => {
+      // No second onNodeHover when re-entering over the same hit.
+      canvas.dispatchEvent(new MouseEvent("pointermove", { bubbles: true }));
+      expect(vi.getTimerCount()).toBeGreaterThan(0);
+      vi.advanceTimersByTime(501);
+    });
+    expect(menu()).not.toBeNull();
   } finally {
     vi.useRealTimers();
   }

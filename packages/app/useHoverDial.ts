@@ -4,6 +4,8 @@ import { useEffect, useRef, type PointerEvent } from "react";
 // under a stationary pointer. Only an unpressed pointer can arm a dial.
 export function useHoverDial<T>(enabled: boolean, open: (target: T) => void) {
   const armed = useRef(false);
+  const hit = useRef<T | null>(null);
+  const outside = useRef(false);
   const pointer = useRef({ x: 0, y: 0 });
   const pending = useRef<{ target: T; timer: number } | undefined>(undefined);
   const latest = useRef(open);
@@ -26,6 +28,7 @@ export function useHoverDial<T>(enabled: boolean, open: (target: T) => void) {
   }, [enabled]);
 
   function hover(target: T | null) {
+    hit.current = target;
     if (target === pending.current?.target) return;
     cancel();
     if (!enabled || !armed.current || target === null) return;
@@ -48,10 +51,17 @@ export function useHoverDial<T>(enabled: boolean, open: (target: T) => void) {
         else if (enabled) {
           pointer.current = { x: e.clientX, y: e.clientY };
           armed.current = true;
+          // ForceGraph only reports changes of hit, even across a canvas exit.
+          // A different hit on the next frame cancels this timer as usual.
+          if (outside.current) hover(hit.current);
+          outside.current = false;
         }
       },
       onPointerDownCapture: stop,
-      onPointerLeave: stop,
+      onPointerLeave() {
+        outside.current = true;
+        stop();
+      },
       onPointerCancelCapture: stop,
       onWheelCapture: stop,
     },

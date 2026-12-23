@@ -188,6 +188,7 @@ export function EmbeddingView({
   };
   useEffect(() => {
     dial.stop();
+    dial.hover(null);
     dismissDial();
   }, [data, mode]);
 
