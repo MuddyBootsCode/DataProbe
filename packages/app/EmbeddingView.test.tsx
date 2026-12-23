@@ -5,17 +5,21 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { EmbeddingView } from "./EmbeddingView";
 import type { Source } from "./types";
 
+const canvas = vi.hoisted(() => ({ background: () => {} }));
 // Canvas drawing needs a browser; the stand-in lists each point as a button.
 vi.mock("react-force-graph-2d", () => ({
   default: ({
+    onBackgroundClick,
     ref,
     graphData,
     onNodeClick,
   }: {
+    onBackgroundClick: () => void;
     ref: Ref<unknown>;
     graphData: { nodes: { id: number; name: string }[] };
     onNodeClick: (n: { id: number }) => void;
   }) => {
+    canvas.background = onBackgroundClick;
     useImperativeHandle(ref, () => ({
       graph2ScreenCoords: () => ({ x: 10, y: 10 }),
       zoomToFit: () => {},
@@ -348,7 +352,7 @@ it("keeps a locked Colour by column across embedding switches and skips missing 
   });
 });
 
-it("jumps to an unloaded row without opening filters and restores search on Escape", async () => {
+it("jumps to an unloaded row without opening filters and leaves search available", async () => {
   const calls: { op: string; body?: Record<string, unknown> }[] = [];
   let handledCount = 0;
   const summaryWithText = {
@@ -436,9 +440,10 @@ it("jumps to an unloaded row without opening filters and restores search on Esca
   expect(container.querySelector(".embedding-jump")?.textContent).toContain(
     "Niels Bohr",
   );
-  expect(container.querySelector(".embedding-find")).toBeNull();
+  expect(container.querySelector(".embedding-find")).not.toBeNull();
+  expect(container.querySelector(".embedding-find-panel")).toBeNull();
 
-  // Pressing Escape removes the find highlight without clearing the selection.
+  // Escape ends the jump without clearing the selection.
   await act(async () => {
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
   });
@@ -822,6 +827,17 @@ it("follows a graph key across columns and ignores stale lookups and skipped row
     "embedding-nearest",
     expect.objectContaining({ column: "second", i: 1 }),
   );
+  await act(async () =>
+    [...container.querySelectorAll("button")]
+      .find((b) => b.textContent === "point Ada")!
+      .click(),
+  );
+  expect(container.querySelector(".embedding-jump")?.textContent).toContain(
+    "Grace",
+  );
+  await act(async () => canvas.background());
+  expect(container.querySelector('[role="menu"]')).toBeNull();
+  expect(container.querySelector(".embedding-jump")).not.toBeNull();
   await change(2);
   await act(async () => resolveFirst({ matches: [row(0, "Ada").point] }));
   expect(container.textContent).toContain(
@@ -829,11 +845,49 @@ it("follows a graph key across columns and ignores stale lookups and skipped row
   );
   expect(
     rpc.mock.calls.filter(([op]) => op === "embedding-nearest"),
-  ).toHaveLength(1);
+  ).toHaveLength(2);
   await act(async () =>
     container
       .querySelector<HTMLButtonElement>(".embedding-jump button")!
       .click(),
   );
+  expect(container.querySelector(".embedding-jump")).toBeNull();
   expect(container.querySelector(".embedding-find")).not.toBeNull();
+});
+
+it("keeps Escape available after a point and background click during a jump", async () => {
+  const rpc = async (op: string) => {
+    if (op === "embedding-open") return summary;
+    if (op === "embedding-find") return { matches: [row(0, "Ada").point] };
+    if (op === "embedding-nearest") return row(0, "Ada");
+  };
+  await act(async () =>
+    root.render(
+      <EmbeddingView
+        source={source}
+        theme="dark"
+        rpc={rpc as never}
+        onProperties={() => {}}
+        onShowInGraph={() => {}}
+        focusRequest={{
+          table: "people",
+          name: "Ada",
+          label: "Person",
+          condition: { field: "id", operator: "equals", value: "1" },
+        }}
+      />,
+    ),
+  );
+  await act(async () =>
+    [...container.querySelectorAll("button")]
+      .find((b) => b.textContent === "point Ada")!
+      .click(),
+  );
+  expect(container.querySelector('[role="menu"]')).not.toBeNull();
+  await act(async () => canvas.background());
+  expect(container.querySelector(".embedding-jump")).not.toBeNull();
+  await act(async () => {
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+  });
+  expect(container.querySelector(".embedding-jump")).toBeNull();
 });

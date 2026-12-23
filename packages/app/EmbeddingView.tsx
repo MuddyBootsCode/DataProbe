@@ -224,7 +224,7 @@ export function EmbeddingView({
     setPendingFocus(undefined);
     setData(undefined);
     setGroups(undefined);
-    setSelected(undefined);
+    pick(undefined);
     setError(undefined);
     setFindResult(undefined);
     setFindOf(undefined);
@@ -344,7 +344,7 @@ export function EmbeddingView({
     if (!activeFind && !jump) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !e.defaultPrevented && menu === undefined) {
-        if (jump) return setJump(undefined);
+        if (jump) setJump(undefined);
         setFindResult(undefined);
         setFindOf(undefined);
         setClearNonce((n) => n + 1);
@@ -661,7 +661,6 @@ export function EmbeddingView({
     return base;
   };
   const pick = (id: number | undefined) => {
-    setJump(undefined);
     setSelected(id);
     setMenu(id);
   };
@@ -829,7 +828,7 @@ export function EmbeddingView({
               </button>
             </span>
           )}
-          {!jump && data && target && (
+          {data && target && (
             <EmbeddingFind
               spaceKey={`${data.table}.${data.column}`}
               target={target}
