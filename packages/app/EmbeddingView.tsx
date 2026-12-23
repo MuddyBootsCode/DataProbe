@@ -687,7 +687,10 @@ export function EmbeddingView({
     onEngineStop: () => {
       if (hasFittedRef.current === data) return;
       hasFittedRef.current = data ?? null;
-      if (selected === undefined) requestAnimationFrame(fit);
+      if (selected !== undefined) return;
+      // A queued fit can run after the graph lookup and undo its focus.
+      if (jump) view.current?.zoomToFit(0, 36);
+      else requestAnimationFrame(fit);
     },
     onNodeClick: (n: { id?: string | number }) => pick(n.id as number),
     onBackgroundClick: () => pick(undefined),
@@ -776,7 +779,9 @@ export function EmbeddingView({
                 type="button"
                 aria-pressed={mode === option}
                 onClick={() => {
+                  if (option === mode) return;
                   hasFittedRef.current = null;
+                  if (option === "2d") setPendingFocus(selected);
                   setMode(option);
                 }}
               >

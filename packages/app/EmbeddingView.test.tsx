@@ -5,25 +5,34 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { EmbeddingView } from "./EmbeddingView";
 import type { Source } from "./types";
 
-const canvas = vi.hoisted(() => ({ background: () => {} }));
+const canvas = vi.hoisted(() => ({
+  background: () => {},
+  stop: () => {},
+  centerAt: vi.fn(),
+  zoomToFit: vi.fn(),
+}));
+vi.mock("./EmbeddingPlot3D", () => ({ default: () => null }));
 // Canvas drawing needs a browser; the stand-in lists each point as a button.
 vi.mock("react-force-graph-2d", () => ({
   default: ({
     onBackgroundClick,
+    onEngineStop,
     ref,
     graphData,
     onNodeClick,
   }: {
     onBackgroundClick: () => void;
+    onEngineStop: () => void;
     ref: Ref<unknown>;
     graphData: { nodes: { id: number; name: string }[] };
     onNodeClick: (n: { id: number }) => void;
   }) => {
     canvas.background = onBackgroundClick;
+    canvas.stop = onEngineStop;
     useImperativeHandle(ref, () => ({
       graph2ScreenCoords: () => ({ x: 10, y: 10 }),
-      zoomToFit: () => {},
-      centerAt: () => {},
+      zoomToFit: canvas.zoomToFit,
+      centerAt: canvas.centerAt,
       zoom: () => 1,
     }));
     return graphData.nodes.map((n) => (
@@ -443,13 +452,31 @@ it("jumps to an unloaded row without opening filters and leaves search available
   expect(container.querySelector(".embedding-find")).not.toBeNull();
   expect(container.querySelector(".embedding-find-panel")).toBeNull();
 
-  // Escape ends the jump without clearing the selection.
+  // The new 2D canvas must centre the retained point without another lookup.
+  const switchTo = (mode: string) =>
+    act(async () =>
+      [...container.querySelectorAll("button")]
+        .find((b) => b.textContent === mode)!
+        .click(),
+    );
+  await switchTo("3D");
+  canvas.centerAt.mockClear();
+  await switchTo("2D");
+  expect(canvas.centerAt).toHaveBeenCalledTimes(1);
+  canvas.zoomToFit.mockClear();
+  canvas.stop();
+  expect(canvas.zoomToFit).not.toHaveBeenCalled();
+  expect(calls.filter((c) => c.op === "embedding-find")).toHaveLength(1);
+
+  await switchTo("2D");
+  // Escape ends the jump without clearing the selection or moving the camera.
   await act(async () => {
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
   });
   expect(container.querySelector(".embedding-jump")).toBeNull();
   expect(container.querySelector(".embedding-find")).not.toBeNull();
   expect(container.querySelector("h2")?.textContent).toBe("Niels Bohr");
+  expect(canvas.centerAt).toHaveBeenCalledTimes(1);
   expect(
     container.querySelectorAll(".embedding-find-chips button").length,
   ).toBe(0);
@@ -813,6 +840,10 @@ it("follows a graph key across columns and ignores stale lookups and skipped row
     ".embedding-jump select",
   )!;
   expect(picker.options).toHaveLength(3);
+  // The first lookup is still pending. Its fit must finish synchronously.
+  canvas.zoomToFit.mockClear();
+  canvas.stop();
+  expect(canvas.zoomToFit).toHaveBeenCalledWith(0, 36);
   const change = (i: number) =>
     act(async () => {
       picker.selectedIndex = i;
