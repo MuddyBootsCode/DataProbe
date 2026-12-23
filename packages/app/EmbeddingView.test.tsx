@@ -348,7 +348,7 @@ it("keeps a locked Colour by column across embedding switches and skips missing 
   });
 });
 
-it("handles Show in embeddings focusRequest for an unloaded match and clears highlight on Escape", async () => {
+it("jumps to an unloaded row without opening filters and restores search on Escape", async () => {
   const calls: { op: string; body?: Record<string, unknown> }[] = [];
   let handledCount = 0;
   const summaryWithText = {
@@ -411,7 +411,8 @@ it("handles Show in embeddings focusRequest for an unloaded match and clears hig
         focusRequest={{
           table: "people",
           condition: { field: "id", operator: "equals", value: "42" },
-          nonce: 1,
+          name: "Niels Bohr",
+          label: "Person",
         }}
         onFocusRequestHandled={() => {
           handledCount += 1;
@@ -432,15 +433,17 @@ it("handles Show in embeddings focusRequest for an unloaded match and clears hig
   expect(nearestCall?.body?.row).toBe(42);
   expect(nearestCall?.body?.i).toBeUndefined();
   expect(container.querySelector("h2")?.textContent).toBe("Niels Bohr");
-  expect(container.querySelector(".embedding-search-count")?.textContent).toBe(
-    "1 match",
+  expect(container.querySelector(".embedding-jump")?.textContent).toContain(
+    "Niels Bohr",
   );
+  expect(container.querySelector(".embedding-find")).toBeNull();
 
   // Pressing Escape removes the find highlight without clearing the selection.
   await act(async () => {
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
   });
-  expect(container.querySelector(".embedding-search-count")).toBeNull();
+  expect(container.querySelector(".embedding-jump")).toBeNull();
+  expect(container.querySelector(".embedding-find")).not.toBeNull();
   expect(container.querySelector("h2")?.textContent).toBe("Niels Bohr");
   expect(
     container.querySelectorAll(".embedding-find-chips button").length,
@@ -750,4 +753,87 @@ it("clears results and highlights when removing the final condition chip", async
   expect(trigger.textContent).toBe("Filters");
   expect(container.querySelector(".embedding-match-list")).toBeNull();
   expect(container.querySelector("h2")?.textContent).toBe("Ada");
+});
+
+it("follows a graph key across columns and ignores stale lookups and skipped rows", async () => {
+  const people = source.tables[0];
+  const multi = {
+    ...source,
+    tables: [
+      { ...people, name: "other" },
+      {
+        ...people,
+        fields: ["first", "second", "missing"].map((name) => ({
+          ...people.fields[0],
+          name,
+        })),
+      },
+    ],
+  };
+  let resolveFirst!: (value: unknown) => void;
+  const first = new Promise((resolve) => (resolveFirst = resolve));
+  let openSecond!: (value: unknown) => void;
+  const second = new Promise((resolve) => (openSecond = resolve));
+  const rpc = vi.fn(async (op: string, body?: Record<string, unknown>) => {
+    const column = body?.column;
+    if (op === "embedding-open")
+      return column === "second" ? second : { ...summary, column };
+    if (op === "embedding-find") {
+      expect(body?.conditions).toEqual([
+        { field: "id", operator: "equals", value: "2" },
+      ]);
+      if (column === "first") return first;
+      return { matches: column === "second" ? [row(1, "Grace").point] : [] };
+    }
+    if (op === "embedding-nearest") return row(1, "Grace");
+  });
+  await act(async () =>
+    root.render(
+      <EmbeddingView
+        source={multi}
+        theme="dark"
+        rpc={rpc as never}
+        onProperties={() => {}}
+        onShowInGraph={() => {}}
+        focusRequest={{
+          table: "people",
+          name: "Grace",
+          label: "Person",
+          condition: { field: "id", operator: "equals", value: "2" },
+        }}
+      />,
+    ),
+  );
+  const picker = container.querySelector<HTMLSelectElement>(
+    ".embedding-jump select",
+  )!;
+  expect(picker.options).toHaveLength(3);
+  const change = (i: number) =>
+    act(async () => {
+      picker.selectedIndex = i;
+      picker.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  await change(1);
+  expect(rpc.mock.calls.filter(([op]) => op === "embedding-find")).toHaveLength(
+    1,
+  );
+  await act(async () => openSecond({ ...summary, column: "second" }));
+  expect(rpc).toHaveBeenCalledWith(
+    "embedding-nearest",
+    expect.objectContaining({ column: "second", i: 1 }),
+  );
+  await change(2);
+  await act(async () => resolveFirst({ matches: [row(0, "Ada").point] }));
+  expect(container.textContent).toContain(
+    "Grace has no complete vector in missing.",
+  );
+  expect(
+    rpc.mock.calls.filter(([op]) => op === "embedding-nearest"),
+  ).toHaveLength(1);
+  await act(async () =>
+    container
+      .querySelector<HTMLButtonElement>(".embedding-jump button")!
+      .click(),
+  );
+  expect(container.querySelector(".embedding-find")).not.toBeNull();
 });
