@@ -586,6 +586,22 @@ it("hovers without selecting, then switches with one click and clears on Escape"
     });
     expect(onMultiSelect).toHaveBeenLastCalledWith(["b"]);
     expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: "b" }));
+
+    const dialog = document.createElement("dialog");
+    const close = document.createElement("button");
+    dialog.append(close);
+    container.append(dialog);
+    dialog.open = true;
+    await act(async () => {
+      close.focus();
+      close.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+    });
+    expect(onMultiSelect).toHaveBeenLastCalledWith(["b"]);
+    expect(onContextSelect).not.toHaveBeenCalled();
+    dialog.remove();
+
     await act(async () => {
       escape();
     });

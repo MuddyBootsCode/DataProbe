@@ -1076,7 +1076,7 @@ export function GraphCanvas({
         if (
           event.target instanceof Element &&
           event.target.closest(
-            "input, textarea, select, [contenteditable], [role=dialog]",
+            "input, textarea, select, [contenteditable], dialog, [role=dialog]",
           )
         )
           return;
