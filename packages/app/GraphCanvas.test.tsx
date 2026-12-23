@@ -532,3 +532,77 @@ it("drags into a new positions map so Undo keeps the old pins", async () => {
     b: { x: 1, y: 2 },
   });
 });
+
+it("hovers without selecting, then switches with one click and clears on Escape", async () => {
+  vi.useFakeTimers();
+  try {
+    const onMultiSelect = vi.fn(),
+      onSelect = vi.fn(),
+      onContextSelect = vi.fn();
+    await act(async () =>
+      root.render(
+        <GraphCanvas
+          graph={graph}
+          source={source}
+          selected="a"
+          selectedIds={["a"]}
+          theme="dark"
+          onSelect={onSelect}
+          onContextSelect={onContextSelect}
+          onMultiSelect={onMultiSelect}
+        />,
+      ),
+    );
+    const canvas = container.querySelector(".graph-canvas")!;
+    const hover = () => {
+      canvas.dispatchEvent(new MouseEvent("pointermove", { bubbles: true }));
+      drawn.props.onNodeHover(drawn.props.graphData.nodes[1]);
+    };
+    const escape = () =>
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    const menu = () => container.querySelector('[role="menu"]');
+    await act(async () => {
+      hover();
+      vi.advanceTimersByTime(499);
+    });
+    expect(menu()).toBeNull();
+    await act(async () => {
+      vi.advanceTimersByTime(2);
+    });
+    expect(menu()).not.toBeNull();
+    expect(onMultiSelect).not.toHaveBeenCalled();
+    await act(async () => {
+      escape();
+    });
+    expect(menu()).toBeNull();
+    expect(onContextSelect).not.toHaveBeenCalled();
+    await act(async () => {
+      drawn.props.onNodeClick(
+        drawn.props.graphData.nodes[1],
+        new MouseEvent("click"),
+      );
+    });
+    expect(onMultiSelect).toHaveBeenLastCalledWith(["b"]);
+    expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: "b" }));
+    await act(async () => {
+      escape();
+    });
+    expect(onMultiSelect).toHaveBeenLastCalledWith([]);
+    expect(onContextSelect).toHaveBeenLastCalledWith(null);
+    for (const event of [
+      "wheel",
+      "pointerdown",
+      "pointerout",
+      "pointercancel",
+    ]) {
+      await act(async () => {
+        hover();
+        canvas.dispatchEvent(new MouseEvent(event, { bubbles: true }));
+        vi.advanceTimersByTime(550);
+      });
+      expect(menu()).toBeNull();
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});

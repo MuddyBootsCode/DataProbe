@@ -20,6 +20,7 @@ export function NodeActions({
   onClose,
   stage = false,
   closeOnLeave = false,
+  fromHover = false,
 }: {
   x: number;
   y: number;
@@ -32,12 +33,15 @@ export function NodeActions({
   stage?: boolean;
   /** Close once the pointer moves past the ring, not only on a press elsewhere. */
   closeOnLeave?: boolean;
+  /** Already under the pointer. Do not steal focus from the current control. */
+  fromHover?: boolean;
 }) {
   const root = useRef<HTMLDivElement>(null),
     [showQueries, setShowQueries] = useState(stage);
   useEffect(() => {
+    if (fromHover && !showQueries) return;
     root.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
-  }, [showQueries]);
+  }, [showQueries, fromHover]);
   const close = useRef(onClose);
   close.current = onClose;
   useEffect(() => {
@@ -52,7 +56,7 @@ export function NodeActions({
     };
     // Close when the pointer leaves the circle the ring spans, but only once it has been inside:
     // the ring follows its point, which can move away from the pointer when the view re-centres.
-    let entered = false;
+    let entered = fromHover;
     const move = (event: PointerEvent) => {
       const box = root.current?.getBoundingClientRect();
       if (!box) return;
@@ -62,7 +66,8 @@ export function NodeActions({
           event.clientY - (box.top + box.height / 2),
         ) <=
         box.width / 2 + 8;
-      if (inside) entered = true;
+      if (inside || root.current?.contains(event.target as Node))
+        entered = true;
       else if (entered) close.current();
     };
     const focusIn = (event: FocusEvent) => {
@@ -71,14 +76,15 @@ export function NodeActions({
     document.addEventListener("pointerdown", down, true);
     document.addEventListener("focusin", focusIn);
     document.addEventListener("keydown", key);
-    if (closeOnLeave) document.addEventListener("pointermove", move);
+    if (closeOnLeave || fromHover)
+      document.addEventListener("pointermove", move, true);
     return () => {
       document.removeEventListener("pointerdown", down, true);
       document.removeEventListener("focusin", focusIn);
       document.removeEventListener("keydown", key);
-      document.removeEventListener("pointermove", move);
+      document.removeEventListener("pointermove", move, true);
     };
-  }, [closeOnLeave]);
+  }, [closeOnLeave, fromHover]);
   const all: CanvasAction[] = onQuery
     ? [
         ...actions,
