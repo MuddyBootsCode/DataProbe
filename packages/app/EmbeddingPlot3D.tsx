@@ -52,6 +52,7 @@ interface Props {
   /** The selection's neighbours, closest first, each joined to it by a spoke. */
   spokes: number[];
   onHover: (id: number | null) => void;
+  holdOrbit: () => boolean;
   onSelect: (id: number | undefined) => void;
 }
 
@@ -445,6 +446,7 @@ const EmbeddingPlot3D = forwardRef<EmbeddingPlot3DHandle, Props>(
       spokes,
       onSelect,
       onHover,
+      holdOrbit,
     },
     ref,
   ) {
@@ -470,6 +472,8 @@ const EmbeddingPlot3D = forwardRef<EmbeddingPlot3DHandle, Props>(
     matchesRef.current = matches;
     const spokesRef = useRef(spokes);
     spokesRef.current = spokes;
+    const holdOrbitRef = useRef(holdOrbit);
+    holdOrbitRef.current = holdOrbit;
     const onHoverRef = useRef(onHover);
     onHoverRef.current = onHover;
     const onSelectRef = useRef(onSelect);
@@ -1163,8 +1167,8 @@ const EmbeddingPlot3D = forwardRef<EmbeddingPlot3DHandle, Props>(
         if (userDragging || !lastPointer) return;
         const hit = pickAt(lastPointer.x, lastPointer.y);
         const nextIdx = hit ? hit.index : -1;
-        onHoverRef.current(hit ? nodesRef.current[hit.index].id : null);
         if (nextIdx !== hoveredIdxRef.current) {
+          onHoverRef.current(hit ? nodesRef.current[hit.index].id : null);
           hoveredIdxRef.current = nextIdx;
           syncVisualState();
           renderer.domElement.style.cursor = nextIdx >= 0 ? "pointer" : "grab";
@@ -1427,7 +1431,7 @@ const EmbeddingPlot3D = forwardRef<EmbeddingPlot3DHandle, Props>(
         }
 
         controls.autoRotate =
-          rotatingRef.current && !cameraGoal && hoveredIdxRef.current === -1;
+          rotatingRef.current && !cameraGoal && !holdOrbitRef.current();
         controls.update();
 
         // Update depth-of-field focal plane & atmospheric depth range around current orbit target.

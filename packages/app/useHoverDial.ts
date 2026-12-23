@@ -4,6 +4,7 @@ import { useEffect, useRef, type PointerEvent } from "react";
 // under a stationary pointer. Only an unpressed pointer can arm a dial.
 export function useHoverDial<T>(enabled: boolean, open: (target: T) => void) {
   const armed = useRef(false);
+  const pointer = useRef({ x: 0, y: 0 });
   const pending = useRef<{ target: T; timer: number } | undefined>(undefined);
   const latest = useRef(open);
   latest.current = open;
@@ -39,10 +40,15 @@ export function useHoverDial<T>(enabled: boolean, open: (target: T) => void) {
   return {
     hover,
     stop,
+    pending: () => !!pending.current,
+    pointer: () => pointer.current,
     events: {
       onPointerMoveCapture(e: PointerEvent) {
         if (e.buttons || e.pointerType === "touch") stop();
-        else armed.current = true;
+        else if (enabled) {
+          pointer.current = { x: e.clientX, y: e.clientY };
+          armed.current = true;
+        }
       },
       onPointerDownCapture: stop,
       onPointerLeave: stop,

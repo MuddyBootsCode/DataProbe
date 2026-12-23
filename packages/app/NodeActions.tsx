@@ -20,7 +20,7 @@ export function NodeActions({
   onClose,
   stage = false,
   closeOnLeave = false,
-  fromHover = false,
+  fromHover,
 }: {
   x: number;
   y: number;
@@ -34,7 +34,7 @@ export function NodeActions({
   /** Close once the pointer moves past the ring, not only on a press elsewhere. */
   closeOnLeave?: boolean;
   /** Already under the pointer. Do not steal focus from the current control. */
-  fromHover?: boolean;
+  fromHover?: { x: number; y: number };
 }) {
   const root = useRef<HTMLDivElement>(null),
     [showQueries, setShowQueries] = useState(stage);
@@ -56,7 +56,7 @@ export function NodeActions({
     };
     // Close when the pointer leaves the circle the ring spans, but only once it has been inside:
     // the ring follows its point, which can move away from the pointer when the view re-centres.
-    let entered = fromHover;
+    let entered = false;
     const move = (event: PointerEvent) => {
       const box = root.current?.getBoundingClientRect();
       if (!box) return;
@@ -68,7 +68,15 @@ export function NodeActions({
         box.width / 2 + 8;
       if (inside || root.current?.contains(event.target as Node))
         entered = true;
-      else if (entered) close.current();
+      // Near a corner the dial is clamped inward. Let the pointer travel
+      // from its original position to the ring before enforcing its radius.
+      else if (
+        entered ||
+        (fromHover &&
+          Math.hypot(event.clientX - fromHover.x, event.clientY - fromHover.y) >
+            64)
+      )
+        close.current();
     };
     const focusIn = (event: FocusEvent) => {
       if (!root.current?.contains(event.target as Node)) close.current();
@@ -101,6 +109,7 @@ export function NodeActions({
     <div
       ref={root}
       className={`node-actions ${stage ? "stage-actions" : ""}`}
+      data-hover={fromHover ? true : undefined}
       role="menu"
       aria-label={title}
       style={{ left: x, top: y }}
@@ -152,9 +161,21 @@ export function NodeActions({
             <radialGradient id="ring-glass-lens" cx="50%" cy="50%" r="50%">
               <stop offset="0%" stopColor="var(--panel)" stopOpacity="0" />
               <stop offset="34%" stopColor="var(--panel)" stopOpacity="0.24" />
-              <stop offset="46%" stopColor="var(--panel)" stopOpacity="0.68" />
-              <stop offset="82%" stopColor="var(--panel)" stopOpacity="0.62" />
-              <stop offset="96%" stopColor="var(--panel)" stopOpacity="0.26" />
+              <stop
+                offset="46%"
+                stopColor="var(--panel)"
+                stopOpacity={fromHover ? 0.94 : 0.68}
+              />
+              <stop
+                offset="82%"
+                stopColor="var(--panel)"
+                stopOpacity={fromHover ? 0.94 : 0.62}
+              />
+              <stop
+                offset="96%"
+                stopColor="var(--panel)"
+                stopOpacity={fromHover ? 0.8 : 0.26}
+              />
               <stop offset="100%" stopColor="var(--panel)" stopOpacity="0" />
             </radialGradient>
           </defs>

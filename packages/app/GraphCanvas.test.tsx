@@ -545,7 +545,7 @@ it("hovers without selecting, then switches with one click and clears on Escape"
           graph={graph}
           source={source}
           selected="a"
-          selectedIds={["a"]}
+          selectedIds={["a", "c"]}
           theme="dark"
           onSelect={onSelect}
           onContextSelect={onContextSelect}
@@ -569,7 +569,9 @@ it("hovers without selecting, then switches with one click and clears on Escape"
     await act(async () => {
       vi.advanceTimersByTime(2);
     });
-    expect(menu()).not.toBeNull();
+    // A hover outside the multi-selection must offer only single-node actions.
+    expect(menu()?.querySelector('[aria-label="Pin"]')).not.toBeNull();
+    expect(menu()?.querySelector('[aria-label="Hide"]')).not.toBeNull();
     expect(onMultiSelect).not.toHaveBeenCalled();
     await act(async () => {
       escape();

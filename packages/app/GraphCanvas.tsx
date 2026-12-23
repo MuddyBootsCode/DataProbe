@@ -1043,7 +1043,11 @@ export function GraphCanvas({
   const dial = useHoverDial<Node>(
     !schema && !menu && !selectionMode,
     (node) => {
-      if (boxDrag.current || holding.current || !data.nodes.some((n) => n === node))
+      if (
+        boxDrag.current ||
+        holding.current ||
+        !data.nodes.some((n) => n === node)
+      )
         return;
       const { x, y } = marker(node);
       const { k, x: cx, y: cy } = view.current;
@@ -2051,7 +2055,7 @@ export function GraphCanvas({
       )}
       {menu && (
         <NodeActions
-          fromHover={menu.fromHover}
+          fromHover={menu.fromHover ? dial.pointer() : undefined}
           x={menu.node && !menu.fromHover ? size.width / 2 : menu.x}
           y={menu.node && !menu.fromHover ? size.height / 2 : menu.y}
           title={

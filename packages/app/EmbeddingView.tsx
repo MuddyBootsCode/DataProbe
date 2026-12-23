@@ -176,7 +176,7 @@ export function EmbeddingView({
   const [groups, setGroups] = useState<Groups>();
   const [k, setK] = useState(10);
   const [selected, setSelected] = useState<number>();
-  const [clicked, setMenu] = useState<number>();
+  const [clicked, setClicked] = useState<number>();
   const [preview, setPreview] = useState<number>();
   const [previewFailed, setPreviewFailed] = useState(false);
   const [previewRow, setPreviewRow] = useState<Row>();
@@ -184,7 +184,7 @@ export function EmbeddingView({
   const dial = useHoverDial<number>(!!data && menu === undefined, setPreview);
   const dismissDial = () => {
     setPreview(undefined);
-    setMenu(undefined);
+    setClicked(undefined);
   };
   useEffect(() => {
     dial.stop();
@@ -311,7 +311,7 @@ export function EmbeddingView({
   // In 3D, EmbeddingPlot3D focuses once the node enters `nodes` (no duplicate animation).
   const pickAndFocus = (id: number) => {
     setSelected(id);
-    setMenu(undefined);
+    setClicked(undefined);
     if (mode === "2d") setPendingFocus(id);
   };
 
@@ -649,7 +649,7 @@ export function EmbeddingView({
   const pick = (id: number | undefined) => {
     setSelected(id);
     setPreview(undefined);
-    setMenu(id);
+    setClicked(id);
   };
   const fit = () =>
     mode === "3d" ? view3d.current?.fit() : view.current?.zoomToFit(400, 36);
@@ -1263,6 +1263,7 @@ export function EmbeddingView({
                   matches={matchSet}
                   spokes={spokes}
                   onHover={dial.hover}
+                  holdOrbit={() => dial.pending() || preview !== undefined}
                   onSelect={pick}
                 />
               </Suspense>
@@ -1302,7 +1303,7 @@ export function EmbeddingView({
             <NodeActions
               x={0}
               y={0}
-              fromHover={preview !== undefined}
+              fromHover={preview !== undefined ? dial.pointer() : undefined}
               title={graph.nodes.find((n) => n.id === menu)?.name ?? "Point"}
               actions={[
                 {
